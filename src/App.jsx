@@ -53,7 +53,7 @@ const CLOUD_SYNC_CONFIG = {
   repo: 'gallery',
   path: 'cinema-sync.json',
   branch: 'main',
-  token: ''
+  token: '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'
 };
 
 function toBase64Utf8(str) {
