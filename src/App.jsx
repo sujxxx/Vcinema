@@ -54,11 +54,27 @@ const EMBED_TXT_URL = 'embed.txt';
 const DEFAULT_SEED_WATCH_LATER = [];
 
 const NTFY_SYNC_BASE = 'https://ntfy.sh';
+const DEFAULT_NTFY_TOKEN = 'tk_c2ovhx3d12xggpvtrerglygk7ba2t';
+const DEFAULT_PROFILE_TOPIC = 'vxn-cinema-profile-c2ovhx3d';
 
 function sanitizeSyncKey(raw) {
   return String(raw || '')
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function sanitizeNtfyToken(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
+}
+
+function buildNtfyHeaders(token, extra = {}) {
+  const cleanToken = sanitizeNtfyToken(token);
+  return {
+    ...extra,
+    ...(cleanToken ? { Authorization: `Bearer ${cleanToken}` } : {})
+  };
 }
 
 function generateRandomSyncKey() {
@@ -353,9 +369,18 @@ function CinemaApp() {
   const [darkMode, setDarkMode] = useState(() => {
     try {
       const saved = localStorage.getItem('vxn_dark_mode');
-      return saved === null ? false : saved === 'true';
+      return saved === null ? true : saved === 'true';
     } catch {
-      return false;
+      return true;
+    }
+  });
+
+  const [ntfyToken, setNtfyToken] = useState(() => {
+    try {
+      const saved = localStorage.getItem('vxn_ntfy_token');
+      return saved === null ? DEFAULT_NTFY_TOKEN : sanitizeNtfyToken(saved);
+    } catch {
+      return DEFAULT_NTFY_TOKEN;
     }
   });
 
@@ -367,12 +392,18 @@ function CinemaApp() {
         localStorage.setItem('vxn_ntfy_sync_key', urlKey);
         return urlKey;
       }
-      return sanitizeSyncKey(localStorage.getItem('vxn_ntfy_sync_key') || '');
+      const saved = localStorage.getItem('vxn_ntfy_sync_key');
+      if (saved === null) {
+        localStorage.setItem('vxn_ntfy_sync_key', DEFAULT_PROFILE_TOPIC);
+        return DEFAULT_PROFILE_TOPIC;
+      }
+      return sanitizeSyncKey(saved) || DEFAULT_PROFILE_TOPIC;
     } catch {
-      return '';
+      return DEFAULT_PROFILE_TOPIC;
     }
   });
   const [syncRoomDraft, setSyncRoomDraft] = useState(() => syncRoomKey);
+  const [ntfyTokenDraft, setNtfyTokenDraft] = useState(() => ntfyToken);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [compactCodeOutput, setCompactCodeOutput] = useState('');
   const [compactCodeInput, setCompactCodeInput] = useState('');
@@ -507,6 +538,7 @@ function CinemaApp() {
   useEffect(() => {
     try {
       localStorage.setItem('vxn_dark_mode', String(darkMode));
+      localStorage.setItem('vxn_ntfy_token', sanitizeNtfyToken(ntfyToken));
       localStorage.setItem('vxn_ntfy_sync_key', syncRoomKey);
       localStorage.setItem('vxn_scene_ratings', JSON.stringify(sceneRatings));
       localStorage.setItem('vxn_favorites', JSON.stringify(favorites));
@@ -518,7 +550,7 @@ function CinemaApp() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [darkMode, syncRoomKey, sceneRatings, favorites, watchLater, watchedLinks, customChannelNames, pinnedChannelIds, savedMultiPresets]);
+  }, [darkMode, ntfyToken, syncRoomKey, sceneRatings, favorites, watchLater, watchedLinks, customChannelNames, pinnedChannelIds, savedMultiPresets]);
 
   const buildCurrentSyncPayload = useCallback(() => ({
     v: 1,
@@ -589,10 +621,10 @@ function CinemaApp() {
       const encoded = await encodeCompactSyncCode(payload);
       const res = await fetch(`${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}`, {
         method: 'POST',
-        headers: {
+        headers: buildNtfyHeaders(ntfyToken, {
           Title: 'vxn-cinema-sync',
           Cache: 'yes'
-        },
+        }),
         body: encoded
       });
 
@@ -602,7 +634,7 @@ function CinemaApp() {
 
       lastPushedSnapshotRef.current = comparable;
       setCloudSyncStatus('synced');
-      if (isManual) showToast('Synced to Live Cloud Room!');
+      if (isManual) showToast('Synced to Profile Cloud Room!');
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Cloud sync failed';
@@ -611,10 +643,11 @@ function CinemaApp() {
       if (isManual) showToast(`Sync error: ${msg}`);
       return false;
     }
-  }, [syncRoomKey, buildCurrentSyncPayload, showToast]);
+  }, [syncRoomKey, ntfyToken, buildCurrentSyncPayload, showToast]);
 
-  const pullStateFromCloud = useCallback(async (isManual = false, explicitRoomKey) => {
+  const pullStateFromCloud = useCallback(async (isManual = false, explicitRoomKey, explicitToken) => {
     const activeRoom = sanitizeSyncKey(explicitRoomKey !== undefined ? explicitRoomKey : syncRoomKey);
+    const activeToken = sanitizeNtfyToken(explicitToken !== undefined ? explicitToken : ntfyToken);
     if (!activeRoom) {
       setCloudSyncStatus('local');
       hasHydratedCloudRef.current = true;
@@ -626,7 +659,10 @@ function CinemaApp() {
     try {
       const res = await fetch(
         `${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}/json?poll=1&since=all`,
-        { cache: 'no-store' }
+        {
+          cache: 'no-store',
+          headers: buildNtfyHeaders(activeToken)
+        }
       );
       if (!res.ok) {
         throw new Error(`Sync fetch failed (${res.status})`);
@@ -655,10 +691,10 @@ function CinemaApp() {
       if (latestPayload) {
         applyParsedSyncState(latestPayload);
         setCloudSyncStatus('synced');
-        if (isManual) showToast('Pulled latest state from Live Cloud Room!');
+        if (isManual) showToast('Pulled latest profile state across devices!');
       } else {
         setCloudSyncStatus('synced');
-        if (isManual) showToast('Room connected (no remote snapshot yet — click Push Now)');
+        if (isManual) showToast('Profile room ready (click Push Now to upload)');
       }
       return true;
     } catch (err) {
@@ -670,7 +706,7 @@ function CinemaApp() {
     } finally {
       hasHydratedCloudRef.current = true;
     }
-  }, [syncRoomKey, applyParsedSyncState, showToast]);
+  }, [syncRoomKey, ntfyToken, applyParsedSyncState, showToast]);
 
   useEffect(() => {
     (async () => {
@@ -697,15 +733,16 @@ function CinemaApp() {
       pushStateToCloud(undefined, false);
     }, 800);
     return () => clearTimeout(timer);
-  }, [syncRoomKey, darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets, pushStateToCloud]);
+  }, [syncRoomKey, ntfyToken, darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets, pushStateToCloud]);
 
   useEffect(() => {
     if (!syncModalOpen) return;
     setSyncRoomDraft(syncRoomKey);
+    setNtfyTokenDraft(ntfyToken);
     encodeCompactSyncCode(buildCurrentSyncPayload())
       .then(code => setCompactCodeOutput(code))
       .catch(() => setCompactCodeOutput(''));
-  }, [syncModalOpen, syncRoomKey, buildCurrentSyncPayload]);
+  }, [syncModalOpen, syncRoomKey, ntfyToken, buildCurrentSyncPayload]);
 
   const copyTextWithFallback = useCallback((text, labelKey, successMsg) => {
     const textarea = document.createElement('textarea');
@@ -1469,6 +1506,17 @@ function CinemaApp() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <a
+              href="https://vxngallery.vercel.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg text-xs font-extrabold text-white bg-gradient-to-r from-fuchsia-500 via-rose-500 to-amber-400 hover:brightness-110 shadow-md shadow-fuchsia-500/25 transition flex items-center gap-1 whitespace-nowrap"
+              title="Open VXN Gallery"
+            >
+              <span>VXN Gallery</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+
             <button
               type="button"
               onClick={() => switchTab('watchlater')}
@@ -2820,7 +2868,7 @@ function CinemaApp() {
             <div className={`flex items-center justify-between border-b pb-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
               <h3 className="text-base font-extrabold flex items-center gap-2">
                 <Cloud className="w-4 h-4 text-rose-500" />
-                <span>Cross-Device Sync &amp; Backup (No GitHub / No Limits)</span>
+                <span>Cross-Device Sync &amp; Backup</span>
               </h3>
               <button
                 type="button"
@@ -2831,55 +2879,78 @@ function CinemaApp() {
               </button>
             </div>
 
-            {/* Option 1: Live Cloud Room via ntfy.sh (Zero Account / Unlimited) */}
+            {/* Option 1: Live Cloud Room via ntfy.sh (Authenticated Default Profile) */}
             <div className={`p-4 rounded-2xl border space-y-3 ${darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-500">
-                  Option 1 &bull; Live Cloud Room (ntfy.sh Relay)
+                  Option 1 &bull; 1-Click Profile Cloud Sync (ntfy.sh)
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const fresh = generateRandomSyncKey();
-                    setSyncRoomDraft(fresh);
-                    setSyncRoomKey(fresh);
-                    pushStateToCloud(undefined, true);
-                  }}
-                  className="text-[11px] font-bold text-rose-500 hover:underline"
-                >
-                  + Generate Private Room
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNtfyToken(DEFAULT_NTFY_TOKEN);
+                      setNtfyTokenDraft(DEFAULT_NTFY_TOKEN);
+                      setSyncRoomKey(DEFAULT_PROFILE_TOPIC);
+                      setSyncRoomDraft(DEFAULT_PROFILE_TOPIC);
+                      pullStateFromCloud(true, DEFAULT_PROFILE_TOPIC, DEFAULT_NTFY_TOKEN);
+                    }}
+                    className="text-[11px] font-bold text-emerald-400 hover:underline"
+                  >
+                    1-Click Profile Sync
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fresh = generateRandomSyncKey();
+                      setSyncRoomDraft(fresh);
+                      setSyncRoomKey(fresh);
+                      pushStateToCloud(undefined, true);
+                    }}
+                    className="text-[11px] font-bold text-rose-500 hover:underline"
+                  >
+                    + New Room
+                  </button>
+                </div>
               </div>
               <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                Free &amp; unlimited with zero signup. Use the same secret Room Key on any device to auto-sync Watchlist, Watch Later, Ratings &amp; Seen history.
+                Authenticated with your default ntfy token and profile channel so Watchlist, Watch Later, Ratings &amp; Seen history sync across devices automatically.
               </p>
 
-              <div className="flex items-center gap-2">
+              <div className="space-y-2">
                 <input
-                  type="text"
-                  value={syncRoomDraft}
-                  onChange={(e) => setSyncRoomDraft(sanitizeSyncKey(e.target.value))}
-                  placeholder="Enter or generate a secret room key..."
-                  className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
+                  type="password"
+                  value={ntfyTokenDraft}
+                  onChange={(e) => setNtfyTokenDraft(e.target.value)}
+                  placeholder="ntfy.sh access token (tk_...)"
+                  className={`w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
                     darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
                   }`}
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const clean = sanitizeSyncKey(syncRoomDraft);
-                    setSyncRoomKey(clean);
-                    if (clean) {
-                      pullStateFromCloud(true, clean);
-                    } else {
-                      setCloudSyncStatus('local');
-                      showToast('Disconnected Cloud Room');
-                    }
-                  }}
-                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition shrink-0"
-                >
-                  Connect
-                </button>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={syncRoomDraft}
+                    onChange={(e) => setSyncRoomDraft(sanitizeSyncKey(e.target.value))}
+                    placeholder="Profile / Room topic key..."
+                    className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
+                      darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleanRoom = sanitizeSyncKey(syncRoomDraft) || DEFAULT_PROFILE_TOPIC;
+                      const cleanToken = sanitizeNtfyToken(ntfyTokenDraft);
+                      setNtfyToken(cleanToken);
+                      setSyncRoomKey(cleanRoom);
+                      pullStateFromCloud(true, cleanRoom, cleanToken);
+                    }}
+                    className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition shrink-0"
+                  >
+                    Connect
+                  </button>
+                </div>
               </div>
 
               {syncRoomKey && (
@@ -3204,10 +3275,10 @@ function CinemaApp() {
           Sync:{' '}
           <strong className={cloudSyncStatus === 'synced' ? 'text-emerald-500' : 'text-amber-500'}>
             {cloudSyncStatus === 'synced'
-              ? `Live Room Connected (${syncRoomKey})`
+              ? `Profile Synced (${syncRoomKey})`
               : cloudSyncStatus === 'syncing'
               ? 'Syncing...'
-              : 'Local Only (Click for Free Cross-Device Sync)'}
+              : 'Local Only (Click for Cross-Device Sync)'}
           </strong>
         </button>
       </footer>
