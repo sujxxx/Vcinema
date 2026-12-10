@@ -305,6 +305,7 @@ function parseCatalogText(rawText) {
         filename,
         sceneTitle,
         link,
+        galleryUrl: urlMatches && urlMatches.length > 1 ? urlMatches[urlMatches.length - 1] : link,
         studio,
         dateStr,
         performers
@@ -313,7 +314,9 @@ function parseCatalogText(rawText) {
       parsedItems.push(itemObj);
 
       performers.forEach(perf => {
-        if (!perfMap[perf]) perfMap[perf] = [];
+        if (!perfMap[perf]) {
+          perfMap[perf] = [];
+        }
         perfMap[perf].push(itemObj);
       });
     }
@@ -762,7 +765,7 @@ function CinemaApp() {
     a.download = `vxn-cinema-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Downloaded full VXN Watch backup JSON');
+    showToast('Downloaded full VXN Cinema backup JSON');
   }, [buildCurrentSyncPayload, showToast]);
 
   const handleImportFullBackup = useCallback((e) => {
@@ -1389,7 +1392,6 @@ function CinemaApp() {
                         ? 'bg-slate-900 text-slate-400 border-slate-800 hover:border-amber-500/40 hover:text-amber-300'
                         : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-amber-400 hover:text-amber-700'
                     }`}
-                    title={`Rate ${scoreVal} out of 10`}
                   >
                     {scoreVal}
                   </button>
@@ -1399,13 +1401,13 @@ function CinemaApp() {
           </div>
         </div>
 
-        <div className="p-3 sm:p-4 pt-0">
+        <div className="p-3 sm:p-4 pt-0 flex items-center gap-2">
           <a
             href={item.link}
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => markAsWatched(item.link)}
-            className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-2 text-xs font-semibold ${
+            className={`flex-1 py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-2 text-xs font-semibold ${
               darkMode
                 ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
                 : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
@@ -1414,6 +1416,18 @@ function CinemaApp() {
           >
             <ExternalLink className="w-3.5 h-3.5" /> Open
           </a>
+          {(item.galleryUrl || item.link) && (
+            <a
+              href={item.galleryUrl || item.link}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => markAsWatched(item.link)}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-fuchsia-500 via-rose-500 to-amber-400 hover:brightness-110 text-white transition flex items-center justify-center gap-1.5 text-xs font-bold shadow-2xs"
+              title="Go to Gallery"
+            >
+              <ExternalLink className="w-3.5 h-3.5" /> Go to Gallery
+            </a>
+          )}
         </div>
       </div>
     );
@@ -3239,7 +3253,7 @@ function CinemaApp() {
       <footer className={`border-t py-6 text-center text-xs font-semibold px-4 flex flex-col sm:flex-row items-center justify-center gap-2 ${
         darkMode ? 'border-slate-800 bg-[#0b0f19] text-slate-400' : 'border-slate-200 bg-white text-slate-500'
       }`}>
-        <span>VXN Watch</span>
+        <span>VXN Cinema</span>
         <span className="hidden sm:inline">&bull;</span>
         <a
           href="https://vxngallery.vercel.app"
@@ -3280,14 +3294,14 @@ class CinemaErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, info) {
-    console.error('VXN Watch error boundary caught:', error, info);
+    console.error('VXN Cinema error boundary caught:', error, info);
   }
 
   render() {
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col items-center justify-center p-6 text-center gap-4">
-          <p className="text-sm font-semibold text-slate-300">Unable to display VXN Watch right now.</p>
+          <p className="text-sm font-semibold text-slate-300">Unable to display VXN Cinema right now.</p>
           <button
             type="button"
             onClick={() => this.setState({ hasError: false })}
