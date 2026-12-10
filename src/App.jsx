@@ -33,7 +33,6 @@ import {
   Eye,
   EyeOff,
   ChevronDown,
-  Layers,
   Award,
   Keyboard,
   Sun,
@@ -55,26 +54,12 @@ const DEFAULT_SEED_WATCH_LATER = [];
 
 const NTFY_SYNC_BASE = 'https://ntfy.sh';
 const DEFAULT_NTFY_TOKEN = 'tk_c2ovhx3d12xggpvtrerglygk7ba2t';
-const DEFAULT_PROFILE_TOPIC = 'vxn-cinema-profile-c2ovhx3d';
+const DEFAULT_PROFILE_ROOM = 'vxn-cinema-profile-c2ovhx3d';
 
 function sanitizeSyncKey(raw) {
   return String(raw || '')
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '');
-}
-
-function sanitizeNtfyToken(raw) {
-  return String(raw || '')
-    .trim()
-    .replace(/^['"]|['"]$/g, '');
-}
-
-function buildNtfyHeaders(token, extra = {}) {
-  const cleanToken = sanitizeNtfyToken(token);
-  return {
-    ...extra,
-    ...(cleanToken ? { Authorization: `Bearer ${cleanToken}` } : {})
-  };
 }
 
 function generateRandomSyncKey() {
@@ -206,7 +191,7 @@ const STUDIO_ACCENTS = {
     selection: 'selection:bg-amber-600'
   },
   watchlist: {
-    heroText: 'My Saved Watchlist',
+    heroText: 'My Saved Favourites',
     badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/30',
     accentText: 'text-rose-500',
     selection: 'selection:bg-rose-600'
@@ -378,7 +363,7 @@ function CinemaApp() {
   const [ntfyToken, setNtfyToken] = useState(() => {
     try {
       const saved = localStorage.getItem('vxn_ntfy_token');
-      return saved === null ? DEFAULT_NTFY_TOKEN : sanitizeNtfyToken(saved);
+      return saved === null ? DEFAULT_NTFY_TOKEN : saved.trim();
     } catch {
       return DEFAULT_NTFY_TOKEN;
     }
@@ -393,13 +378,12 @@ function CinemaApp() {
         return urlKey;
       }
       const saved = localStorage.getItem('vxn_ntfy_sync_key');
-      if (saved === null) {
-        localStorage.setItem('vxn_ntfy_sync_key', DEFAULT_PROFILE_TOPIC);
-        return DEFAULT_PROFILE_TOPIC;
+      if (saved !== null) {
+        return sanitizeSyncKey(saved);
       }
-      return sanitizeSyncKey(saved) || DEFAULT_PROFILE_TOPIC;
+      return DEFAULT_PROFILE_ROOM;
     } catch {
-      return DEFAULT_PROFILE_TOPIC;
+      return DEFAULT_PROFILE_ROOM;
     }
   });
   const [syncRoomDraft, setSyncRoomDraft] = useState(() => syncRoomKey);
@@ -427,6 +411,7 @@ function CinemaApp() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedPerformerFilter, setSelectedPerformerFilter] = useState(null);
   const [selectedCoStarFilter, setSelectedCoStarFilter] = useState(null);
+  const [selectedPerformerStudioFilter, setSelectedPerformerStudioFilter] = useState(null);
 
   const [favorites, setFavorites] = useState(() => {
     try {
@@ -504,7 +489,6 @@ function CinemaApp() {
   const [editingChannelId, setEditingChannelId] = useState(null);
   const [editingChannelDraft, setEditingChannelDraft] = useState('');
 
-  const [similarModalItem, setSimilarModalItem] = useState(null);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [luckySeed, setLuckySeed] = useState(0);
 
@@ -538,7 +522,7 @@ function CinemaApp() {
   useEffect(() => {
     try {
       localStorage.setItem('vxn_dark_mode', String(darkMode));
-      localStorage.setItem('vxn_ntfy_token', sanitizeNtfyToken(ntfyToken));
+      localStorage.setItem('vxn_ntfy_token', ntfyToken);
       localStorage.setItem('vxn_ntfy_sync_key', syncRoomKey);
       localStorage.setItem('vxn_scene_ratings', JSON.stringify(sceneRatings));
       localStorage.setItem('vxn_favorites', JSON.stringify(favorites));
@@ -588,8 +572,9 @@ function CinemaApp() {
     return true;
   }, []);
 
-  const pushStateToCloud = useCallback(async (overridePayload, isManual = false) => {
-    const activeRoom = sanitizeSyncKey(syncRoomKey);
+  const pushStateToCloud = useCallback(async (overridePayload, isManual = false, explicitRoomKey, explicitToken) => {
+    const activeRoom = sanitizeSyncKey(explicitRoomKey !== undefined ? explicitRoomKey : syncRoomKey);
+    const activeToken = (explicitToken !== undefined ? explicitToken : ntfyToken).trim();
     if (!activeRoom) {
       setCloudSyncStatus('local');
       if (isManual) {
@@ -619,12 +604,16 @@ function CinemaApp() {
 
     try {
       const encoded = await encodeCompactSyncCode(payload);
+      const headers = {
+        Title: 'vxn-cinema-profile-sync',
+        Cache: 'yes'
+      };
+      if (activeToken) {
+        headers.Authorization = `Bearer ${activeToken}`;
+      }
       const res = await fetch(`${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}`, {
         method: 'POST',
-        headers: buildNtfyHeaders(ntfyToken, {
-          Title: 'vxn-cinema-sync',
-          Cache: 'yes'
-        }),
+        headers,
         body: encoded
       });
 
@@ -634,7 +623,7 @@ function CinemaApp() {
 
       lastPushedSnapshotRef.current = comparable;
       setCloudSyncStatus('synced');
-      if (isManual) showToast('Synced to Profile Cloud Room!');
+      if (isManual) showToast('Synced profile across devices!');
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Cloud sync failed';
@@ -647,7 +636,7 @@ function CinemaApp() {
 
   const pullStateFromCloud = useCallback(async (isManual = false, explicitRoomKey, explicitToken) => {
     const activeRoom = sanitizeSyncKey(explicitRoomKey !== undefined ? explicitRoomKey : syncRoomKey);
-    const activeToken = sanitizeNtfyToken(explicitToken !== undefined ? explicitToken : ntfyToken);
+    const activeToken = (explicitToken !== undefined ? explicitToken : ntfyToken).trim();
     if (!activeRoom) {
       setCloudSyncStatus('local');
       hasHydratedCloudRef.current = true;
@@ -657,12 +646,13 @@ function CinemaApp() {
     setCloudSyncStatus('syncing');
     setLastSyncError('');
     try {
+      const headers = {};
+      if (activeToken) {
+        headers.Authorization = `Bearer ${activeToken}`;
+      }
       const res = await fetch(
         `${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}/json?poll=1&since=all`,
-        {
-          cache: 'no-store',
-          headers: buildNtfyHeaders(activeToken)
-        }
+        { cache: 'no-store', headers }
       );
       if (!res.ok) {
         throw new Error(`Sync fetch failed (${res.status})`);
@@ -691,10 +681,10 @@ function CinemaApp() {
       if (latestPayload) {
         applyParsedSyncState(latestPayload);
         setCloudSyncStatus('synced');
-        if (isManual) showToast('Pulled latest profile state across devices!');
+        if (isManual) showToast('Pulled latest profile state!');
       } else {
         setCloudSyncStatus('synced');
-        if (isManual) showToast('Profile room ready (click Push Now to upload)');
+        if (isManual) showToast('Profile connected (no remote snapshot yet — click Push Now)');
       }
       return true;
     } catch (err) {
@@ -845,6 +835,7 @@ function CinemaApp() {
     setMobileMenuOpen(false);
     setSelectedPerformerFilter(null);
     setSelectedCoStarFilter(null);
+    setSelectedPerformerStudioFilter(null);
     setStudioVisibleCount(PAGE_BATCH_SIZE);
   }, []);
 
@@ -852,6 +843,7 @@ function CinemaApp() {
     setCurrentTab('performers');
     setSelectedPerformerFilter(perfName);
     setSelectedCoStarFilter(null);
+    setSelectedPerformerStudioFilter(null);
     setMobileMenuOpen(false);
   }, []);
 
@@ -859,7 +851,7 @@ function CinemaApp() {
     if (!link) return;
     setFavorites(prev => {
       const exists = prev.includes(link);
-      showToast(exists ? 'Removed from Watchlist' : 'Added to Watchlist');
+      showToast(exists ? 'Removed from Favourites' : 'Added to Favourites');
       return exists ? prev.filter(l => l !== link) : [link, ...prev];
     });
   }, [showToast]);
@@ -887,16 +879,16 @@ function CinemaApp() {
     });
   }, [showToast]);
 
-  const rateScene = useCallback((ratingKey, starVal) => {
+  const rateScene = useCallback((ratingKey, scoreVal) => {
     if (!ratingKey) return;
     setSceneRatings(prev => {
       const next = { ...prev };
-      if (next[ratingKey] === starVal) {
+      if (next[ratingKey] === scoreVal) {
         delete next[ratingKey];
         showToast('Cleared scene rating');
       } else {
-        next[ratingKey] = starVal;
-        showToast(`Rated ${starVal} / 5 stars`);
+        next[ratingKey] = scoreVal;
+        showToast(`Rated ${scoreVal} / 10`);
       }
       return next;
     });
@@ -984,7 +976,7 @@ function CinemaApp() {
 
   const exportWatchlist = useCallback((format) => {
     if (favorites.length === 0) {
-      showToast('Watchlist is empty');
+      showToast('Favourites is empty');
       return;
     }
     const content = format === 'json' ? JSON.stringify(favorites, null, 2) : favorites.join('\n');
@@ -993,10 +985,10 @@ function CinemaApp() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vxn-watchlist.${format}`;
+    a.download = `vxn-favourites.${format}`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`Exported Watchlist (.${format.toUpperCase()})`);
+    showToast(`Exported Favourites (.${format.toUpperCase()})`);
   }, [favorites, showToast]);
 
   const handleImportWatchlist = useCallback((e) => {
@@ -1016,9 +1008,9 @@ function CinemaApp() {
           imported = raw.split('\n').map(l => l.trim()).filter(Boolean);
         }
         setFavorites(prev => Array.from(new Set([...imported, ...prev])));
-        showToast(`Imported ${imported.length} items to Watchlist`);
+        showToast(`Imported ${imported.length} items to Favourites`);
       } catch {
-        showToast('Invalid watchlist file');
+        showToast('Invalid favourites file');
       } finally {
         e.target.value = '';
       }
@@ -1029,8 +1021,7 @@ function CinemaApp() {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (similarModalItem) setSimilarModalItem(null);
-        else if (shortcutsModalOpen) setShortcutsModalOpen(false);
+        if (shortcutsModalOpen) setShortcutsModalOpen(false);
         else if (syncModalOpen) setSyncModalOpen(false);
         else if (isTheaterMode) setIsTheaterMode(false);
         return;
@@ -1069,7 +1060,7 @@ function CinemaApp() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [similarModalItem, shortcutsModalOpen, syncModalOpen, isTheaterMode, currentTab, switchTab]);
+  }, [shortcutsModalOpen, syncModalOpen, isTheaterMode, currentTab, switchTab]);
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
 
@@ -1164,11 +1155,19 @@ function CinemaApp() {
     const studioCounts = {};
     const coStarCounts = {};
     const years = [];
+    let combinedPoints = 0;
+    let ratedSceneCount = 0;
 
     scenes.forEach(scene => {
       studioCounts[scene.studio] = (studioCounts[scene.studio] || 0) + 1;
       const yr = parseInt(scene.dateStr.substring(0, 4), 10);
       if (yr >= 2000) years.push(yr);
+      const ratingKey = scene.link || scene.id;
+      const rVal = sceneRatings[ratingKey] || 0;
+      if (rVal > 0) {
+        combinedPoints += rVal;
+        ratedSceneCount += 1;
+      }
       scene.performers.forEach(p => {
         if (p !== selectedPerformerFilter) {
           coStarCounts[p] = (coStarCounts[p] || 0) + 1;
@@ -1187,40 +1186,26 @@ function CinemaApp() {
           : `${Math.min(...years)} – ${Math.max(...years)}`
         : null;
 
-    const filteredScenes = selectedCoStarFilter
-      ? scenes.filter(s => s.performers.includes(selectedCoStarFilter))
-      : scenes;
+    const filteredScenes = scenes.filter(s => {
+      if (selectedPerformerStudioFilter && s.studio !== selectedPerformerStudioFilter) return false;
+      if (selectedCoStarFilter && !s.performers.includes(selectedCoStarFilter)) return false;
+      return true;
+    });
+
+    const averageRating =
+      ratedSceneCount > 0 ? Number((combinedPoints / ratedSceneCount).toFixed(1)) : null;
 
     return {
       scenes: sortItemsList(filteredScenes, 'date_desc'),
       totalCount: scenes.length,
       topStudios,
       frequentCoStars,
-      activeYears
+      activeYears,
+      combinedPoints,
+      ratedSceneCount,
+      averageRating
     };
-  }, [selectedPerformerFilter, selectedCoStarFilter, performersMap]);
-
-  const similarScenes = useMemo(() => {
-    if (!similarModalItem) return [];
-    const targetPerfs = new Set(similarModalItem.performers);
-    const targetYear = similarModalItem.dateStr.substring(0, 4);
-
-    return itemsData
-      .filter(item => item.uid !== similarModalItem.uid)
-      .map(item => {
-        let score = 0;
-        item.performers.forEach(p => {
-          if (targetPerfs.has(p)) score += 10;
-        });
-        if (item.studio === similarModalItem.studio) score += 3;
-        if (item.dateStr.substring(0, 4) === targetYear) score += 1;
-        return { item, score };
-      })
-      .filter(entry => entry.score > 0)
-      .sort((a, b) => b.score - a.score || new Date(b.item.dateStr) - new Date(a.item.dateStr))
-      .slice(0, 6)
-      .map(entry => entry.item);
-  }, [similarModalItem, itemsData]);
+  }, [selectedPerformerFilter, selectedCoStarFilter, selectedPerformerStudioFilter, performersMap, sceneRatings]);
 
   const filteredLiveChannels = useMemo(() => {
     let list = [...liveChannels];
@@ -1275,7 +1260,7 @@ function CinemaApp() {
     const topPerformers = Object.values(performerStats)
       .map(p => ({
         ...p,
-        avgRating: Number((p.totalPoints / p.ratedCount).toFixed(2))
+        avgRating: Number((p.totalPoints / p.ratedCount).toFixed(1))
       }))
       .sort((a, b) => {
         if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
@@ -1323,14 +1308,6 @@ function CinemaApp() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setSimilarModalItem(item)}
-                className={`transition p-1 ${darkMode ? 'text-slate-400 hover:text-amber-400' : 'text-slate-500 hover:text-amber-600'}`}
-                title="Find Similar Scenes"
-              >
-                <Layers className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
                 onClick={() => toggleWatchLater(item.link)}
                 className={`transition p-1 ${
                   isWatchLater
@@ -1347,7 +1324,7 @@ function CinemaApp() {
                 type="button"
                 onClick={() => toggleFavorite(item.link)}
                 className={`transition p-1 ${darkMode ? 'text-slate-400 hover:text-rose-500' : 'text-slate-500 hover:text-rose-600'}`}
-                title={isFav ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                title={isFav ? 'Remove from Favourites' : 'Add to Favourites'}
               >
                 <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
               </button>
@@ -1387,34 +1364,38 @@ function CinemaApp() {
             </p>
           </div>
 
-          <div className="flex items-center justify-between pt-1">
-            <div className="flex items-center gap-0.5" role="group" aria-label={`Rate ${item.sceneTitle}`}>
-              {[1, 2, 3, 4, 5].map(starVal => {
-                const active = starVal <= currentRating;
+          <div className="space-y-1 pt-1">
+            <div className="flex items-center justify-between text-[10px] font-bold">
+              <span className={darkMode ? 'text-slate-400' : 'text-slate-500'}>Rating (1–10)</span>
+              <span className={currentRating > 0 ? 'text-amber-500' : darkMode ? 'text-slate-500' : 'text-slate-400'}>
+                {currentRating > 0 ? `${currentRating} / 10` : 'Unrated'}
+              </span>
+            </div>
+            <div className="grid grid-cols-10 gap-1" role="group" aria-label={`Rate ${item.sceneTitle} from 1 to 10`}>
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(scoreVal => {
+                const active = scoreVal <= currentRating;
+                const isExact = scoreVal === currentRating;
                 return (
                   <button
-                    key={starVal}
+                    key={scoreVal}
                     type="button"
-                    onClick={() => rateScene(ratingKey, starVal)}
-                    className="p-0.5 rounded transition hover:scale-110"
-                    title={`Rate ${starVal} star${starVal > 1 ? 's' : ''}`}
+                    onClick={() => rateScene(ratingKey, scoreVal)}
+                    className={`h-6 rounded-md text-[10px] font-extrabold border transition ${
+                      isExact
+                        ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-2xs scale-105'
+                        : active
+                        ? 'bg-amber-500/25 text-amber-400 border-amber-500/40'
+                        : darkMode
+                        ? 'bg-slate-900 text-slate-400 border-slate-800 hover:border-amber-500/40 hover:text-amber-300'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-amber-400 hover:text-amber-700'
+                    }`}
+                    title={`Rate ${scoreVal} out of 10`}
                   >
-                    <Star
-                      className={`w-3.5 h-3.5 ${
-                        active
-                          ? 'fill-amber-400 text-amber-400'
-                          : darkMode
-                          ? 'text-slate-600 hover:text-amber-300'
-                          : 'text-slate-300 hover:text-amber-400'
-                      }`}
-                    />
+                    {scoreVal}
                   </button>
                 );
               })}
             </div>
-            {currentRating > 0 && (
-              <span className="text-[11px] font-bold text-amber-500">{currentRating}.0 / 5</span>
-            )}
           </div>
         </div>
 
@@ -1510,8 +1491,8 @@ function CinemaApp() {
               href="https://vxngallery.vercel.app"
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-lg text-xs font-extrabold text-white bg-gradient-to-r from-fuchsia-500 via-rose-500 to-amber-400 hover:brightness-110 shadow-md shadow-fuchsia-500/25 transition flex items-center gap-1 whitespace-nowrap"
-              title="Open VXN Gallery"
+              className="px-3 py-1.5 rounded-lg text-xs font-extrabold text-white bg-gradient-to-r from-fuchsia-500 via-rose-500 to-amber-400 hover:brightness-110 shadow-sm transition flex items-center gap-1 whitespace-nowrap"
+              title="Open VXN Gallery App"
             >
               <span>VXN Gallery</span>
               <ExternalLink className="w-3 h-3" />
@@ -1543,7 +1524,7 @@ function CinemaApp() {
                   ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                   : 'bg-rose-600 hover:bg-rose-700 text-white'
               }`}
-              title="Watchlist"
+              title="Favourites"
             >
               <Heart className="w-3.5 h-3.5" />
               <span>({favorites.length})</span>
@@ -1851,7 +1832,7 @@ function CinemaApp() {
                     <div className="flex items-center justify-between">
                       <h3 className={`text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
                         <span className="w-2 h-5 bg-rose-600 rounded-full" />
-                        <span>Watchlist Highlights</span>
+                        <span>Favourites Highlights</span>
                       </h3>
                       <button
                         type="button"
@@ -2375,6 +2356,7 @@ function CinemaApp() {
                         onClick={() => {
                           setSelectedPerformerFilter(null);
                           setSelectedCoStarFilter(null);
+                          setSelectedPerformerStudioFilter(null);
                         }}
                         className={`${activeTheme.accentText} hover:underline text-xs sm:text-sm font-bold text-left flex items-center gap-1.5`}
                       >
@@ -2388,13 +2370,39 @@ function CinemaApp() {
                       </span>
                     </h3>
 
-                    {performerInsights.activeYears && (
-                      <span className={`text-xs font-bold border px-3 py-1 rounded-full self-start sm:self-auto ${
-                        darkMode ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-slate-100 border-slate-200 text-slate-700'
-                      }`}>
-                        {performerInsights.activeYears}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div
+                        className={`px-3.5 py-1.5 rounded-xl border flex items-center gap-2 ${
+                          performerInsights.combinedPoints > 0
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                            : darkMode
+                            ? 'bg-slate-900 border-slate-700 text-slate-400'
+                            : 'bg-slate-50 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        <Star className="w-4 h-4 fill-amber-400 text-amber-400 shrink-0" />
+                        <div className="text-xs leading-tight">
+                          <span className="font-black">
+                            {performerInsights.combinedPoints > 0
+                              ? `${performerInsights.combinedPoints} pts combined`
+                              : 'No ratings yet'}
+                          </span>
+                          {performerInsights.averageRating !== null && (
+                            <span className="ml-1.5 font-semibold opacity-90">
+                              ({performerInsights.averageRating}/10 avg across {performerInsights.ratedSceneCount})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {performerInsights.activeYears && (
+                        <span className={`text-xs font-bold border px-3 py-1.5 rounded-full self-start sm:self-auto ${
+                          darkMode ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-slate-100 border-slate-200 text-slate-700'
+                        }`}>
+                          {performerInsights.activeYears}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {performerInsights.topStudios.length > 0 && (
@@ -2402,15 +2410,33 @@ function CinemaApp() {
                       <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
                         <Award className="w-3.5 h-3.5 text-rose-500" /> Studios:
                       </span>
+                      {selectedPerformerStudioFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPerformerStudioFilter(null)}
+                          className="text-xs px-2.5 py-1 rounded-full bg-rose-600 text-white font-bold flex items-center gap-1"
+                        >
+                          <span>{selectedPerformerStudioFilter.toUpperCase()}</span>
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
                       {performerInsights.topStudios.map(([st, cnt]) => {
                         const badge = STUDIO_ACCENTS[st] || STUDIO_ACCENTS.home;
+                        const isStudioSelected = selectedPerformerStudioFilter === st;
                         return (
-                          <span
+                          <button
                             key={st}
-                            className={`text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${badge.badgeClass}`}
+                            type="button"
+                            onClick={() => setSelectedPerformerStudioFilter(isStudioSelected ? null : st)}
+                            className={`text-[11px] font-extrabold uppercase px-2.5 py-1 rounded-full border transition cursor-pointer ${
+                              isStudioSelected
+                                ? 'bg-amber-400 text-slate-950 border-amber-400 ring-2 ring-amber-400/40'
+                                : `${badge.badgeClass} hover:opacity-85`
+                            }`}
+                            title={`Filter ${selectedPerformerFilter} scenes by ${st.toUpperCase()}`}
                           >
                             {st}: {cnt}
-                          </span>
+                          </button>
                         );
                       })}
                     </div>
@@ -2583,7 +2609,7 @@ function CinemaApp() {
                   }`}>
                     <Star className="w-10 h-10 mx-auto mb-3 text-amber-400 opacity-75" />
                     <p className="text-sm font-semibold">No scenes rated yet</p>
-                    <p className="text-xs mt-1">Click the stars on any scene card to build your top-rated rankings.</p>
+                    <p className="text-xs mt-1">Pick a score from 1–10 on any scene card to build your top-rated rankings.</p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
@@ -2603,7 +2629,7 @@ function CinemaApp() {
                 }`}>
                   <Trophy className="w-10 h-10 mx-auto mb-3 text-amber-400 opacity-75" />
                   <p className="text-sm font-semibold">No performer scores yet</p>
-                  <p className="text-xs mt-1">Rate scenes to automatically rank performers by total stars and average score.</p>
+                  <p className="text-xs mt-1">Rate scenes from 1–10 to automatically rank performers by combined points and average score.</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -2645,7 +2671,7 @@ function CinemaApp() {
                       <div className="text-right shrink-0">
                         <div className="text-sm font-extrabold text-amber-500 flex items-center justify-end gap-1">
                           <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                          <span>{perf.avgRating}</span>
+                          <span>{perf.avgRating}/10</span>
                         </div>
                         <div className={`text-[11px] font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                           {perf.totalPoints} pts
@@ -2661,7 +2687,7 @@ function CinemaApp() {
               <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
                 <h3 className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
                   <Heart className="w-5 h-5 fill-rose-600 text-rose-600" />
-                  <span>Saved Watchlist</span>
+                  <span>Saved Favourites</span>
                   <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                     ({watchlistItems.length})
                   </span>
@@ -2716,7 +2742,7 @@ function CinemaApp() {
                   darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
                 }`}>
                   <Heart className="w-10 h-10 mx-auto mb-3 text-rose-500 opacity-75" />
-                  <p className="text-sm font-semibold">Your Watchlist is empty</p>
+                  <p className="text-sm font-semibold">Your Favourites is empty</p>
                   <p className="text-xs mt-1">Tap the heart icon on any scene card to save it here.</p>
                 </div>
               ) : (
@@ -2868,7 +2894,7 @@ function CinemaApp() {
             <div className={`flex items-center justify-between border-b pb-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
               <h3 className="text-base font-extrabold flex items-center gap-2">
                 <Cloud className="w-4 h-4 text-rose-500" />
-                <span>Cross-Device Sync &amp; Backup</span>
+                <span>1-Click Profile Sync &amp; Backup</span>
               </h3>
               <button
                 type="button"
@@ -2879,60 +2905,46 @@ function CinemaApp() {
               </button>
             </div>
 
-            {/* Option 1: Live Cloud Room via ntfy.sh (Authenticated Default Profile) */}
+            {/* Option 1: Authenticated Default Profile Sync via ntfy.sh */}
             <div className={`p-4 rounded-2xl border space-y-3 ${darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-500">
-                  Option 1 &bull; 1-Click Profile Cloud Sync (ntfy.sh)
+                  Option 1 &bull; Default Profile Token Sync (ntfy.sh)
                 </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNtfyToken(DEFAULT_NTFY_TOKEN);
-                      setNtfyTokenDraft(DEFAULT_NTFY_TOKEN);
-                      setSyncRoomKey(DEFAULT_PROFILE_TOPIC);
-                      setSyncRoomDraft(DEFAULT_PROFILE_TOPIC);
-                      pullStateFromCloud(true, DEFAULT_PROFILE_TOPIC, DEFAULT_NTFY_TOKEN);
-                    }}
-                    className="text-[11px] font-bold text-emerald-400 hover:underline"
-                  >
-                    1-Click Profile Sync
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const fresh = generateRandomSyncKey();
-                      setSyncRoomDraft(fresh);
-                      setSyncRoomKey(fresh);
-                      pushStateToCloud(undefined, true);
-                    }}
-                    className="text-[11px] font-bold text-rose-500 hover:underline"
-                  >
-                    + New Room
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSyncRoomDraft(DEFAULT_PROFILE_ROOM);
+                    setNtfyTokenDraft(DEFAULT_NTFY_TOKEN);
+                    setSyncRoomKey(DEFAULT_PROFILE_ROOM);
+                    setNtfyToken(DEFAULT_NTFY_TOKEN);
+                    pullStateFromCloud(true, DEFAULT_PROFILE_ROOM, DEFAULT_NTFY_TOKEN);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold transition"
+                >
+                  1-Click Profile Sync
+                </button>
               </div>
               <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                Authenticated with your default ntfy token and profile channel so Watchlist, Watch Later, Ratings &amp; Seen history sync across devices automatically.
+                Authenticated with your default ntfy token and profile channel so Favourites, Watch Later, Ratings &amp; Seen history sync across devices automatically.
               </p>
 
               <div className="space-y-2">
                 <input
-                  type="password"
-                  value={ntfyTokenDraft}
-                  onChange={(e) => setNtfyTokenDraft(e.target.value)}
-                  placeholder="ntfy.sh access token (tk_...)"
+                  type="text"
+                  value={syncRoomDraft}
+                  onChange={(e) => setSyncRoomDraft(sanitizeSyncKey(e.target.value))}
+                  placeholder="Profile channel topic..."
                   className={`w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
                     darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
                   }`}
                 />
                 <div className="flex items-center gap-2">
                   <input
-                    type="text"
-                    value={syncRoomDraft}
-                    onChange={(e) => setSyncRoomDraft(sanitizeSyncKey(e.target.value))}
-                    placeholder="Profile / Room topic key..."
+                    type="password"
+                    value={ntfyTokenDraft}
+                    onChange={(e) => setNtfyTokenDraft(e.target.value)}
+                    placeholder="ntfy.sh access token (tk_...)"
                     className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
                       darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
                     }`}
@@ -2940,11 +2952,16 @@ function CinemaApp() {
                   <button
                     type="button"
                     onClick={() => {
-                      const cleanRoom = sanitizeSyncKey(syncRoomDraft) || DEFAULT_PROFILE_TOPIC;
-                      const cleanToken = sanitizeNtfyToken(ntfyTokenDraft);
-                      setNtfyToken(cleanToken);
+                      const cleanRoom = sanitizeSyncKey(syncRoomDraft);
+                      const cleanToken = ntfyTokenDraft.trim();
                       setSyncRoomKey(cleanRoom);
-                      pullStateFromCloud(true, cleanRoom, cleanToken);
+                      setNtfyToken(cleanToken);
+                      if (cleanRoom) {
+                        pullStateFromCloud(true, cleanRoom, cleanToken);
+                      } else {
+                        setCloudSyncStatus('local');
+                        showToast('Disconnected Cloud Room');
+                      }
                     }}
                     className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition shrink-0"
                   >
@@ -3093,49 +3110,6 @@ function CinemaApp() {
         </div>
       )}
 
-      {/* Similar Scenes Modal */}
-      {similarModalItem && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
-          onClick={() => setSimilarModalItem(null)}
-        >
-          <div
-            className={`border rounded-3xl max-w-4xl w-full max-h-[85vh] overflow-y-auto p-6 space-y-5 shadow-2xl ${
-              darkMode ? 'bg-[#131c2e] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-            }`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className={`flex items-start justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
-              <div>
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-500">
-                  Related Titles
-                </span>
-                <h3 className={`text-lg font-extrabold mt-0.5 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-                  Similar to {similarModalItem.sceneTitle}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSimilarModalItem(null)}
-                className={`p-2 rounded-xl transition ${
-                  darkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                }`}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {similarScenes.length === 0 ? (
-              <p className="text-xs font-semibold text-slate-400 py-10 text-center">No closely related scenes found.</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {similarScenes.map(renderSceneCard)}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Keyboard Shortcuts Guide Modal */}
       {shortcutsModalOpen && (
         <div
@@ -3164,7 +3138,7 @@ function CinemaApp() {
             <div className="space-y-2 text-xs">
               {[
                 { label: 'Focus Search', key: '/' },
-                { label: 'Switch Views (Home, Live, Lucky, Cast, Watchlist)', key: '1 - 5' },
+                { label: 'Switch Views (Home, Live, Lucky, Cast, Favourites)', key: '1 - 5' },
                 { label: 'Shuffle Lucky Mix', key: 'R' },
                 { label: 'Toggle Multi-Grid (Live TV)', key: 'M' },
                 { label: 'Close Modal / Exit Theater', key: 'Esc' },
@@ -3267,6 +3241,15 @@ function CinemaApp() {
       }`}>
         <span>VXN Cinema</span>
         <span className="hidden sm:inline">&bull;</span>
+        <a
+          href="https://vxngallery.vercel.app"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-fuchsia-400 hover:underline font-bold"
+        >
+          VXN Gallery
+        </a>
+        <span className="hidden sm:inline">&bull;</span>
         <button
           type="button"
           onClick={() => setSyncModalOpen(true)}
@@ -3278,7 +3261,7 @@ function CinemaApp() {
               ? `Profile Synced (${syncRoomKey})`
               : cloudSyncStatus === 'syncing'
               ? 'Syncing...'
-              : 'Local Only (Click for Cross-Device Sync)'}
+              : 'Local Only (Click for 1-Click Sync)'}
           </strong>
         </button>
       </footer>
