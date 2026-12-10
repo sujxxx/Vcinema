@@ -56,6 +56,12 @@ const CLOUD_SYNC_CONFIG = {
   token: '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'
 };
 
+function sanitizeToken(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '');
+}
+
 function toBase64Utf8(str) {
   const bytes = new TextEncoder().encode(str);
   let bin = '';
@@ -307,7 +313,7 @@ function getRandomSubarray(arr, size) {
   return shuffled.slice(min);
 }
 
-export default function App() {
+function CinemaApp() {
   const [darkMode, setDarkMode] = useState(() => {
     try {
       const saved = localStorage.getItem('vxn_dark_mode');
@@ -319,9 +325,10 @@ export default function App() {
 
   const [cloudTokenInput, setCloudTokenInput] = useState(() => {
     try {
-      return localStorage.getItem('vxn_gh_sync_token') || CLOUD_SYNC_CONFIG.token || '';
+      const saved = localStorage.getItem('vxn_gh_sync_token');
+      return sanitizeToken(saved !== null ? saved : CLOUD_SYNC_CONFIG.token);
     } catch {
-      return CLOUD_SYNC_CONFIG.token || '';
+      return sanitizeToken(CLOUD_SYNC_CONFIG.token);
     }
   });
   const [syncModalOpen, setSyncModalOpen] = useState(false);
@@ -434,7 +441,10 @@ export default function App() {
   const hasHydratedCloudRef = useRef(false);
   const lastPushedSnapshotRef = useRef('');
 
-  const activeSyncToken = (cloudTokenInput || CLOUD_SYNC_CONFIG.token || '').trim();
+  const activeSyncToken = useMemo(
+    () => sanitizeToken(cloudTokenInput || CLOUD_SYNC_CONFIG.token),
+    [cloudTokenInput]
+  );
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
@@ -457,7 +467,7 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem('vxn_dark_mode', String(darkMode));
-      localStorage.setItem('vxn_gh_sync_token', cloudTokenInput);
+      localStorage.setItem('vxn_gh_sync_token', activeSyncToken);
       localStorage.setItem('vxn_scene_ratings', JSON.stringify(sceneRatings));
       localStorage.setItem('vxn_favorites', JSON.stringify(favorites));
       localStorage.setItem('vxn_watch_later', JSON.stringify(watchLater));
@@ -468,13 +478,13 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [darkMode, cloudTokenInput, sceneRatings, favorites, watchLater, watchedLinks, customChannelNames, pinnedChannelIds, savedMultiPresets]);
+  }, [darkMode, activeSyncToken, sceneRatings, favorites, watchLater, watchedLinks, customChannelNames, pinnedChannelIds, savedMultiPresets]);
 
   const pushStateToCloud = useCallback(async (overridePayload, isManual = false) => {
     if (!activeSyncToken) {
       setCloudSyncStatus('local');
       if (isManual) {
-        setLastSyncError('Add a GitHub Personal Access Token (Contents: Read & Write) to push to cinema-sync.json.');
+        setLastSyncError('Enter a valid GitHub Personal Access Token (Contents: Read & Write) to sync.');
       }
       return false;
     }
@@ -2765,8 +2775,8 @@ export default function App() {
               <input
                 type="password"
                 value={cloudTokenInput}
-                onChange={(e) => setCloudTokenInput(e.target.value)}
-                placeholder="github_pat_..."
+                onChange={(e) => setCloudTokenInput(sanitizeToken(e.target.value))}
+                placeholder="github_pat_... or ghp_..."
                 className={`w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
                   darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                 }`}
@@ -2776,23 +2786,46 @@ export default function App() {
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-between gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => pullStateFromCloud(true)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
-                  darkMode ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                onClick={() => {
+                  setCloudTokenInput('');
+                  setLastSyncError('');
+                  setCloudSyncStatus('local');
+                  cloudShaRef.current = null;
+                  try {
+                    localStorage.removeItem('vxn_gh_sync_token');
+                  } catch {
+                    // Ignore storage errors
+                  }
+                  showToast('Cleared saved token');
+                }}
+                className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                  darkMode ? 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Pull Now
+                Clear Token
               </button>
-              <button
-                type="button"
-                onClick={() => pushStateToCloud(undefined, true)}
-                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
-              >
-                Push Now
-              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => pullStateFromCloud(true)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                    darkMode ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                  }`}
+                >
+                  Pull Now
+                </button>
+                <button
+                  type="button"
+                  onClick={() => pushStateToCloud(undefined, true)}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
+                >
+                  Push Now
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2960,9 +2993,7 @@ export default function App() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className={`fixed bottom-5 right-4 left-4 sm:left-auto sm:right-6 z-50 px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 border ${
-          darkMode ? 'bg-slate-900 text-white border-slate-700' : 'bg-slate-900 text-white border-slate-800'
-        }`}>
+        <div className="fixed bottom-5 right-4 left-4 sm:left-auto sm:right-6 z-50 px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 border bg-slate-900 text-white border-slate-700">
           <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
           <span className="text-xs sm:text-sm font-bold">{toastMessage}</span>
         </div>
@@ -2990,5 +3021,46 @@ export default function App() {
         </button>
       </footer>
     </div>
+  );
+}
+
+class CinemaErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('VXN Cinema error boundary caught:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col items-center justify-center p-6 text-center gap-4">
+          <p className="text-sm font-semibold text-slate-300">Unable to display VXN Cinema right now.</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false })}
+            className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold"
+          >
+            Reload View
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export default function App() {
+  return (
+    <CinemaErrorBoundary>
+      <CinemaApp />
+    </CinemaErrorBoundary>
   );
 }
