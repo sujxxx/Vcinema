@@ -46,8 +46,8 @@ import {
 // --- Global Configuration ---
 const GITHUB_RAW_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
 const EMBED_TXT_URL = 'embed.txt';
-// Seed list used when opening in incognito / fresh browser profile with empty local storage
 const DEFAULT_SEED_WATCH_LATER = [];
+
 const CLOUD_SYNC_CONFIG = {
   owner: 'sujxxx',
   repo: 'gallery',
@@ -59,14 +59,18 @@ const CLOUD_SYNC_CONFIG = {
 function toBase64Utf8(str) {
   const bytes = new TextEncoder().encode(str);
   let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < bytes.length; i += 1) {
+    bin += String.fromCharCode(bytes[i]);
+  }
   return btoa(bin);
 }
 
 function fromBase64Utf8(b64) {
   const bin = atob(b64.replace(/\n/g, ''));
   const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
   return new TextDecoder().decode(bytes);
 }
 
@@ -82,62 +86,53 @@ const FALLBACK_EMBEDS = `
 <iframe src="https://thedaddy.li/cast/stream-505.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
 `;
 
-// Fresh, bright daylight-editorial accent tokens per view
 const STUDIO_ACCENTS = {
   home: {
     heroText: 'Catalog & Discovery',
     badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
     accentText: 'text-rose-600',
-    pillActive: 'bg-rose-600 text-white shadow-sm shadow-rose-600/20',
     selection: 'selection:bg-rose-600 selection:text-white'
   },
   live: {
     heroText: 'Live Broadcast & Multi-Grid',
     badgeClass: 'bg-red-50 text-red-700 border-red-200',
     accentText: 'text-red-600',
-    pillActive: 'bg-red-600 text-white shadow-sm shadow-red-600/20',
     selection: 'selection:bg-red-600 selection:text-white'
   },
   lucky: {
     heroText: 'Random Reel Shuffle',
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
     accentText: 'text-amber-600',
-    pillActive: 'bg-amber-500 text-slate-950 shadow-sm shadow-amber-500/25',
     selection: 'selection:bg-amber-500 selection:text-slate-950'
   },
   vixen: {
     heroText: 'Vixen Studio Archive',
     badgeClass: 'bg-pink-50 text-pink-700 border-pink-200',
     accentText: 'text-pink-600',
-    pillActive: 'bg-pink-600 text-white shadow-sm shadow-pink-600/20',
     selection: 'selection:bg-pink-600 selection:text-white'
   },
   tushy: {
     heroText: 'Tushy Studio Archive',
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
     accentText: 'text-amber-600',
-    pillActive: 'bg-amber-600 text-white shadow-sm shadow-amber-600/20',
     selection: 'selection:bg-amber-600 selection:text-white'
   },
   tushyraw: {
     heroText: 'TushyRaw Studio Archive',
     badgeClass: 'bg-orange-50 text-orange-700 border-orange-200',
     accentText: 'text-orange-600',
-    pillActive: 'bg-orange-600 text-white shadow-sm shadow-orange-600/20',
     selection: 'selection:bg-orange-600 selection:text-white'
   },
   blacked: {
     heroText: 'Blacked Studio Archive',
     badgeClass: 'bg-purple-50 text-purple-700 border-purple-200',
     accentText: 'text-purple-600',
-    pillActive: 'bg-purple-600 text-white shadow-sm shadow-purple-600/20',
     selection: 'selection:bg-purple-600 selection:text-white'
   },
   blackedraw: {
     heroText: 'BlackedRaw Studio Archive',
     badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
     accentText: 'text-indigo-600',
-    pillActive: 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/20',
     selection: 'selection:bg-indigo-600 selection:text-white'
   },
   performers: {
@@ -168,7 +163,6 @@ const STUDIO_ACCENTS = {
 
 const PAGE_BATCH_SIZE = 36;
 
-// --- Parsing & Sorting Helpers ---
 function parseEmbedText(rawText) {
   const channels = [];
   const lines = rawText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
@@ -183,7 +177,7 @@ function parseEmbedText(rawText) {
     }
 
     if (srcUrl) {
-      let channelNum = 'Live Channel ' + (idx + 1);
+      let channelNum = `Live Channel ${idx + 1}`;
       const streamMatch = srcUrl.match(/stream-(\d+)/i);
       if (streamMatch) {
         channelNum = `Stream #${streamMatch[1]}`;
@@ -314,7 +308,6 @@ function getRandomSubarray(arr, size) {
 }
 
 export default function App() {
-  // --- Dark / Light Theme State ---
   const [darkMode, setDarkMode] = useState(() => {
     try {
       const saved = localStorage.getItem('vxn_dark_mode');
@@ -324,7 +317,15 @@ export default function App() {
     }
   });
 
-  // --- Scene Ratings State (keyed by scene link or id) ---
+  const [cloudTokenInput, setCloudTokenInput] = useState(() => {
+    try {
+      return localStorage.getItem('vxn_gh_sync_token') || CLOUD_SYNC_CONFIG.token || '';
+    } catch {
+      return CLOUD_SYNC_CONFIG.token || '';
+    }
+  });
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+
   const [sceneRatings, setSceneRatings] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('vxn_scene_ratings') || '{}');
@@ -332,21 +333,18 @@ export default function App() {
       return {};
     }
   });
-  const [leaderboardTab, setLeaderboardTab] = useState('scenes'); // 'scenes' | 'performers'
+  const [leaderboardTab, setLeaderboardTab] = useState('scenes');
 
-  // --- Catalog & Live TV Data ---
   const [itemsData, setItemsData] = useState([]);
   const [performersMap, setPerformersMap] = useState({});
   const [liveChannels, setLiveChannels] = useState([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
 
-  // --- Navigation & UI State ---
   const [currentTab, setCurrentTab] = useState('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedPerformerFilter, setSelectedPerformerFilter] = useState(null);
   const [selectedCoStarFilter, setSelectedCoStarFilter] = useState(null);
 
-  // --- Watchlist & Watched History ---
   const [favorites, setFavorites] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('vxn_favorites') || '[]');
@@ -374,7 +372,6 @@ export default function App() {
   });
   const [hideWatched, setHideWatched] = useState(false);
 
-  // --- Search & Advanced Filters ---
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -383,18 +380,15 @@ export default function App() {
   const [advYear, setAdvYear] = useState('all');
   const [advSort, setAdvSort] = useState('date_desc');
 
-  // --- Pagination / Incremental Rendering Limits ---
   const [homeVisibleCount, setHomeVisibleCount] = useState(PAGE_BATCH_SIZE);
   const [studioVisibleCount, setStudioVisibleCount] = useState(PAGE_BATCH_SIZE);
 
-  // --- Tab-Specific Filters & Sorting ---
   const [studioSearchQuery, setStudioSearchQuery] = useState('');
   const [studioSort, setStudioSort] = useState('date_desc');
   const [perfSearchQuery, setPerfSearchQuery] = useState('');
   const [perfSort, setPerfSort] = useState('count_desc');
   const [liveSearchQuery, setLiveSearchQuery] = useState('');
 
-  // --- Live TV / MultiStream / Theater / Channel Customization ---
   const [currentLiveChannelIndex, setCurrentLiveChannelIndex] = useState(0);
   const [isTheaterMode, setIsTheaterMode] = useState(false);
   const [isMultiStreamMode, setIsMultiStreamMode] = useState(false);
@@ -427,21 +421,20 @@ export default function App() {
   const [editingChannelId, setEditingChannelId] = useState(null);
   const [editingChannelDraft, setEditingChannelDraft] = useState('');
 
-  // --- Similar Scenes & Shortcuts Modals ---
   const [similarModalItem, setSimilarModalItem] = useState(null);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
-
-  // --- Lucky Roll Trigger ---
   const [luckySeed, setLuckySeed] = useState(0);
 
-  // --- Toast & Refs ---
   const [toastMessage, setToastMessage] = useState(null);
-  const [cloudSyncStatus, setCloudSyncStatus] = useState('local'); // 'local' | 'synced' | 'syncing'
+  const [cloudSyncStatus, setCloudSyncStatus] = useState('local');
+  const [lastSyncError, setLastSyncError] = useState('');
   const searchInputRef = useRef(null);
   const importFileInputRef = useRef(null);
   const cloudShaRef = useRef(null);
   const hasHydratedCloudRef = useRef(false);
-  const lastSyncedPayloadRef = useRef('');
+  const lastPushedSnapshotRef = useRef('');
+
+  const activeSyncToken = (cloudTokenInput || CLOUD_SYNC_CONFIG.token || '').trim();
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
@@ -453,7 +446,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // Debounce home search input
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchInput.toLowerCase().trim());
@@ -462,10 +454,10 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Persist user preferences to localStorage
   useEffect(() => {
     try {
       localStorage.setItem('vxn_dark_mode', String(darkMode));
+      localStorage.setItem('vxn_gh_sync_token', cloudTokenInput);
       localStorage.setItem('vxn_scene_ratings', JSON.stringify(sceneRatings));
       localStorage.setItem('vxn_favorites', JSON.stringify(favorites));
       localStorage.setItem('vxn_watch_later', JSON.stringify(watchLater));
@@ -476,102 +468,19 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [darkMode, sceneRatings, favorites, watchLater, watchedLinks, customChannelNames, pinnedChannelIds, savedMultiPresets]);
+  }, [darkMode, cloudTokenInput, sceneRatings, favorites, watchLater, watchedLinks, customChannelNames, pinnedChannelIds, savedMultiPresets]);
 
-  // Cross-session / cross-device sync: hydrate from GitHub cinema-sync.json, else fall back to localStorage
-  useEffect(() => {
-    let cancelled = false;
-    async function hydrateCloudState() {
-      setCloudSyncStatus('syncing');
-      try {
-        if (CLOUD_SYNC_CONFIG.token) {
-          const res = await fetch(
-            `https://api.github.com/repos/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/contents/${CLOUD_SYNC_CONFIG.path}?ref=${CLOUD_SYNC_CONFIG.branch}&t=${Date.now()}`,
-            {
-              headers: {
-                Accept: 'application/vnd.github+json',
-                Authorization: `Bearer ${CLOUD_SYNC_CONFIG.token}`
-              }
-            }
-          );
-          if (res.ok && !cancelled) {
-            const data = await res.json();
-            cloudShaRef.current = data.sha;
-            const parsed = JSON.parse(fromBase64Utf8(data.content));
-            if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
-            if (Array.isArray(parsed.watchLater)) setWatchLater(parsed.watchLater);
-            if (Array.isArray(parsed.watchedLinks)) setWatchedLinks(parsed.watchedLinks);
-            if (parsed.sceneRatings && typeof parsed.sceneRatings === 'object') setSceneRatings(parsed.sceneRatings);
-            if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
-            if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') setCustomChannelNames(parsed.customChannelNames);
-            if (Array.isArray(parsed.pinnedChannelIds)) setPinnedChannelIds(parsed.pinnedChannelIds);
-            if (Array.isArray(parsed.savedMultiPresets)) setSavedMultiPresets(parsed.savedMultiPresets);
-            lastSyncedPayloadRef.current = JSON.stringify({
-              darkMode: typeof parsed.darkMode === 'boolean' ? parsed.darkMode : false,
-              favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
-              watchLater: Array.isArray(parsed.watchLater) ? parsed.watchLater : [],
-              watchedLinks: Array.isArray(parsed.watchedLinks) ? parsed.watchedLinks : [],
-              sceneRatings: parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {},
-              customChannelNames: parsed.customChannelNames && typeof parsed.customChannelNames === 'object' ? parsed.customChannelNames : {},
-              pinnedChannelIds: Array.isArray(parsed.pinnedChannelIds) ? parsed.pinnedChannelIds : [],
-              savedMultiPresets: Array.isArray(parsed.savedMultiPresets) ? parsed.savedMultiPresets : []
-            });
-            setCloudSyncStatus('synced');
-          } else if (!cancelled) {
-            setCloudSyncStatus('local');
-          }
-        } else {
-          // Read-only public raw fallback so incognito/fresh sessions can load shared data from cinema-sync.json
-          const rawRes = await fetch(
-            `https://raw.githubusercontent.com/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/refs/heads/${CLOUD_SYNC_CONFIG.branch}/${CLOUD_SYNC_CONFIG.path}?t=${Date.now()}`
-          );
-          if (rawRes.ok && !cancelled) {
-            const parsed = await rawRes.json();
-            if (Array.isArray(parsed.favorites) && parsed.favorites.length > 0) {
-              setFavorites(prev => (prev.length > 0 ? prev : parsed.favorites));
-            }
-            if (Array.isArray(parsed.watchLater) && parsed.watchLater.length > 0) {
-              setWatchLater(prev => (prev.length > 0 ? prev : parsed.watchLater));
-            }
-            if (Array.isArray(parsed.watchedLinks) && parsed.watchedLinks.length > 0) {
-              setWatchedLinks(prev => (prev.length > 0 ? prev : parsed.watchedLinks));
-            }
-            if (parsed.sceneRatings && typeof parsed.sceneRatings === 'object' && Object.keys(parsed.sceneRatings).length > 0) {
-              setSceneRatings(prev => (Object.keys(prev).length > 0 ? prev : parsed.sceneRatings));
-            }
-            if (typeof parsed.darkMode === 'boolean' && localStorage.getItem('vxn_dark_mode') === null) {
-              setDarkMode(parsed.darkMode);
-            }
-            if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object' && Object.keys(parsed.customChannelNames).length > 0) {
-              setCustomChannelNames(prev => (Object.keys(prev).length > 0 ? prev : parsed.customChannelNames));
-            }
-            if (Array.isArray(parsed.pinnedChannelIds) && parsed.pinnedChannelIds.length > 0) {
-              setPinnedChannelIds(prev => (prev.length > 0 ? prev : parsed.pinnedChannelIds));
-            }
-            if (Array.isArray(parsed.savedMultiPresets) && parsed.savedMultiPresets.length > 0) {
-              setSavedMultiPresets(prev => (prev.length > 0 ? prev : parsed.savedMultiPresets));
-            }
-            setCloudSyncStatus('synced');
-          } else if (!cancelled) {
-            setCloudSyncStatus('local');
-          }
-        }
-      } catch {
-        if (!cancelled) setCloudSyncStatus('local');
-      } finally {
-        if (!cancelled) hasHydratedCloudRef.current = true;
+  const pushStateToCloud = useCallback(async (overridePayload, isManual = false) => {
+    if (!activeSyncToken) {
+      setCloudSyncStatus('local');
+      if (isManual) {
+        setLastSyncError('Add a GitHub Personal Access Token (Contents: Read & Write) to push to cinema-sync.json.');
       }
+      return false;
     }
-    hydrateCloudState();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
-  // Push updates to GitHub cinema-sync.json when cloud token is configured
-  useEffect(() => {
-    if (!hasHydratedCloudRef.current || !CLOUD_SYNC_CONFIG.token) return;
-    const stateSnapshot = {
+    const payload = overridePayload || {
+      updatedAt: new Date().toISOString(),
       darkMode,
       favorites,
       watchLater,
@@ -581,65 +490,164 @@ export default function App() {
       pinnedChannelIds,
       savedMultiPresets
     };
-    const serializedSnapshot = JSON.stringify(stateSnapshot);
-    if (serializedSnapshot === lastSyncedPayloadRef.current) return;
 
-    const payload = {
-      updatedAt: new Date().toISOString(),
-      ...stateSnapshot
-    };
-    const timer = setTimeout(async () => {
-      setCloudSyncStatus('syncing');
-      try {
-        if (!cloudShaRef.current) {
-          const headRes = await fetch(
-            `https://api.github.com/repos/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/contents/${CLOUD_SYNC_CONFIG.path}?ref=${CLOUD_SYNC_CONFIG.branch}`,
-            {
-              headers: {
-                Accept: 'application/vnd.github+json',
-                Authorization: `Bearer ${CLOUD_SYNC_CONFIG.token}`
-              }
-            }
-          );
-          if (headRes.ok) {
-            const headData = await headRes.json();
-            cloudShaRef.current = headData.sha;
+    const comparable = JSON.stringify({
+      darkMode: payload.darkMode,
+      favorites: payload.favorites,
+      watchLater: payload.watchLater,
+      watchedLinks: payload.watchedLinks,
+      sceneRatings: payload.sceneRatings,
+      customChannelNames: payload.customChannelNames,
+      pinnedChannelIds: payload.pinnedChannelIds,
+      savedMultiPresets: payload.savedMultiPresets
+    });
+
+    if (!isManual && comparable === lastPushedSnapshotRef.current) {
+      return true;
+    }
+
+    setCloudSyncStatus('syncing');
+    setLastSyncError('');
+
+    try {
+      const apiBase = `https://api.github.com/repos/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/contents/${CLOUD_SYNC_CONFIG.path}`;
+      if (!cloudShaRef.current) {
+        const headRes = await fetch(`${apiBase}?ref=${CLOUD_SYNC_CONFIG.branch}&t=${Date.now()}`, {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${activeSyncToken}`
           }
+        });
+        if (headRes.ok) {
+          const headData = await headRes.json();
+          cloudShaRef.current = headData.sha;
+        } else if (headRes.status !== 404) {
+          const errBody = await headRes.json().catch(() => ({}));
+          throw new Error(errBody.message || `GitHub read failed (${headRes.status})`);
         }
+      }
 
-        const putRes = await fetch(
-          `https://api.github.com/repos/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/contents/${CLOUD_SYNC_CONFIG.path}`,
+      const putRes = await fetch(apiBase, {
+        method: 'PUT',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeSyncToken}`
+        },
+        body: JSON.stringify({
+          message: 'Sync VXN Cinema ratings, watch later & preferences',
+          content: toBase64Utf8(JSON.stringify(payload, null, 2)),
+          branch: CLOUD_SYNC_CONFIG.branch,
+          ...(cloudShaRef.current ? { sha: cloudShaRef.current } : {})
+        })
+      });
+
+      if (!putRes.ok) {
+        const errBody = await putRes.json().catch(() => ({}));
+        throw new Error(errBody.message || `GitHub write failed (${putRes.status})`);
+      }
+
+      const putData = await putRes.json();
+      if (putData.content?.sha) {
+        cloudShaRef.current = putData.content.sha;
+      }
+      lastPushedSnapshotRef.current = comparable;
+      setCloudSyncStatus('synced');
+      if (isManual) showToast('Pushed to cinema-sync.json');
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Cloud sync failed';
+      setLastSyncError(msg);
+      setCloudSyncStatus('local');
+      if (isManual) showToast(`Sync error: ${msg}`);
+      return false;
+    }
+  }, [activeSyncToken, darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets, showToast]);
+
+  const pullStateFromCloud = useCallback(async (isManual = false) => {
+    setCloudSyncStatus('syncing');
+    setLastSyncError('');
+    try {
+      let parsed = null;
+      if (activeSyncToken) {
+        const res = await fetch(
+          `https://api.github.com/repos/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/contents/${CLOUD_SYNC_CONFIG.path}?ref=${CLOUD_SYNC_CONFIG.branch}&t=${Date.now()}`,
           {
-            method: 'PUT',
             headers: {
               Accept: 'application/vnd.github+json',
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${CLOUD_SYNC_CONFIG.token}`
-            },
-            body: JSON.stringify({
-              message: 'Sync VXN Cinema ratings, watchlist & preferences',
-              content: toBase64Utf8(JSON.stringify(payload, null, 2)),
-              branch: CLOUD_SYNC_CONFIG.branch,
-              ...(cloudShaRef.current ? { sha: cloudShaRef.current } : {})
-            })
+              Authorization: `Bearer ${activeSyncToken}`
+            }
           }
         );
-        if (putRes.ok) {
-          const putData = await putRes.json();
-          if (putData.content?.sha) cloudShaRef.current = putData.content.sha;
-          lastSyncedPayloadRef.current = serializedSnapshot;
-          setCloudSyncStatus('synced');
-        } else {
-          setCloudSyncStatus('local');
+        if (res.ok) {
+          const data = await res.json();
+          cloudShaRef.current = data.sha;
+          if (data.content && data.content.trim().length > 0) {
+            parsed = JSON.parse(fromBase64Utf8(data.content));
+          }
+        } else if (res.status !== 404) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.message || `GitHub fetch failed (${res.status})`);
         }
-      } catch {
-        setCloudSyncStatus('local');
+      } else {
+        const rawRes = await fetch(
+          `https://raw.githubusercontent.com/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/refs/heads/${CLOUD_SYNC_CONFIG.branch}/${CLOUD_SYNC_CONFIG.path}?t=${Date.now()}`
+        );
+        if (rawRes.ok) {
+          const rawText = await rawRes.text();
+          if (rawText.trim().length > 0) {
+            parsed = JSON.parse(rawText);
+          }
+        }
       }
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets]);
 
-  // Load remote catalog & embed channels
+      if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
+        if (Array.isArray(parsed.watchLater)) setWatchLater(parsed.watchLater);
+        if (Array.isArray(parsed.watchedLinks)) setWatchedLinks(parsed.watchedLinks);
+        if (parsed.sceneRatings && typeof parsed.sceneRatings === 'object') setSceneRatings(parsed.sceneRatings);
+        if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
+        if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') setCustomChannelNames(parsed.customChannelNames);
+        if (Array.isArray(parsed.pinnedChannelIds)) setPinnedChannelIds(parsed.pinnedChannelIds);
+        if (Array.isArray(parsed.savedMultiPresets)) setSavedMultiPresets(parsed.savedMultiPresets);
+        lastPushedSnapshotRef.current = JSON.stringify({
+          darkMode: Boolean(parsed.darkMode),
+          favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+          watchLater: Array.isArray(parsed.watchLater) ? parsed.watchLater : [],
+          watchedLinks: Array.isArray(parsed.watchedLinks) ? parsed.watchedLinks : [],
+          sceneRatings: parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {},
+          customChannelNames: parsed.customChannelNames && typeof parsed.customChannelNames === 'object' ? parsed.customChannelNames : {},
+          pinnedChannelIds: Array.isArray(parsed.pinnedChannelIds) ? parsed.pinnedChannelIds : [],
+          savedMultiPresets: Array.isArray(parsed.savedMultiPresets) ? parsed.savedMultiPresets : []
+        });
+        setCloudSyncStatus('synced');
+        if (isManual) showToast('Pulled latest data from cinema-sync.json');
+      } else {
+        setCloudSyncStatus(activeSyncToken ? 'synced' : 'local');
+        if (isManual) showToast('cinema-sync.json is currently empty');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Pull failed';
+      setLastSyncError(msg);
+      setCloudSyncStatus('local');
+      if (isManual) showToast(`Pull error: ${msg}`);
+    } finally {
+      hasHydratedCloudRef.current = true;
+    }
+  }, [activeSyncToken, showToast]);
+
+  useEffect(() => {
+    pullStateFromCloud(false);
+  }, [pullStateFromCloud]);
+
+  useEffect(() => {
+    if (!hasHydratedCloudRef.current || !activeSyncToken) return;
+    const timer = setTimeout(() => {
+      pushStateToCloud(undefined, false);
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [activeSyncToken, darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets, pushStateToCloud]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -777,7 +785,6 @@ export default function App() {
     setHomeVisibleCount(PAGE_BATCH_SIZE);
   }, []);
 
-  // --- Watchlist Export / Import ---
   const exportWatchlist = useCallback((format = 'txt') => {
     if (favorites.length === 0) {
       showToast('Watchlist is empty');
@@ -832,7 +839,6 @@ export default function App() {
     reader.readAsText(file);
   }, [showToast]);
 
-  // --- Live Channel Helpers ---
   const getChannelDisplayName = useCallback((channel) => {
     if (!channel) return 'Stream';
     return customChannelNames[channel.id] || channel.defaultName;
@@ -914,7 +920,6 @@ export default function App() {
     showToast(`Loaded ${preset.name}`);
   }, [showToast]);
 
-  // --- Global Keyboard Shortcuts ---
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -924,6 +929,10 @@ export default function App() {
         }
         if (shortcutsModalOpen) {
           setShortcutsModalOpen(false);
+          return;
+        }
+        if (syncModalOpen) {
+          setSyncModalOpen(false);
           return;
         }
         if (isTheaterMode) {
@@ -965,7 +974,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [similarModalItem, shortcutsModalOpen, isTheaterMode, currentTab, switchTab]);
+  }, [similarModalItem, shortcutsModalOpen, syncModalOpen, isTheaterMode, currentTab, switchTab]);
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
 
@@ -973,7 +982,6 @@ export default function App() {
     return Object.keys(performersMap).sort();
   }, [performersMap]);
 
-  // "On This Day" Anniversary Scenes (Matching current MM-DD across past years)
   const onThisDayScenes = useMemo(() => {
     if (itemsData.length === 0) return [];
     const now = new Date();
@@ -1055,7 +1063,6 @@ export default function App() {
     return list;
   }, [performersMap, perfSearchQuery, perfSort]);
 
-  // Performer Profile Analytics (Studio Breakdown + Frequent Co-Stars)
   const performerInsights = useMemo(() => {
     if (!selectedPerformerFilter) return null;
     const scenes = performersMap[selectedPerformerFilter] || [];
@@ -1098,7 +1105,6 @@ export default function App() {
     };
   }, [selectedPerformerFilter, selectedCoStarFilter, performersMap]);
 
-  // Similar Scenes Computation
   const similarScenes = useMemo(() => {
     if (!similarModalItem) return [];
     const targetPerfs = new Set(similarModalItem.performers);
@@ -1121,7 +1127,6 @@ export default function App() {
       .map(entry => entry.item);
   }, [similarModalItem, itemsData]);
 
-  // Filtered & Pinned Live Channels
   const filteredLiveChannels = useMemo(() => {
     let list = [...liveChannels];
     if (liveSearchQuery.trim().length > 0) {
@@ -1139,7 +1144,6 @@ export default function App() {
 
   const activeLiveChannel = liveChannels[currentLiveChannelIndex] || liveChannels[0] || null;
 
-  // Leaderboard Rankings: Top Rated Scenes & Top Rated Performers
   const leaderboardData = useMemo(() => {
     const ratedScenes = itemsData
       .map(item => {
@@ -1160,7 +1164,12 @@ export default function App() {
       if (rating > 0) {
         item.performers.forEach(perf => {
           if (!performerStats[perf]) {
-            performerStats[perf] = { name: perf, totalPoints: 0, ratedCount: 0, totalScenes: (performersMap[perf] || []).length };
+            performerStats[perf] = {
+              name: perf,
+              totalPoints: 0,
+              ratedCount: 0,
+              totalScenes: (performersMap[perf] || []).length
+            };
           }
           performerStats[perf].totalPoints += rating;
           performerStats[perf].ratedCount += 1;
@@ -1184,156 +1193,155 @@ export default function App() {
   const renderSceneCard = (item) => {
     const ratingKey = item.link || item.id;
     const currentRating = sceneRatings[ratingKey] || 0;
-  const isFav = favorites.includes(item.link);
-  const isWatchLater = watchLater.includes(item.link);
-  const isWatched = watchedLinks.includes(item.link);
-  const badgeInfo = STUDIO_ACCENTS[item.studio] || STUDIO_ACCENTS.home;
+    const isFav = favorites.includes(item.link);
+    const isWatchLater = watchLater.includes(item.link);
+    const isWatched = watchedLinks.includes(item.link);
+    const badgeInfo = STUDIO_ACCENTS[item.studio] || STUDIO_ACCENTS.home;
 
-  return (
-    <div
-      key={item.uid}
-      className={`relative border rounded-2xl overflow-hidden transition duration-300 flex flex-col justify-between group ${
-        darkMode
-          ? `bg-[#131c2e] shadow-lg hover:border-slate-600 ${isWatched ? 'border-slate-800/40 opacity-85' : 'border-slate-800/80'}`
-          : `bg-white shadow-sm hover:shadow-md hover:border-slate-300 ${isWatched ? 'border-slate-200/70 opacity-85' : 'border-slate-200'}`
-      }`}
-    >
-      <div className="p-4 sm:p-5 space-y-2.5 sm:space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border tracking-wider ${badgeInfo.badgeClass}`}>
-              {item.studio.toUpperCase()}
-            </span>
-            {isWatched && (
+    return (
+      <div
+        key={item.uid}
+        className={`relative border rounded-2xl overflow-hidden transition duration-300 flex flex-col justify-between group ${
+          darkMode
+            ? `bg-[#131c2e] shadow-lg hover:border-slate-600 ${isWatched ? 'border-slate-800/40 opacity-85' : 'border-slate-800/80'}`
+            : `bg-white shadow-sm hover:shadow-md hover:border-slate-300 ${isWatched ? 'border-slate-200/70 opacity-85' : 'border-slate-200'}`
+        }`}
+      >
+        <div className="p-4 sm:p-5 space-y-2.5 sm:space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border tracking-wider ${badgeInfo.badgeClass}`}>
+                {item.studio.toUpperCase()}
+              </span>
+              {isWatched && (
+                <button
+                  type="button"
+                  onClick={() => toggleWatchedStatus(item.link)}
+                  className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/30 flex items-center gap-1"
+                  title="Click to mark unseen"
+                >
+                  <Check className="w-2.5 h-2.5" /> Seen
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => toggleWatchedStatus(item.link)}
-                className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/30 flex items-center gap-1"
-                title="Click to mark unseen"
+                onClick={() => setSimilarModalItem(item)}
+                className={`transition p-1 ${darkMode ? 'text-slate-400 hover:text-amber-400' : 'text-slate-500 hover:text-amber-600'}`}
+                title="Find Similar Scenes"
               >
-                <Check className="w-2.5 h-2.5" /> Seen
+                <Layers className="w-4 h-4" />
               </button>
+              <button
+                type="button"
+                onClick={() => toggleWatchLater(item.link)}
+                className={`transition p-1 ${
+                  isWatchLater
+                    ? 'text-sky-500'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-sky-400'
+                    : 'text-slate-500 hover:text-sky-600'
+                }`}
+                title={isWatchLater ? 'Remove from Watch Later' : 'Save for Watch Later'}
+              >
+                <Clock className={`w-4 h-4 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleFavorite(item.link)}
+                className={`transition p-1 ${darkMode ? 'text-slate-400 hover:text-rose-500' : 'text-slate-500 hover:text-rose-600'}`}
+                title={isFav ? 'Remove from Watchlist' : 'Add to Watchlist'}
+              >
+                <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1 pt-0.5">
+            <h4
+              className={`text-xs sm:text-sm font-bold group-hover:text-rose-500 transition line-clamp-2 leading-snug ${
+                darkMode ? 'text-white' : 'text-slate-900'
+              }`}
+              title={item.sceneTitle}
+            >
+              {item.sceneTitle}
+            </h4>
+            <p className={`text-[11px] sm:text-xs font-medium ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              <span className={darkMode ? 'text-slate-300' : 'text-slate-800'}>{item.dateStr}</span> &bull;{' '}
+              <span>
+                {item.performers.length > 0 ? (
+                  item.performers.map((perf, idx) => (
+                    <React.Fragment key={perf + idx}>
+                      {idx > 0 && ', '}
+                      <span
+                        onClick={() => selectPerformer(perf)}
+                        className={`hover:underline cursor-pointer transition ${
+                          darkMode ? 'text-rose-400/90 hover:text-rose-300' : 'text-rose-600 hover:text-rose-700'
+                        }`}
+                      >
+                        {perf}
+                      </span>
+                    </React.Fragment>
+                  ))
+                ) : (
+                  'Solo / Unknown'
+                )}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between pt-1">
+            <div className="flex items-center gap-0.5" role="group" aria-label={`Rate ${item.sceneTitle}`}>
+              {[1, 2, 3, 4, 5].map(starVal => {
+                const active = starVal <= currentRating;
+                return (
+                  <button
+                    key={starVal}
+                    type="button"
+                    onClick={() => rateScene(ratingKey, starVal)}
+                    className="p-0.5 rounded transition hover:scale-110"
+                    title={`Rate ${starVal} star${starVal > 1 ? 's' : ''}`}
+                  >
+                    <Star
+                      className={`w-3.5 h-3.5 ${
+                        active
+                          ? 'fill-amber-400 text-amber-400'
+                          : darkMode
+                          ? 'text-slate-600 hover:text-amber-300'
+                          : 'text-slate-300 hover:text-amber-400'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            {currentRating > 0 && (
+              <span className="text-[11px] font-bold text-amber-500">{currentRating}.0 / 5</span>
             )}
           </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setSimilarModalItem(item)}
-              className={`transition p-1 ${darkMode ? 'text-slate-400 hover:text-amber-400' : 'text-slate-500 hover:text-amber-600'}`}
-              title="Find Similar Scenes"
-            >
-              <Layers className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleWatchLater(item.link)}
-              className={`transition p-1 ${
-                isWatchLater
-                  ? 'text-sky-500'
-                  : darkMode
-                  ? 'text-slate-400 hover:text-sky-400'
-                  : 'text-slate-500 hover:text-sky-600'
-              }`}
-              title={isWatchLater ? 'Remove from Watch Later' : 'Save for Watch Later'}
-            >
-              <Clock className={`w-4 h-4 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleFavorite(item.link)}
-              className={`transition p-1 ${darkMode ? 'text-slate-400 hover:text-rose-500' : 'text-slate-500 hover:text-rose-600'}`}
-              title={isFav ? 'Remove from Watchlist' : 'Add to Watchlist'}
-            >
-              <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
-            </button>
-          </div>
         </div>
 
-        <div className="space-y-1 pt-0.5">
-          <h4
-            className={`text-xs sm:text-sm font-bold group-hover:text-rose-500 transition line-clamp-2 leading-snug ${
-              darkMode ? 'text-white' : 'text-slate-900'
+        <div className="p-3 sm:p-4 pt-0">
+          <a
+            href={item.link}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => markAsWatched(item.link)}
+            className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-2 text-xs font-semibold ${
+              darkMode
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
             }`}
-            title={item.sceneTitle}
+            title="Open Scene"
           >
-            {item.sceneTitle}
-          </h4>
-          <p className={`text-[11px] sm:text-xs font-medium ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-            <span className={darkMode ? 'text-slate-300' : 'text-slate-800'}>{item.dateStr}</span> &bull;{' '}
-            <span>
-              {item.performers.length > 0 ? (
-                item.performers.map((perf, idx) => (
-                  <React.Fragment key={perf + idx}>
-                    {idx > 0 && ', '}
-                    <span
-                      onClick={() => selectPerformer(perf)}
-                      className={`hover:underline cursor-pointer transition ${
-                        darkMode ? 'text-rose-400/90 hover:text-rose-300' : 'text-rose-600 hover:text-rose-700'
-                      }`}
-                    >
-                      {perf}
-                    </span>
-                  </React.Fragment>
-                ))
-              ) : (
-                'Solo / Unknown'
-              )}
-            </span>
-          </p>
-        </div>
-
-        {/* 1-5 Star Rating Bar */}
-        <div className="flex items-center justify-between pt-1">
-          <div className="flex items-center gap-0.5" role="group" aria-label={`Rate ${item.sceneTitle}`}>
-            {[1, 2, 3, 4, 5].map(starVal => {
-              const active = starVal <= currentRating;
-              return (
-                <button
-                  key={starVal}
-                  type="button"
-                  onClick={() => rateScene(ratingKey, starVal)}
-                  className="p-0.5 rounded transition hover:scale-110"
-                  title={`Rate ${starVal} star${starVal > 1 ? 's' : ''}`}
-                >
-                  <Star
-                    className={`w-3.5 h-3.5 ${
-                      active
-                        ? 'fill-amber-400 text-amber-400'
-                        : darkMode
-                        ? 'text-slate-600 hover:text-amber-300'
-                        : 'text-slate-300 hover:text-amber-400'
-                    }`}
-                  />
-                </button>
-              );
-            })}
-          </div>
-          {currentRating > 0 && (
-            <span className="text-[11px] font-bold text-amber-500">{currentRating}.0 / 5</span>
-          )}
+            <ExternalLink className="w-3.5 h-3.5" /> Open
+          </a>
         </div>
       </div>
-
-      <div className="p-3 sm:p-4 pt-0">
-        <a
-          href={item.link}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() => markAsWatched(item.link)}
-          className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-2 text-xs font-semibold ${
-            darkMode
-              ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
-          }`}
-          title="Open Scene"
-        >
-          <ExternalLink className="w-3.5 h-3.5" /> Open
-        </a>
-      </div>
-    </div>
-  );
-};
+    );
+  };
 
   const navTabs = [
     { id: 'home', label: 'Home' },
@@ -1361,118 +1369,112 @@ export default function App() {
         darkMode ? 'bg-[#0b0f19] text-slate-100' : 'bg-[#f8fafc] text-slate-900'
       } ${activeTheme.selection} transition-colors duration-300`}
     >
-      {/* Header / Navbar */}
+      {/* Compact Single-Row Top Bar */}
       <header
         className={`sticky top-0 z-50 backdrop-blur-md border-b transition-all duration-300 ${
-          darkMode ? 'bg-[#0b0f19]/90 border-slate-800/60' : 'bg-white/90 border-slate-200/80 shadow-xs'
+          darkMode ? 'bg-[#0b0f19]/90 border-slate-800/60' : 'bg-white/90 border-slate-200/80 shadow-2xs'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => switchTab('home')}
-            className="flex items-center gap-2 text-left shrink-0 group"
-          >
-            <span className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-xs group-hover:bg-rose-700 transition">
-              <Clapperboard className="w-4 h-4" />
-            </span>
-            <span className={`text-sm font-extrabold tracking-tight ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-              VXN
-            </span>
-          </button>
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => switchTab('home')}
+              className="text-base sm:text-lg font-extrabold tracking-tight text-rose-600 flex items-center gap-1.5 shrink-0"
+            >
+              <Clapperboard className="w-5 h-5" />
+              <span>VXN</span>
+            </button>
 
-          <nav className="hidden lg:flex items-center gap-1 overflow-x-auto no-scrollbar">
-            {navTabs.map(tab => {
-              const isActive = currentTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => switchTab(tab.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap ${
-                    isActive
-                      ? activeTheme.pillActive
-                      : darkMode
-                      ? 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+            <nav className="hidden lg:flex items-center gap-0.5 text-xs font-semibold overflow-x-auto no-scrollbar">
+              {navTabs.map(tab => {
+                const isActive = currentTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => switchTab(tab.id)}
+                    className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 whitespace-nowrap ${
+                      isActive
+                        ? 'bg-rose-600 text-white shadow-2xs'
+                        : darkMode
+                        ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => switchTab('watchlater')}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
                 currentTab === 'watchlater'
-                  ? 'bg-sky-600 text-white shadow-xs'
+                  ? 'bg-sky-600 text-white'
                   : darkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                   : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
               }`}
               title="Watch Later"
             >
               <Clock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Later</span>
               <span>({watchLater.length})</span>
             </button>
 
             <button
               type="button"
               onClick={() => switchTab('watchlist')}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
                 currentTab === 'watchlist'
-                  ? 'bg-rose-600 text-white shadow-xs'
+                  ? 'bg-rose-600 text-white'
                   : darkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-white'
-                  : 'bg-rose-600 hover:bg-rose-700 text-white shadow-xs'
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                  : 'bg-rose-600 hover:bg-rose-700 text-white'
               }`}
               title="Watchlist"
             >
               <Heart className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Saved</span>
               <span>({favorites.length})</span>
             </button>
 
             <button
               type="button"
               onClick={() => setDarkMode(prev => !prev)}
-              className={`p-2 rounded-xl border transition ${
+              className={`p-1.5 rounded-lg border transition ${
                 darkMode
-                  ? 'bg-slate-800/80 hover:bg-slate-700 text-amber-300 border-slate-700'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                  ? 'bg-slate-800 border-slate-700 text-amber-400 hover:bg-slate-700'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
               }`}
-              title={darkMode ? 'Light Mode' : 'Dark Mode'}
-              aria-label="Toggle Theme"
+              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label="Toggle Dark or Light Mode"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {/* Mobile Menu Button */}
             <button
               type="button"
               onClick={() => setMobileMenuOpen(prev => !prev)}
-              className={`lg:hidden p-2 rounded-xl transition ${
+              className={`lg:hidden p-1.5 rounded-lg transition ${
                 darkMode
-                  ? 'bg-slate-800/70 hover:bg-slate-700 text-slate-200'
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
               }`}
               aria-label="Toggle Menu"
             >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile Nav Drawer */}
         {mobileMenuOpen && (
           <div
-            className={`lg:hidden px-4 pb-4 pt-2 border-t grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-bold ${
+            className={`lg:hidden px-4 pb-3 pt-2 border-t grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-semibold ${
               darkMode ? 'bg-[#0b0f19] border-slate-800/80 text-slate-300' : 'bg-white border-slate-200 text-slate-700'
             }`}
           >
@@ -1483,7 +1485,7 @@ export default function App() {
                 onClick={() => switchTab(tab.id)}
                 className={`py-2 px-3 rounded-xl text-left flex items-center gap-2 ${
                   currentTab === tab.id
-                    ? activeTheme.pillActive
+                    ? 'bg-rose-600 text-white'
                     : darkMode
                     ? 'hover:bg-slate-800/60'
                     : 'hover:bg-slate-100'
@@ -1499,13 +1501,12 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-grow pb-20">
-        {/* Hero / Search Header Section */}
         <section
-          className={`relative border-b pt-10 pb-10 px-4 sm:px-6 overflow-hidden ${
+          className={`relative border-b pt-9 pb-9 px-4 sm:px-6 overflow-hidden ${
             darkMode ? 'bg-[#0b0f19] border-slate-800/70' : 'bg-white border-slate-200/80'
           }`}
         >
-          <div className="max-w-4xl mx-auto text-center space-y-6">
+          <div className="max-w-4xl mx-auto text-center space-y-5">
             <div className="space-y-2">
               <div
                 className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold tracking-wide uppercase border ${activeTheme.badgeClass}`}
@@ -1528,7 +1529,7 @@ export default function App() {
                       value={searchInput}
                       onChange={(e) => setSearchInput(e.target.value)}
                       placeholder="Search by performer, studio, title, or date... (Press /)"
-                      className={`w-full pl-11 pr-24 py-3.5 rounded-2xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition shadow-xs border ${
+                      className={`w-full pl-11 pr-24 py-3.5 rounded-2xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition shadow-2xs border ${
                         darkMode
                           ? 'bg-[#131c2e] border-slate-700/80 text-white placeholder-slate-400'
                           : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
@@ -1568,7 +1569,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Advanced Filter Drawer */}
                 {advancedOpen && (
                   <div
                     className={`max-w-3xl mx-auto border rounded-2xl p-4 sm:p-5 text-left space-y-4 shadow-lg ${
@@ -1714,7 +1714,6 @@ export default function App() {
           </div>
         </section>
 
-        {/* Dynamic Tab Container */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-10">
           {isLoadingData && currentTab !== 'live' ? (
             <div className="flex flex-col items-center justify-center py-20 text-slate-500 gap-3">
@@ -1724,7 +1723,6 @@ export default function App() {
           ) : currentTab === 'home' ? (
             !hasActiveHomeFilter ? (
               <>
-                {/* On This Day Anniversary Rail */}
                 {onThisDayScenes.length > 0 && (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
@@ -1805,7 +1803,7 @@ export default function App() {
                           className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${
                             darkMode
                               ? 'bg-[#131c2e] hover:bg-slate-800 text-white border-slate-700'
-                              : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-300 shadow-xs'
+                              : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-300 shadow-2xs'
                           }`}
                         >
                           <ChevronDown className="w-4 h-4 text-rose-600" />
@@ -1860,9 +1858,8 @@ export default function App() {
 
               {isMultiStreamMode ? (
                 <div className="space-y-6">
-                  {/* Layout Picker & Saved Presets Bar */}
                   <div className={`border rounded-2xl p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 ${
-                    darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+                    darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
                   }`}>
                     <div className="flex items-center gap-2 flex-wrap">
                       <Grid className="w-4 h-4 text-red-600" />
@@ -1926,7 +1923,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* MultiStream Slots */}
                   <div
                     className={`grid gap-4 ${
                       soloSlotIndex !== null
@@ -1948,7 +1944,7 @@ export default function App() {
                         <div
                           key={slotIdx}
                           className={`border rounded-2xl p-3 sm:p-4 flex flex-col space-y-3 transition ${
-                            darkMode ? 'bg-[#131c2e]' : 'bg-white shadow-xs'
+                            darkMode ? 'bg-[#131c2e]' : 'bg-white shadow-2xs'
                           } ${
                             isSoloed
                               ? 'border-red-500 ring-2 ring-red-500/20'
@@ -2058,9 +2054,8 @@ export default function App() {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-                  {/* Channel Sidebar */}
                   <div className={`lg:col-span-1 border rounded-2xl p-4 flex flex-col space-y-3 max-h-[600px] overflow-hidden ${
-                    darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+                    darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
                   }`}>
                     <div className="relative">
                       <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
@@ -2092,7 +2087,7 @@ export default function App() {
                               key={ch.id}
                               className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-between gap-1.5 ${
                                 isActive
-                                  ? 'bg-red-600 text-white border-red-600 shadow-xs'
+                                  ? 'bg-red-600 text-white border-red-600 shadow-2xs'
                                   : darkMode
                                   ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-slate-800'
                                   : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200/80'
@@ -2170,9 +2165,8 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Main Stream Player */}
                   <div className={`lg:col-span-3 border rounded-2xl p-4 sm:p-5 flex flex-col space-y-4 ${
-                    darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+                    darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
                   }`}>
                     {activeLiveChannel ? (
                       <>
@@ -2252,7 +2246,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setLuckySeed(s => s + 1)}
-                    className="flex-1 sm:flex-initial px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2"
+                    className="flex-1 sm:flex-initial px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-xs rounded-xl shadow-2xs transition flex items-center justify-center gap-2"
                   >
                     <Shuffle className="w-3.5 h-3.5" /> Shuffle Again (R)
                   </button>
@@ -2266,7 +2260,7 @@ export default function App() {
             selectedPerformerFilter && performerInsights ? (
               <div className="space-y-6">
                 <div className={`border rounded-2xl p-4 sm:p-5 flex flex-col gap-4 ${
-                  darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+                  darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
                 }`}>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <h3 className={`text-base sm:text-xl font-extrabold flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
@@ -2297,7 +2291,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Studio Breakdown Pills */}
                   {performerInsights.topStudios.length > 0 && (
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
@@ -2317,7 +2310,6 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Frequent Co-Stars Pairing Filter */}
                   {performerInsights.frequentCoStars.length > 0 && (
                     <div className="flex items-center gap-2 flex-wrap pt-1">
                       <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
@@ -2406,7 +2398,7 @@ export default function App() {
                       type="button"
                       onClick={() => selectPerformer(p.name)}
                       className={`border hover:border-rose-600/60 p-3 sm:p-4 rounded-2xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group ${
-                        darkMode ? 'bg-[#131c2e] border-slate-800 shadow-lg' : 'bg-white border-slate-200 shadow-xs hover:shadow-md'
+                        darkMode ? 'bg-[#131c2e] border-slate-800 shadow-lg' : 'bg-white border-slate-200 shadow-2xs hover:shadow-md'
                       }`}
                     >
                       <div
@@ -2489,7 +2481,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
-                    {leaderboardData.ratedScenes.map(({ item, rating }, index) => (
+                    {leaderboardData.ratedScenes.map(({ item }, index) => (
                       <div key={item.uid} className="relative">
                         <div className="absolute -top-2.5 -left-2.5 z-10 w-7 h-7 rounded-full bg-amber-500 text-slate-950 font-extrabold text-xs flex items-center justify-center shadow-md border-2 border-white">
                           #{index + 1}
@@ -2516,7 +2508,7 @@ export default function App() {
                       className={`p-4 rounded-2xl border cursor-pointer transition flex items-center justify-between gap-3 ${
                         darkMode
                           ? 'bg-[#131c2e] border-slate-800 hover:border-amber-500/60'
-                          : 'bg-white border-slate-200 hover:border-amber-400 shadow-xs'
+                          : 'bg-white border-slate-200 hover:border-amber-400 shadow-2xs'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -2569,7 +2561,6 @@ export default function App() {
                   </span>
                 </h3>
 
-                {/* Watchlist Export / Import Toolbar */}
                 <div className="flex items-center gap-2 flex-wrap">
                   <input
                     ref={importFileInputRef}
@@ -2653,7 +2644,6 @@ export default function App() {
               )}
             </div>
           ) : (
-            /* Studio Collection Tab */
             <div className="space-y-6">
               <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
                 <h3 className={`text-lg sm:text-xl font-extrabold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
@@ -2745,10 +2735,73 @@ export default function App() {
         </div>
       </main>
 
+      {/* Cloud Sync Settings Modal */}
+      {syncModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
+          onClick={() => setSyncModalOpen(false)}
+        >
+          <div
+            className={`border rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl ${
+              darkMode ? 'bg-[#131c2e] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={`flex items-center justify-between border-b pb-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+              <h3 className="text-base font-extrabold">GitHub Cloud Sync ({CLOUD_SYNC_CONFIG.path})</h3>
+              <button
+                type="button"
+                onClick={() => setSyncModalOpen(false)}
+                className="text-slate-400 hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="block font-bold text-slate-400">
+                GitHub Token (Contents: Read &amp; Write on {CLOUD_SYNC_CONFIG.owner}/{CLOUD_SYNC_CONFIG.repo})
+              </label>
+              <input
+                type="password"
+                value={cloudTokenInput}
+                onChange={(e) => setCloudTokenInput(e.target.value)}
+                placeholder="github_pat_..."
+                className={`w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
+                  darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                }`}
+              />
+              {lastSyncError && (
+                <p className="text-rose-500 font-semibold break-words">{lastSyncError}</p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => pullStateFromCloud(true)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                  darkMode ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                }`}
+              >
+                Pull Now
+              </button>
+              <button
+                type="button"
+                onClick={() => pushStateToCloud(undefined, true)}
+                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
+              >
+                Push Now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Similar Scenes Modal */}
       {similarModalItem && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
           onClick={() => setSimilarModalItem(null)}
         >
           <div
@@ -2791,7 +2844,7 @@ export default function App() {
       {/* Keyboard Shortcuts Guide Modal */}
       {shortcutsModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
           onClick={() => setShortcutsModalOpen(false)}
         >
           <div
@@ -2888,7 +2941,7 @@ export default function App() {
                       onClick={() => setCurrentLiveChannelIndex(ch.id)}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition border flex items-center gap-1.5 ${
                         isActive
-                          ? 'bg-red-600 text-white border-red-600 shadow-xs'
+                          ? 'bg-red-600 text-white border-red-600 shadow-2xs'
                           : darkMode
                           ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
                           : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -2921,16 +2974,20 @@ export default function App() {
       }`}>
         <span>VXN Cinema</span>
         <span className="hidden sm:inline">&bull;</span>
-        <span>
+        <button
+          type="button"
+          onClick={() => setSyncModalOpen(true)}
+          className="underline decoration-dotted underline-offset-4 hover:opacity-80"
+        >
           Storage:{' '}
           <strong className={cloudSyncStatus === 'synced' ? 'text-emerald-500' : 'text-amber-500'}>
             {cloudSyncStatus === 'synced'
               ? 'Cloud Synced Across Devices'
               : cloudSyncStatus === 'syncing'
               ? 'Syncing...'
-              : 'Browser Local Storage (Export/Import for cross-device)'}
+              : 'Local Storage (Click to Configure Cloud Sync)'}
           </strong>
-        </span>
+        </button>
       </footer>
     </div>
   );
