@@ -40,7 +40,12 @@ import {
   Moon,
   Star,
   Trophy,
-  Clock
+  Clock,
+  Cloud,
+  RefreshCw,
+  Link2,
+  Copy,
+  CheckCheck
 } from 'lucide-react';
 
 // --- Global Configuration ---
@@ -48,36 +53,67 @@ const GITHUB_RAW_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/m
 const EMBED_TXT_URL = 'embed.txt';
 const DEFAULT_SEED_WATCH_LATER = [];
 
-const CLOUD_SYNC_CONFIG = {
-  owner: 'sujxxx',
-  repo: 'gallery',
-  path: 'cinema-sync.json',
-  branch: 'main',
-  token: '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'
-};
+const NTFY_SYNC_BASE = 'https://ntfy.sh';
 
-function sanitizeToken(raw) {
+function sanitizeSyncKey(raw) {
   return String(raw || '')
     .trim()
-    .replace(/^["']+|["']+$/g, '');
+    .replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-function toBase64Utf8(str) {
-  const bytes = new TextEncoder().encode(str);
+function generateRandomSyncKey() {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return `vxn-sync-${hex}`;
+}
+
+async function encodeCompactSyncCode(payloadObj) {
+  const jsonStr = JSON.stringify(payloadObj);
+  if (typeof CompressionStream !== 'undefined') {
+    const cs = new CompressionStream('deflate-raw');
+    const writer = cs.writable.getWriter();
+    writer.write(new TextEncoder().encode(jsonStr));
+    writer.close();
+    const buf = await new Response(cs.readable).arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return `VXN1:${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+  }
+  const bytes = new TextEncoder().encode(jsonStr);
   let bin = '';
   for (let i = 0; i < bytes.length; i += 1) {
     bin += String.fromCharCode(bytes[i]);
   }
-  return btoa(bin);
+  return `VXN0:${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
 }
 
-function fromBase64Utf8(b64) {
-  const bin = atob(b64.replace(/\n/g, ''));
+async function decodeCompactSyncCode(codeStr) {
+  const trimmed = String(codeStr || '').trim();
+  const isCompressed = trimmed.startsWith('VXN1:');
+  const isPlain = trimmed.startsWith('VXN0:');
+  if (!isCompressed && !isPlain) {
+    throw new Error('Invalid sync code format (expected VXN1: or VXN0:)');
+  }
+  const b64url = trimmed.slice(5).replace(/-/g, '+').replace(/_/g, '/');
+  const padded = b64url + '='.repeat((4 - (b64url.length % 4)) % 4);
+  const bin = atob(padded);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) {
     bytes[i] = bin.charCodeAt(i);
   }
-  return new TextDecoder().decode(bytes);
+  if (isCompressed && typeof DecompressionStream !== 'undefined') {
+    const ds = new DecompressionStream('deflate-raw');
+    const writer = ds.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    const buf = await new Response(ds.readable).arrayBuffer();
+    return JSON.parse(new TextDecoder().decode(buf));
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
 }
 
 const FALLBACK_EMBEDS = `
@@ -323,15 +359,24 @@ function CinemaApp() {
     }
   });
 
-  const [cloudTokenInput, setCloudTokenInput] = useState(() => {
+  const [syncRoomKey, setSyncRoomKey] = useState(() => {
     try {
-      const saved = localStorage.getItem('vxn_gh_sync_token');
-      return sanitizeToken(saved !== null ? saved : CLOUD_SYNC_CONFIG.token);
+      const params = new URLSearchParams(window.location.search);
+      const urlKey = sanitizeSyncKey(params.get('sync'));
+      if (urlKey) {
+        localStorage.setItem('vxn_ntfy_sync_key', urlKey);
+        return urlKey;
+      }
+      return sanitizeSyncKey(localStorage.getItem('vxn_ntfy_sync_key') || '');
     } catch {
-      return sanitizeToken(CLOUD_SYNC_CONFIG.token);
+      return '';
     }
   });
+  const [syncRoomDraft, setSyncRoomDraft] = useState(() => syncRoomKey);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [compactCodeOutput, setCompactCodeOutput] = useState('');
+  const [compactCodeInput, setCompactCodeInput] = useState('');
+  const [copiedFlag, setCopiedFlag] = useState('');
 
   const [sceneRatings, setSceneRatings] = useState(() => {
     try {
@@ -437,14 +482,9 @@ function CinemaApp() {
   const [lastSyncError, setLastSyncError] = useState('');
   const searchInputRef = useRef(null);
   const importFileInputRef = useRef(null);
-  const cloudShaRef = useRef(null);
+  const fullBackupInputRef = useRef(null);
   const hasHydratedCloudRef = useRef(false);
   const lastPushedSnapshotRef = useRef('');
-
-  const activeSyncToken = useMemo(
-    () => sanitizeToken(cloudTokenInput || CLOUD_SYNC_CONFIG.token),
-    [cloudTokenInput]
-  );
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
@@ -467,7 +507,7 @@ function CinemaApp() {
   useEffect(() => {
     try {
       localStorage.setItem('vxn_dark_mode', String(darkMode));
-      localStorage.setItem('vxn_gh_sync_token', activeSyncToken);
+      localStorage.setItem('vxn_ntfy_sync_key', syncRoomKey);
       localStorage.setItem('vxn_scene_ratings', JSON.stringify(sceneRatings));
       localStorage.setItem('vxn_favorites', JSON.stringify(favorites));
       localStorage.setItem('vxn_watch_later', JSON.stringify(watchLater));
@@ -478,29 +518,55 @@ function CinemaApp() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [darkMode, activeSyncToken, sceneRatings, favorites, watchLater, watchedLinks, customChannelNames, pinnedChannelIds, savedMultiPresets]);
+  }, [darkMode, syncRoomKey, sceneRatings, favorites, watchLater, watchedLinks, customChannelNames, pinnedChannelIds, savedMultiPresets]);
+
+  const buildCurrentSyncPayload = useCallback(() => ({
+    v: 1,
+    updatedAt: new Date().toISOString(),
+    darkMode,
+    favorites,
+    watchLater,
+    watchedLinks,
+    sceneRatings,
+    customChannelNames,
+    pinnedChannelIds,
+    savedMultiPresets
+  }), [darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets]);
+
+  const applyParsedSyncState = useCallback((parsed) => {
+    if (!parsed || typeof parsed !== 'object') return false;
+    if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
+    if (Array.isArray(parsed.watchLater)) setWatchLater(parsed.watchLater);
+    if (Array.isArray(parsed.watchedLinks)) setWatchedLinks(parsed.watchedLinks);
+    if (parsed.sceneRatings && typeof parsed.sceneRatings === 'object') setSceneRatings(parsed.sceneRatings);
+    if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
+    if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') setCustomChannelNames(parsed.customChannelNames);
+    if (Array.isArray(parsed.pinnedChannelIds)) setPinnedChannelIds(parsed.pinnedChannelIds);
+    if (Array.isArray(parsed.savedMultiPresets)) setSavedMultiPresets(parsed.savedMultiPresets);
+    lastPushedSnapshotRef.current = JSON.stringify({
+      darkMode: Boolean(parsed.darkMode),
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+      watchLater: Array.isArray(parsed.watchLater) ? parsed.watchLater : [],
+      watchedLinks: Array.isArray(parsed.watchedLinks) ? parsed.watchedLinks : [],
+      sceneRatings: parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {},
+      customChannelNames: parsed.customChannelNames && typeof parsed.customChannelNames === 'object' ? parsed.customChannelNames : {},
+      pinnedChannelIds: Array.isArray(parsed.pinnedChannelIds) ? parsed.pinnedChannelIds : [],
+      savedMultiPresets: Array.isArray(parsed.savedMultiPresets) ? parsed.savedMultiPresets : []
+    });
+    return true;
+  }, []);
 
   const pushStateToCloud = useCallback(async (overridePayload, isManual = false) => {
-    if (!activeSyncToken) {
+    const activeRoom = sanitizeSyncKey(syncRoomKey);
+    if (!activeRoom) {
       setCloudSyncStatus('local');
       if (isManual) {
-        setLastSyncError('Enter a valid GitHub Personal Access Token (Contents: Read & Write) to sync.');
+        setLastSyncError('Create or enter a Sync Room Key first.');
       }
       return false;
     }
 
-    const payload = overridePayload || {
-      updatedAt: new Date().toISOString(),
-      darkMode,
-      favorites,
-      watchLater,
-      watchedLinks,
-      sceneRatings,
-      customChannelNames,
-      pinnedChannelIds,
-      savedMultiPresets
-    };
-
+    const payload = overridePayload || buildCurrentSyncPayload();
     const comparable = JSON.stringify({
       darkMode: payload.darkMode,
       favorites: payload.favorites,
@@ -520,50 +586,23 @@ function CinemaApp() {
     setLastSyncError('');
 
     try {
-      const apiBase = `https://api.github.com/repos/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/contents/${CLOUD_SYNC_CONFIG.path}`;
-      if (!cloudShaRef.current) {
-        const headRes = await fetch(`${apiBase}?ref=${CLOUD_SYNC_CONFIG.branch}&t=${Date.now()}`, {
-          headers: {
-            Accept: 'application/vnd.github+json',
-            Authorization: `Bearer ${activeSyncToken}`
-          }
-        });
-        if (headRes.ok) {
-          const headData = await headRes.json();
-          cloudShaRef.current = headData.sha;
-        } else if (headRes.status !== 404) {
-          const errBody = await headRes.json().catch(() => ({}));
-          throw new Error(errBody.message || `GitHub read failed (${headRes.status})`);
-        }
-      }
-
-      const putRes = await fetch(apiBase, {
-        method: 'PUT',
+      const encoded = await encodeCompactSyncCode(payload);
+      const res = await fetch(`${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}`, {
+        method: 'POST',
         headers: {
-          Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${activeSyncToken}`
+          Title: 'vxn-cinema-sync',
+          Cache: 'yes'
         },
-        body: JSON.stringify({
-          message: 'Sync VXN Cinema ratings, watch later & preferences',
-          content: toBase64Utf8(JSON.stringify(payload, null, 2)),
-          branch: CLOUD_SYNC_CONFIG.branch,
-          ...(cloudShaRef.current ? { sha: cloudShaRef.current } : {})
-        })
+        body: encoded
       });
 
-      if (!putRes.ok) {
-        const errBody = await putRes.json().catch(() => ({}));
-        throw new Error(errBody.message || `GitHub write failed (${putRes.status})`);
+      if (!res.ok) {
+        throw new Error(`Sync relay returned HTTP ${res.status}`);
       }
 
-      const putData = await putRes.json();
-      if (putData.content?.sha) {
-        cloudShaRef.current = putData.content.sha;
-      }
       lastPushedSnapshotRef.current = comparable;
       setCloudSyncStatus('synced');
-      if (isManual) showToast('Pushed to cinema-sync.json');
+      if (isManual) showToast('Synced to Live Cloud Room!');
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Cloud sync failed';
@@ -572,169 +611,219 @@ function CinemaApp() {
       if (isManual) showToast(`Sync error: ${msg}`);
       return false;
     }
-  }, [activeSyncToken, darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets, showToast]);
+  }, [syncRoomKey, buildCurrentSyncPayload, showToast]);
 
-  const pullStateFromCloud = useCallback(async (isManual = false) => {
+  const pullStateFromCloud = useCallback(async (isManual = false, explicitRoomKey) => {
+    const activeRoom = sanitizeSyncKey(explicitRoomKey !== undefined ? explicitRoomKey : syncRoomKey);
+    if (!activeRoom) {
+      setCloudSyncStatus('local');
+      hasHydratedCloudRef.current = true;
+      return false;
+    }
+
     setCloudSyncStatus('syncing');
     setLastSyncError('');
     try {
-      let parsed = null;
-      if (activeSyncToken) {
-        const res = await fetch(
-          `https://api.github.com/repos/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/contents/${CLOUD_SYNC_CONFIG.path}?ref=${CLOUD_SYNC_CONFIG.branch}&t=${Date.now()}`,
-          {
-            headers: {
-              Accept: 'application/vnd.github+json',
-              Authorization: `Bearer ${activeSyncToken}`
+      const res = await fetch(
+        `${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}/json?poll=1&since=all`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) {
+        throw new Error(`Sync fetch failed (${res.status})`);
+      }
+      const ndjsonText = await res.text();
+      const lines = ndjsonText
+        .split('\n')
+        .map(l => l.trim())
+        .filter(Boolean);
+
+      let latestPayload = null;
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        try {
+          const evt = JSON.parse(lines[i]);
+          if (evt.event === 'message' && typeof evt.message === 'string') {
+            if (evt.message.startsWith('VXN1:') || evt.message.startsWith('VXN0:')) {
+              latestPayload = await decodeCompactSyncCode(evt.message);
+              break;
             }
           }
-        );
-        if (res.ok) {
-          const data = await res.json();
-          cloudShaRef.current = data.sha;
-          if (data.content && data.content.trim().length > 0) {
-            parsed = JSON.parse(fromBase64Utf8(data.content));
-          }
-        } else if (res.status !== 404) {
-          const errBody = await res.json().catch(() => ({}));
-          throw new Error(errBody.message || `GitHub fetch failed (${res.status})`);
-        }
-      } else {
-        const rawRes = await fetch(
-          `https://raw.githubusercontent.com/${CLOUD_SYNC_CONFIG.owner}/${CLOUD_SYNC_CONFIG.repo}/refs/heads/${CLOUD_SYNC_CONFIG.branch}/${CLOUD_SYNC_CONFIG.path}?t=${Date.now()}`
-        );
-        if (rawRes.ok) {
-          const rawText = await rawRes.text();
-          if (rawText.trim().length > 0) {
-            parsed = JSON.parse(rawText);
-          }
+        } catch {
+          // Skip malformed event lines
         }
       }
 
-      if (parsed && typeof parsed === 'object') {
-        if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
-        if (Array.isArray(parsed.watchLater)) setWatchLater(parsed.watchLater);
-        if (Array.isArray(parsed.watchedLinks)) setWatchedLinks(parsed.watchedLinks);
-        if (parsed.sceneRatings && typeof parsed.sceneRatings === 'object') setSceneRatings(parsed.sceneRatings);
-        if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
-        if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') setCustomChannelNames(parsed.customChannelNames);
-        if (Array.isArray(parsed.pinnedChannelIds)) setPinnedChannelIds(parsed.pinnedChannelIds);
-        if (Array.isArray(parsed.savedMultiPresets)) setSavedMultiPresets(parsed.savedMultiPresets);
-        lastPushedSnapshotRef.current = JSON.stringify({
-          darkMode: Boolean(parsed.darkMode),
-          favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
-          watchLater: Array.isArray(parsed.watchLater) ? parsed.watchLater : [],
-          watchedLinks: Array.isArray(parsed.watchedLinks) ? parsed.watchedLinks : [],
-          sceneRatings: parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {},
-          customChannelNames: parsed.customChannelNames && typeof parsed.customChannelNames === 'object' ? parsed.customChannelNames : {},
-          pinnedChannelIds: Array.isArray(parsed.pinnedChannelIds) ? parsed.pinnedChannelIds : [],
-          savedMultiPresets: Array.isArray(parsed.savedMultiPresets) ? parsed.savedMultiPresets : []
-        });
+      if (latestPayload) {
+        applyParsedSyncState(latestPayload);
         setCloudSyncStatus('synced');
-        if (isManual) showToast('Pulled latest data from cinema-sync.json');
+        if (isManual) showToast('Pulled latest state from Live Cloud Room!');
       } else {
-        setCloudSyncStatus(activeSyncToken ? 'synced' : 'local');
-        if (isManual) showToast('cinema-sync.json is currently empty');
+        setCloudSyncStatus('synced');
+        if (isManual) showToast('Room connected (no remote snapshot yet — click Push Now)');
       }
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Pull failed';
       setLastSyncError(msg);
       setCloudSyncStatus('local');
       if (isManual) showToast(`Pull error: ${msg}`);
+      return false;
     } finally {
       hasHydratedCloudRef.current = true;
     }
-  }, [activeSyncToken, showToast]);
+  }, [syncRoomKey, applyParsedSyncState, showToast]);
 
   useEffect(() => {
-    pullStateFromCloud(false);
-  }, [pullStateFromCloud]);
+    (async () => {
+      try {
+        const hash = window.location.hash || '';
+        if (hash.startsWith('#vxn=')) {
+          const code = decodeURIComponent(hash.slice(5));
+          const decoded = await decodeCompactSyncCode(code);
+          if (applyParsedSyncState(decoded)) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            showToast('Loaded state from Sync Link!');
+          }
+        }
+      } catch {
+        // Ignore invalid hash
+      }
+      await pullStateFromCloud(false);
+    })();
+  }, [pullStateFromCloud, applyParsedSyncState, showToast]);
 
   useEffect(() => {
-    if (!hasHydratedCloudRef.current || !activeSyncToken) return;
+    if (!hasHydratedCloudRef.current || !syncRoomKey) return;
     const timer = setTimeout(() => {
       pushStateToCloud(undefined, false);
-    }, 650);
+    }, 800);
     return () => clearTimeout(timer);
-  }, [activeSyncToken, darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets, pushStateToCloud]);
+  }, [syncRoomKey, darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets, pushStateToCloud]);
+
+  useEffect(() => {
+    if (!syncModalOpen) return;
+    setSyncRoomDraft(syncRoomKey);
+    encodeCompactSyncCode(buildCurrentSyncPayload())
+      .then(code => setCompactCodeOutput(code))
+      .catch(() => setCompactCodeOutput(''));
+  }, [syncModalOpen, syncRoomKey, buildCurrentSyncPayload]);
+
+  const copyTextWithFallback = useCallback((text, labelKey, successMsg) => {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      document.execCommand('copy');
+      setCopiedFlag(labelKey);
+      setTimeout(() => setCopiedFlag(''), 2000);
+      showToast(successMsg);
+    } catch {
+      showToast('Copy failed — please select and copy manually');
+    } finally {
+      document.body.removeChild(textarea);
+    }
+  }, [showToast]);
+
+  const exportFullBackupJson = useCallback(() => {
+    const payload = buildCurrentSyncPayload();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vxn-cinema-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Downloaded full VXN Cinema backup JSON');
+  }, [buildCurrentSyncPayload, showToast]);
+
+  const handleImportFullBackup = useCallback((e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (applyParsedSyncState(parsed)) {
+          showToast('Restored full backup!');
+        } else {
+          showToast('Invalid backup file');
+        }
+      } catch {
+        showToast('Failed to parse backup JSON');
+      } finally {
+        e.target.value = '';
+      }
+    };
+    reader.readAsText(file);
+  }, [applyParsedSyncState, showToast]);
 
   useEffect(() => {
     let cancelled = false;
-
-    async function loadAll() {
+    (async () => {
       setIsLoadingData(true);
       try {
-        const [catalogRes, embedRes] = await Promise.all([
-          fetch(GITHUB_RAW_URL).then(r => {
-            if (!r.ok) throw new Error('Network response failed');
-            return r.text();
-          }),
-          fetch(EMBED_TXT_URL).then(r => {
-            if (!r.ok) throw new Error('Failed to load embed.txt');
-            return r.text();
-          }).catch(() => FALLBACK_EMBEDS)
-        ]);
-
-        if (cancelled) return;
-
-        const { items, performersMap: pMap } = parseCatalogText(catalogRes);
-        const channels = parseEmbedText(embedRes);
-
-        setItemsData(items);
-        setPerformersMap(pMap);
-        setLiveChannels(channels);
-        if (channels.length >= 2) {
-          setMultiStreamSlots({ 0: 0, 1: 1 });
+        const res = await fetch(GITHUB_RAW_URL);
+        if (res.ok) {
+          const text = await res.text();
+          if (!cancelled) {
+            const parsed = parseCatalogText(text);
+            setItemsData(parsed.items);
+            setPerformersMap(parsed.performersMap);
+          }
         }
-      } catch (err) {
-        if (!cancelled) {
-          console.error('Failed to load remote data:', err);
-          showToast('Failed to connect to data source.');
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingData(false);
-        }
+      } catch {
+        // Fallback to empty catalog on network failure
       }
-    }
 
-    loadAll();
+      try {
+        const embedRes = await fetch(EMBED_TXT_URL);
+        if (embedRes.ok) {
+          const embedText = await embedRes.text();
+          const parsedChannels = parseEmbedText(embedText);
+          if (!cancelled && parsedChannels.length > 0) {
+            setLiveChannels(parsedChannels);
+            setIsLoadingData(false);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to embedded streams
+      }
+
+      if (!cancelled) {
+        setLiveChannels(parseEmbedText(FALLBACK_EMBEDS));
+        setIsLoadingData(false);
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [showToast]);
-
-  const switchTab = useCallback((tabName) => {
-    setCurrentTab(tabName);
-    setSelectedPerformerFilter(null);
-    setSelectedCoStarFilter(null);
-    setStudioSearchQuery('');
-    setPerfSearchQuery('');
-    setLiveSearchQuery('');
-    setStudioVisibleCount(PAGE_BATCH_SIZE);
-    setIsTheaterMode(false);
-    setMobileMenuOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const selectPerformer = useCallback((performerName) => {
+  const switchTab = useCallback((tabId) => {
+    setCurrentTab(tabId);
+    setMobileMenuOpen(false);
+    setSelectedPerformerFilter(null);
+    setSelectedCoStarFilter(null);
+    setStudioVisibleCount(PAGE_BATCH_SIZE);
+  }, []);
+
+  const selectPerformer = useCallback((perfName) => {
     setCurrentTab('performers');
-    setSelectedPerformerFilter(performerName);
+    setSelectedPerformerFilter(perfName);
     setSelectedCoStarFilter(null);
     setMobileMenuOpen(false);
-    window.scrollTo({ top: 200, behavior: 'smooth' });
   }, []);
 
   const toggleFavorite = useCallback((link) => {
     if (!link) return;
     setFavorites(prev => {
       const exists = prev.includes(link);
-      if (exists) {
-        showToast('Removed from Watchlist');
-        return prev.filter(l => l !== link);
-      }
-      showToast('Added to Watchlist!');
-      return [...prev, link];
+      showToast(exists ? 'Removed from Watchlist' : 'Added to Watchlist');
+      return exists ? prev.filter(l => l !== link) : [link, ...prev];
     });
   }, [showToast]);
 
@@ -742,76 +831,135 @@ function CinemaApp() {
     if (!link) return;
     setWatchLater(prev => {
       const exists = prev.includes(link);
-      if (exists) {
-        showToast('Removed from Watch Later');
-        return prev.filter(l => l !== link);
-      }
-      showToast('Added to Watch Later');
-      return [...prev, link];
+      showToast(exists ? 'Removed from Watch Later' : 'Added to Watch Later');
+      return exists ? prev.filter(l => l !== link) : [link, ...prev];
     });
   }, [showToast]);
 
   const markAsWatched = useCallback((link) => {
     if (!link) return;
-    setWatchedLinks(prev => (prev.includes(link) ? prev : [...prev, link]));
+    setWatchedLinks(prev => (prev.includes(link) ? prev : [link, ...prev]));
   }, []);
-
-  const rateScene = useCallback((key, ratingValue) => {
-    if (!key) return;
-    setSceneRatings(prev => {
-      const next = { ...prev };
-      if (next[key] === ratingValue) {
-        delete next[key];
-        showToast('Rating cleared');
-      } else {
-        next[key] = ratingValue;
-        showToast(`Rated ${ratingValue} / 5 stars`);
-      }
-      return next;
-    });
-  }, [showToast]);
 
   const toggleWatchedStatus = useCallback((link) => {
     if (!link) return;
     setWatchedLinks(prev => {
       const exists = prev.includes(link);
-      if (exists) {
-        showToast('Marked as Unseen');
-        return prev.filter(l => l !== link);
+      showToast(exists ? 'Marked as Unseen' : 'Marked as Seen');
+      return exists ? prev.filter(l => l !== link) : [link, ...prev];
+    });
+  }, [showToast]);
+
+  const rateScene = useCallback((ratingKey, starVal) => {
+    if (!ratingKey) return;
+    setSceneRatings(prev => {
+      const next = { ...prev };
+      if (next[ratingKey] === starVal) {
+        delete next[ratingKey];
+        showToast('Cleared scene rating');
+      } else {
+        next[ratingKey] = starVal;
+        showToast(`Rated ${starVal} / 5 stars`);
       }
-      showToast('Marked as Seen');
-      return [...prev, link];
+      return next;
     });
   }, [showToast]);
 
   const resetAdvancedFilters = useCallback(() => {
-    setAdvSort('date_desc');
     setAdvStudio('all');
     setAdvPerformer('all');
     setAdvYear('all');
+    setAdvSort('date_desc');
+    setHideWatched(false);
     setSearchInput('');
     setDebouncedSearch('');
-    setHideWatched(false);
     setHomeVisibleCount(PAGE_BATCH_SIZE);
   }, []);
 
-  const exportWatchlist = useCallback((format = 'txt') => {
+  const getChannelDisplayName = useCallback((ch) => {
+    if (!ch) return 'Live Stream';
+    return customChannelNames[ch.id] || ch.defaultName;
+  }, [customChannelNames]);
+
+  const saveChannelRename = useCallback((channelId) => {
+    const trimmed = editingChannelDraft.trim();
+    setCustomChannelNames(prev => {
+      const next = { ...prev };
+      if (trimmed) {
+        next[channelId] = trimmed;
+      } else {
+        delete next[channelId];
+      }
+      return next;
+    });
+    setEditingChannelId(null);
+    setEditingChannelDraft('');
+  }, [editingChannelDraft]);
+
+  const togglePinChannel = useCallback((channelId) => {
+    setPinnedChannelIds(prev =>
+      prev.includes(channelId) ? prev.filter(id => id !== channelId) : [channelId, ...prev]
+    );
+  }, []);
+
+  const assignStreamToSlot = useCallback((slotIdx, rawVal) => {
+    setMultiStreamSlots(prev => {
+      const next = { ...prev };
+      if (rawVal === '') {
+        delete next[slotIdx];
+      } else {
+        next[slotIdx] = Number(rawVal);
+      }
+      return next;
+    });
+  }, []);
+
+  const reloadMultiStreamSlot = useCallback((slotKey) => {
+    setSlotReloadTokens(prev => ({
+      ...prev,
+      [slotKey]: (prev[slotKey] || 0) + 1
+    }));
+  }, []);
+
+  const promoteSlotToSinglePlayer = useCallback((channelId) => {
+    setCurrentLiveChannelIndex(channelId);
+    setIsMultiStreamMode(false);
+    setSoloSlotIndex(null);
+  }, []);
+
+  const saveCurrentMultiPreset = useCallback(() => {
+    const newPreset = {
+      id: `preset-${Date.now()}`,
+      name: `Grid ${activeMultiLayout} (${savedMultiPresets.length + 1})`,
+      layout: activeMultiLayout,
+      slots: { ...multiStreamSlots }
+    };
+    setSavedMultiPresets(prev => [...prev, newPreset]);
+    showToast(`Saved ${newPreset.name}`);
+  }, [activeMultiLayout, savedMultiPresets.length, multiStreamSlots, showToast]);
+
+  const applyMultiPreset = useCallback((preset) => {
+    setActiveMultiLayout(preset.layout);
+    setMultiStreamSlots({ ...preset.slots });
+    setSoloSlotIndex(null);
+    showToast(`Loaded ${preset.name}`);
+  }, [showToast]);
+
+  const exportWatchlist = useCallback((format) => {
     if (favorites.length === 0) {
       showToast('Watchlist is empty');
       return;
     }
-    const content =
-      format === 'json'
-        ? JSON.stringify({ exportedAt: new Date().toISOString(), watchlist: favorites }, null, 2)
-        : favorites.join('\n');
-    const blob = new Blob([content], { type: format === 'json' ? 'application/json' : 'text/plain' });
+    const content = format === 'json' ? JSON.stringify(favorites, null, 2) : favorites.join('\n');
+    const mime = format === 'json' ? 'application/json' : 'text/plain';
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `vxn-watchlist.${format}`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`Exported vxn-watchlist.${format}`);
+    showToast(`Exported Watchlist (.${format.toUpperCase()})`);
   }, [favorites, showToast]);
 
   const handleImportWatchlist = useCallback((e) => {
@@ -820,28 +968,20 @@ function CinemaApp() {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const text = String(reader.result || '');
-        let importedUrls = [];
-        if (text.trim().startsWith('{') || text.trim().startsWith('[')) {
-          const parsed = JSON.parse(text);
-          importedUrls = Array.isArray(parsed) ? parsed : Array.isArray(parsed.watchlist) ? parsed.watchlist : [];
+        const raw = String(reader.result || '').trim();
+        let imported = [];
+        if (raw.startsWith('[')) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            imported = parsed.filter(x => typeof x === 'string' && x.trim().length > 0);
+          }
         } else {
-          importedUrls = text
-            .split(/\r?\n/)
-            .map(l => l.trim())
-            .filter(l => l.startsWith('http'));
+          imported = raw.split('\n').map(l => l.trim()).filter(Boolean);
         }
-        if (importedUrls.length === 0) {
-          showToast('No valid URLs found in file');
-          return;
-        }
-        setFavorites(prev => {
-          const merged = Array.from(new Set([...prev, ...importedUrls]));
-          showToast(`Imported ${merged.length - prev.length} new titles`);
-          return merged;
-        });
+        setFavorites(prev => Array.from(new Set([...imported, ...prev])));
+        showToast(`Imported ${imported.length} items to Watchlist`);
       } catch {
-        showToast('Failed to parse watchlist file');
+        showToast('Invalid watchlist file');
       } finally {
         e.target.value = '';
       }
@@ -849,106 +989,14 @@ function CinemaApp() {
     reader.readAsText(file);
   }, [showToast]);
 
-  const getChannelDisplayName = useCallback((channel) => {
-    if (!channel) return 'Stream';
-    return customChannelNames[channel.id] || channel.defaultName;
-  }, [customChannelNames]);
-
-  const togglePinChannel = useCallback((channelId) => {
-    setPinnedChannelIds(prev => {
-      const exists = prev.includes(channelId);
-      showToast(exists ? 'Unpinned channel' : 'Pinned channel to top');
-      return exists ? prev.filter(id => id !== channelId) : [channelId, ...prev];
-    });
-  }, [showToast]);
-
-  const saveChannelRename = useCallback((channelId) => {
-    const trimmed = editingChannelDraft.trim();
-    setCustomChannelNames(prev => {
-      const next = { ...prev };
-      if (!trimmed) {
-        delete next[channelId];
-      } else {
-        next[channelId] = trimmed;
-      }
-      return next;
-    });
-    setEditingChannelId(null);
-    setEditingChannelDraft('');
-    showToast('Channel label updated');
-  }, [editingChannelDraft, showToast]);
-
-  const assignStreamToSlot = useCallback((slotIndex, channelIdStr) => {
-    setMultiStreamSlots(prev => {
-      const next = { ...prev };
-      if (channelIdStr === '') {
-        delete next[slotIndex];
-      } else {
-        next[slotIndex] = parseInt(channelIdStr, 10);
-      }
-      return next;
-    });
-  }, []);
-
-  const reloadMultiStreamSlot = useCallback((slotIndex) => {
-    setSlotReloadTokens(prev => ({
-      ...prev,
-      [slotIndex]: (prev[slotIndex] || 0) + 1
-    }));
-    showToast(`Reloading Slot #${slotIndex + 1}...`);
-  }, [showToast]);
-
-  const promoteSlotToSinglePlayer = useCallback((channelId) => {
-    if (channelId === undefined) return;
-    setCurrentLiveChannelIndex(channelId);
-    setIsMultiStreamMode(false);
-    setSoloSlotIndex(null);
-    showToast('Switched to single-stream view');
-  }, [showToast]);
-
-  const saveCurrentMultiPreset = useCallback(() => {
-    const activeEntries = Object.entries(multiStreamSlots);
-    if (activeEntries.length === 0) {
-      showToast('Assign at least one stream first');
-      return;
-    }
-    const presetName = `Preset #${savedMultiPresets.length + 1} (${activeMultiLayout}-Grid)`;
-    const newPreset = {
-      id: Date.now(),
-      name: presetName,
-      layout: activeMultiLayout,
-      slots: { ...multiStreamSlots }
-    };
-    setSavedMultiPresets(prev => [newPreset, ...prev].slice(0, 6));
-    showToast(`Saved ${presetName}`);
-  }, [multiStreamSlots, savedMultiPresets.length, activeMultiLayout, showToast]);
-
-  const applyMultiPreset = useCallback((preset) => {
-    setActiveMultiLayout(preset.layout);
-    setMultiStreamSlots(preset.slots || {});
-    setSoloSlotIndex(null);
-    showToast(`Loaded ${preset.name}`);
-  }, [showToast]);
-
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (similarModalItem) {
-          setSimilarModalItem(null);
-          return;
-        }
-        if (shortcutsModalOpen) {
-          setShortcutsModalOpen(false);
-          return;
-        }
-        if (syncModalOpen) {
-          setSyncModalOpen(false);
-          return;
-        }
-        if (isTheaterMode) {
-          setIsTheaterMode(false);
-          return;
-        }
+        if (similarModalItem) setSimilarModalItem(null);
+        else if (shortcutsModalOpen) setShortcutsModalOpen(false);
+        else if (syncModalOpen) setSyncModalOpen(false);
+        else if (isTheaterMode) setIsTheaterMode(false);
+        return;
       }
 
       const tag = e.target?.tagName?.toLowerCase();
@@ -2616,11 +2664,12 @@ function CinemaApp() {
               </div>
 
               {watchlistItems.length === 0 ? (
-                <div className={`text-center py-20 border rounded-2xl px-4 ${
+                <div className={`text-center py-20 rounded-2xl border ${
                   darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
                 }`}>
-                  <Heart className={`w-11 h-11 mx-auto mb-3 ${darkMode ? 'text-slate-600' : 'text-slate-300'}`} />
-                  <p className="text-sm font-semibold">No saved scenes yet. Tap the heart icon on any card to build your list.</p>
+                  <Heart className="w-10 h-10 mx-auto mb-3 text-rose-500 opacity-75" />
+                  <p className="text-sm font-semibold">Your Watchlist is empty</p>
+                  <p className="text-xs mt-1">Tap the heart icon on any scene card to save it here.</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
@@ -2633,19 +2682,32 @@ function CinemaApp() {
               <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
                 <h3 className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
                   <Clock className="w-5 h-5 text-sky-500" />
-                  <span>Watch Later</span>
+                  <span>Watch Later Queue</span>
                   <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                     ({watchLaterItems.length})
                   </span>
                 </h3>
+                {watchLaterItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWatchLater([]);
+                      showToast('Cleared Watch Later queue');
+                    }}
+                    className="text-xs font-bold text-rose-500 hover:underline"
+                  >
+                    Clear Queue
+                  </button>
+                )}
               </div>
 
               {watchLaterItems.length === 0 ? (
-                <div className={`text-center py-20 border rounded-2xl px-4 ${
+                <div className={`text-center py-20 rounded-2xl border ${
                   darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
                 }`}>
-                  <Clock className={`w-11 h-11 mx-auto mb-3 ${darkMode ? 'text-slate-600' : 'text-slate-300'}`} />
-                  <p className="text-sm font-semibold">Your Watch Later queue is empty. Tap the clock icon on any scene card.</p>
+                  <Clock className="w-10 h-10 mx-auto mb-3 text-sky-500 opacity-75" />
+                  <p className="text-sm font-semibold">Watch Later queue is empty</p>
+                  <p className="text-xs mt-1">Click the clock icon on any scene card to queue it for later.</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
@@ -2656,28 +2718,14 @@ function CinemaApp() {
           ) : (
             <div className="space-y-6">
               <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-                <h3 className={`text-lg sm:text-xl font-extrabold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-                  {currentTab.toUpperCase()}{' '}
+                <h3 className={`text-lg sm:text-xl font-extrabold uppercase tracking-tight flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                  <span>{currentTab} Archive</span>
                   <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    ({studioFilteredItems.length} scenes)
+                    ({studioFilteredItems.length})
                   </span>
                 </h3>
 
-                <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setHideWatched(prev => !prev)}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
-                      hideWatched
-                        ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-                        : darkMode
-                        ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:bg-slate-800'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    {hideWatched ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    <span className="hidden sm:inline">{hideWatched ? 'Hiding Seen' : 'Hide Seen'}</span>
-                  </button>
+                <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
                   <input
                     type="text"
                     value={studioSearchQuery}
@@ -2685,8 +2733,8 @@ function CinemaApp() {
                       setStudioSearchQuery(e.target.value);
                       setStudioVisibleCount(PAGE_BATCH_SIZE);
                     }}
-                    placeholder="Filter studio..."
-                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none flex-1 sm:w-48 ${
+                    placeholder={`Filter ${currentTab}...`}
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none focus:border-rose-500 flex-1 sm:w-44 ${
                       darkMode
                         ? 'bg-[#131c2e] border-slate-700 text-slate-200 placeholder-slate-500'
                         : 'bg-white border-slate-200 text-slate-800'
@@ -2701,19 +2749,33 @@ function CinemaApp() {
                         : 'bg-white border-slate-200 text-slate-800'
                     }`}
                   >
-                    <option value="date_desc">Newest</option>
-                    <option value="date_asc">Oldest</option>
-                    <option value="title_asc">A–Z</option>
+                    <option value="date_desc">Newest First</option>
+                    <option value="date_asc">Oldest First</option>
+                    <option value="title_asc">Title A–Z</option>
                   </select>
+                  <button
+                    type="button"
+                    onClick={() => setHideWatched(prev => !prev)}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
+                      hideWatched
+                        ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                        : darkMode
+                        ? 'bg-[#131c2e] text-slate-300 border-slate-700 hover:bg-slate-800'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {hideWatched ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{hideWatched ? 'Hiding Seen' : 'Hide Seen'}</span>
+                  </button>
                 </div>
               </div>
 
               {studioFilteredItems.length === 0 ? (
-                <div className={`text-center py-20 border rounded-2xl px-4 ${
+                <div className={`text-center py-20 rounded-2xl border ${
                   darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
                 }`}>
                   <Film className="w-10 h-10 mx-auto mb-3 text-slate-400" />
-                  <p className="text-sm font-semibold">No scenes match your studio filter.</p>
+                  <p className="text-sm font-semibold">No scenes found in this studio filter.</p>
                 </div>
               ) : (
                 <>
@@ -2732,9 +2794,7 @@ function CinemaApp() {
                         }`}
                       >
                         <ChevronDown className="w-4 h-4 text-rose-600" />
-                        <span>
-                          Show More ({studioFilteredItems.length - studioVisibleCount} remaining)
-                        </span>
+                        <span>Show More ({studioFilteredItems.length - studioVisibleCount} remaining)</span>
                       </button>
                     </div>
                   )}
@@ -2745,20 +2805,23 @@ function CinemaApp() {
         </div>
       </main>
 
-      {/* Cloud Sync Settings Modal */}
+      {/* Cloud Sync & Portable Backup Modal */}
       {syncModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
           onClick={() => setSyncModalOpen(false)}
         >
           <div
-            className={`border rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl ${
+            className={`border rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl ${
               darkMode ? 'bg-[#131c2e] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
             }`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className={`flex items-center justify-between border-b pb-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
-              <h3 className="text-base font-extrabold">GitHub Cloud Sync ({CLOUD_SYNC_CONFIG.path})</h3>
+              <h3 className="text-base font-extrabold flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-rose-500" />
+                <span>Cross-Device Sync &amp; Backup (No GitHub / No Limits)</span>
+              </h3>
               <button
                 type="button"
                 onClick={() => setSyncModalOpen(false)}
@@ -2768,64 +2831,192 @@ function CinemaApp() {
               </button>
             </div>
 
-            <div className="space-y-2 text-xs">
-              <label className="block font-bold text-slate-400">
-                GitHub Token (Contents: Read &amp; Write on {CLOUD_SYNC_CONFIG.owner}/{CLOUD_SYNC_CONFIG.repo})
-              </label>
-              <input
-                type="password"
-                value={cloudTokenInput}
-                onChange={(e) => setCloudTokenInput(sanitizeToken(e.target.value))}
-                placeholder="github_pat_... or ghp_..."
-                className={`w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
-                  darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
-                }`}
-              />
+            {/* Option 1: Live Cloud Room via ntfy.sh (Zero Account / Unlimited) */}
+            <div className={`p-4 rounded-2xl border space-y-3 ${darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-500">
+                  Option 1 &bull; Live Cloud Room (ntfy.sh Relay)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fresh = generateRandomSyncKey();
+                    setSyncRoomDraft(fresh);
+                    setSyncRoomKey(fresh);
+                    pushStateToCloud(undefined, true);
+                  }}
+                  className="text-[11px] font-bold text-rose-500 hover:underline"
+                >
+                  + Generate Private Room
+                </button>
+              </div>
+              <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                Free &amp; unlimited with zero signup. Use the same secret Room Key on any device to auto-sync Watchlist, Watch Later, Ratings &amp; Seen history.
+              </p>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={syncRoomDraft}
+                  onChange={(e) => setSyncRoomDraft(sanitizeSyncKey(e.target.value))}
+                  placeholder="Enter or generate a secret room key..."
+                  className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
+                    darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = sanitizeSyncKey(syncRoomDraft);
+                    setSyncRoomKey(clean);
+                    if (clean) {
+                      pullStateFromCloud(true, clean);
+                    } else {
+                      setCloudSyncStatus('local');
+                      showToast('Disconnected Cloud Room');
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition shrink-0"
+                >
+                  Connect
+                </button>
+              </div>
+
+              {syncRoomKey && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shareUrl = `${window.location.origin}${window.location.pathname}?sync=${encodeURIComponent(syncRoomKey)}`;
+                      copyTextWithFallback(shareUrl, 'roomLink', 'Copied Magic Sync URL!');
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition ${
+                      darkMode ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    {copiedFlag === 'roomLink' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Link2 className="w-3.5 h-3.5 text-sky-500" />}
+                    <span>Copy Magic URL</span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => pullStateFromCloud(true)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition ${
+                        darkMode ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                      }`}
+                    >
+                      <RefreshCw className="w-3 h-3" /> Pull
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => pushStateToCloud(undefined, true)}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
+                    >
+                      Push Now
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {lastSyncError && (
-                <p className="text-rose-500 font-semibold break-words">{lastSyncError}</p>
+                <p className="text-rose-500 text-[11px] font-semibold break-words">{lastSyncError}</p>
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setCloudTokenInput('');
-                  setLastSyncError('');
-                  setCloudSyncStatus('local');
-                  cloudShaRef.current = null;
-                  try {
-                    localStorage.removeItem('vxn_gh_sync_token');
-                  } catch {
-                    // Ignore storage errors
-                  }
-                  showToast('Cleared saved token');
-                }}
-                className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
-                  darkMode ? 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Clear Token
-              </button>
-
-              <div className="flex items-center gap-2">
+            {/* Option 2: Instant Portable Sync Code / Stateless URL */}
+            <div className={`p-4 rounded-2xl border space-y-3 ${darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+              <span className="text-xs font-extrabold uppercase tracking-wider text-sky-500 block">
+                Option 2 &bull; Instant Compressed Sync Code (100% Serverless)
+              </span>
+              <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                Copy your compressed snapshot code or URL hash and paste it on another device—works offline with zero third-party servers.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => pullStateFromCloud(true)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
-                    darkMode ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                  onClick={() => copyTextWithFallback(compactCodeOutput, 'syncCode', 'Copied compressed Sync Code!')}
+                  disabled={!compactCodeOutput}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
+                    darkMode ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
                   }`}
                 >
-                  Pull Now
+                  {copiedFlag === 'syncCode' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-sky-500" />}
+                  <span>Copy Sync Code</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => pushStateToCloud(undefined, true)}
-                  className="px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
+                  onClick={() => {
+                    const hashUrl = `${window.location.origin}${window.location.pathname}#vxn=${encodeURIComponent(compactCodeOutput)}`;
+                    copyTextWithFallback(hashUrl, 'hashLink', 'Copied Serverless Snapshot URL!');
+                  }}
+                  disabled={!compactCodeOutput}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
+                    darkMode ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                  }`}
                 >
-                  Push Now
+                  {copiedFlag === 'hashLink' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Link2 className="w-3.5 h-3.5 text-indigo-500" />}
+                  <span>Copy Snapshot URL</span>
                 </button>
               </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={compactCodeInput}
+                  onChange={(e) => setCompactCodeInput(e.target.value)}
+                  placeholder="Paste VXN1:... sync code here to restore..."
+                  className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-sky-500 ${
+                    darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const decoded = await decodeCompactSyncCode(compactCodeInput);
+                      if (applyParsedSyncState(decoded)) {
+                        setCompactCodeInput('');
+                        showToast('Applied Sync Code!');
+                      }
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Invalid Sync Code');
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-sky-600 hover:bg-sky-700 text-white transition shrink-0"
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+
+            {/* Option 3: Full JSON Backup File */}
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <input
+                ref={fullBackupInputRef}
+                type="file"
+                accept=".json"
+                onChange={handleImportFullBackup}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fullBackupInputRef.current?.click()}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
+                  darkMode ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5 text-amber-500" /> Restore .JSON File
+              </button>
+              <button
+                type="button"
+                onClick={exportFullBackupJson}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
+                  darkMode ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5 text-rose-500" /> Export Full .JSON
+              </button>
             </div>
           </div>
         </div>
@@ -3010,13 +3201,13 @@ function CinemaApp() {
           onClick={() => setSyncModalOpen(true)}
           className="underline decoration-dotted underline-offset-4 hover:opacity-80"
         >
-          Storage:{' '}
+          Sync:{' '}
           <strong className={cloudSyncStatus === 'synced' ? 'text-emerald-500' : 'text-amber-500'}>
             {cloudSyncStatus === 'synced'
-              ? 'Cloud Synced Across Devices'
+              ? `Live Room Connected (${syncRoomKey})`
               : cloudSyncStatus === 'syncing'
               ? 'Syncing...'
-              : 'Local Storage (Click to Configure Cloud Sync)'}
+              : 'Local Only (Click for Free Cross-Device Sync)'}
           </strong>
         </button>
       </footer>
