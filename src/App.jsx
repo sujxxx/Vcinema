@@ -54,7 +54,7 @@ const DEFAULT_SEED_WATCH_LATER = [];
 
 const NTFY_SYNC_BASE = 'https://ntfy.sh';
 const DEFAULT_NTFY_TOKEN = 'tk_c2ovhx3d12xggpvtrerglygk7ba2t';
-const DEFAULT_PROFILE_ROOM = 'vxn-watch-profile-c2ovhx3d';
+const DEFAULT_PROFILE_ROOM = 'vxn-cinema-profile-c2ovhx3d';
 
 function sanitizeSyncKey(raw) {
   return String(raw || '')
@@ -350,7 +350,7 @@ function getRandomSubarray(arr, size) {
   return shuffled.slice(min);
 }
 
-function watchApp() {
+function CinemaApp() {
   const [darkMode, setDarkMode] = useState(() => {
     try {
       const saved = localStorage.getItem('vxn_dark_mode');
@@ -605,7 +605,7 @@ function watchApp() {
     try {
       const encoded = await encodeCompactSyncCode(payload);
       const headers = {
-        Title: 'vxn-watch-profile-sync',
+        Title: 'vxn-cinema-profile-sync',
         Cache: 'yes'
       };
       if (activeToken) {
@@ -759,10 +759,10 @@ function watchApp() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vxn-watch-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `vxn-cinema-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Downloaded full VXN watch backup JSON');
+    showToast('Downloaded full VXN Cinema backup JSON');
   }, [buildCurrentSyncPayload, showToast]);
 
   const handleImportFullBackup = useCallback((e) => {
@@ -3239,7 +3239,7 @@ function watchApp() {
       <footer className={`border-t py-6 text-center text-xs font-semibold px-4 flex flex-col sm:flex-row items-center justify-center gap-2 ${
         darkMode ? 'border-slate-800 bg-[#0b0f19] text-slate-400' : 'border-slate-200 bg-white text-slate-500'
       }`}>
-        <span>VXN watch</span>
+        <span>VXN Cinema</span>
         <span className="hidden sm:inline">&bull;</span>
         <a
           href="https://vxngallery.vercel.app"
@@ -3269,7 +3269,7 @@ function watchApp() {
   );
 }
 
-class watchErrorBoundary extends React.Component {
+class CinemaErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
     this.state = { hasError: false };
@@ -3280,14 +3280,14 @@ class watchErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, info) {
-    console.error('VXN watch error boundary caught:', error, info);
+    console.error('VXN Cinema error boundary caught:', error, info);
   }
 
   render() {
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col items-center justify-center p-6 text-center gap-4">
-          <p className="text-sm font-semibold text-slate-300">Unable to display VXN watch right now.</p>
+          <p className="text-sm font-semibold text-slate-300">Unable to display VXN Cinema right now.</p>
           <button
             type="button"
             onClick={() => this.setState({ hasError: false })}
@@ -3304,8 +3304,8 @@ class watchErrorBoundary extends React.Component {
 
 export default function App() {
   return (
-    <watchErrorBoundary>
-      <watchApp />
-    </watchErrorBoundary>
+    <CinemaErrorBoundary>
+      <CinemaApp />
+    </CinemaErrorBoundary>
   );
 }
