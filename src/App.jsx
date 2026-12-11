@@ -405,8 +405,8 @@ function CinemaApp() {
   const [compactCodeInput, setCompactCodeInput] = useState('');
   const [copiedFlag, setCopiedFlag] = useState('');
 
-  // Read-only mode is automatically active if a public token is connected without a private token
-  const isReadOnlyPublicMode = Boolean(publicSyncKey && !privateSyncKey);
+  // Both private and public tokens now allow read/write changes when connected
+  const isReadOnlyPublicMode = false;
 
   const [sceneRatings, setSceneRatings] = useState(() => {
     try {
@@ -588,12 +588,13 @@ function CinemaApp() {
   const pushStateToCloud = useCallback(async (overridePayload, isManual = false) => {
     const activePrivateToken = sanitizeSyncKey(privateSyncKey);
     const activePublicToken = sanitizeSyncKey(publicSyncKey);
+    const activeWriteToken = activePrivateToken || activePublicToken;
 
-    if (!activePrivateToken) {
-      setCloudSyncStatus(activePublicToken ? 'public-readonly' : 'local');
+    if (!activeWriteToken) {
+      setCloudSyncStatus('local');
       if (isManual) {
-        setLastSyncError('Switch to Private Owner mode (dove icon or Sync modal) to push changes.');
-        showToast('Read-only mode: Private Owner Token required to push');
+        setLastSyncError('Connect a Private or Public token to push changes.');
+        showToast('No sync token configured to push');
       }
       return false;
     }
@@ -618,9 +619,10 @@ function CinemaApp() {
 
     try {
       const encoded = await encodeCompactSyncCode(payload);
-      const publishTargets = [
-        { topic: OWNER_SYNC_TOPIC, token: activePrivateToken }
-      ];
+      const publishTargets = [];
+      if (activePrivateToken) {
+        publishTargets.push({ topic: OWNER_SYNC_TOPIC, token: activePrivateToken });
+      }
       if (activePublicToken) {
         publishTargets.push({ topic: PUBLIC_SYNC_TOPIC, token: activePublicToken });
       }
@@ -645,7 +647,9 @@ function CinemaApp() {
       }
 
       try {
-        localStorage.setItem(`vxn_snapshot_${activePrivateToken}`, JSON.stringify(payload));
+        if (activePrivateToken) {
+          localStorage.setItem(`vxn_snapshot_${activePrivateToken}`, JSON.stringify(payload));
+        }
         if (activePublicToken) {
           localStorage.setItem(`vxn_snapshot_${activePublicToken}`, JSON.stringify(payload));
         }
@@ -658,8 +662,10 @@ function CinemaApp() {
       if (isManual) {
         showToast(
           publishTargets.length > 1
-            ? 'Synced Private Room & Updated Public Mirror!'
-            : 'Synced Private Cloud Room!'
+            ? 'Synced Private Room & Public Token!'
+            : activePrivateToken
+            ? 'Synced Private Cloud Room!'
+            : 'Synced Public Token!'
         );
       }
       return true;
@@ -735,16 +741,16 @@ function CinemaApp() {
         } catch {
           // Ignore storage quota errors
         }
-        setCloudSyncStatus(activePrivateToken ? 'synced' : 'public-readonly');
+        setCloudSyncStatus('synced');
         if (isManual) {
           showToast(
             activePrivateToken
               ? 'Force-updated Private Owner lists!'
-              : 'Force-updated Public Read-Only lists!'
+              : 'Force-updated Public Token lists!'
           );
         }
       } else {
-        setCloudSyncStatus(activePrivateToken ? 'synced' : 'public-readonly');
+        setCloudSyncStatus('synced');
         if (isManual) {
           showToast('No remote snapshot found yet for this profile');
         }
@@ -753,7 +759,7 @@ function CinemaApp() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Pull failed';
       setLastSyncError(msg);
-      setCloudSyncStatus(activePrivateToken ? 'synced' : activePublicToken ? 'public-readonly' : 'local');
+      setCloudSyncStatus(activePrivateToken || activePublicToken ? 'synced' : 'local');
       if (isManual) showToast(`Pull error: ${msg}`);
       return false;
     } finally {
@@ -799,7 +805,7 @@ function CinemaApp() {
   }, [pullStateFromCloud, applyParsedSyncState, showToast]);
 
   useEffect(() => {
-    if (!hasHydratedCloudRef.current || !privateSyncKey) return;
+    if (!hasHydratedCloudRef.current || (!privateSyncKey && !publicSyncKey)) return;
     const timer = setTimeout(() => {
       pushStateToCloud(undefined, false);
     }, 800);
@@ -1017,54 +1023,57 @@ function CinemaApp() {
       setPrivateSyncKey(OWNER_PRIVATE_NTFY_TOKEN);
       setPrivateKeyDraft(OWNER_PRIVATE_NTFY_TOKEN);
       setCloudSyncStatus('synced');
-      showToast('Switched to Your Token');
+      showToast('Switched to Private Owner Token');
       pullStateFromCloud(false, OWNER_PRIVATE_NTFY_TOKEN, fallbackPub);
     }
-  }, [privateSyncKey, publicSyncKey, darkMode, buildCurrentSyncPayload, pullStateFromCloud, showToast]);
+  }, [
+    privateSyncKey,
+    publicSyncKey,
+    darkMode,
+    buildCurrentSyncPayload,
+    showToast,
+    pullStateFromCloud
+  ]);
 
   const rollStudioRandomSelection = useCallback((studioId) => {
-    const pool = itemsData.filter(item => item.studio === studioId);
-    const picked = getRandomSubarray(pool, 12);
-    setStudioRandomPick({ studio: studioId, items: picked });
-    setCurrentTab(studioId);
-    setMobileMenuOpen(false);
-    setSelectedPerformerFilter(null);
+    const targetStudio = studioId || currentTab;
+    const pool = itemsData.filter(i => i.studio === targetStudio);
+    if (pool.length === 0) {
+      showToast(`No scenes available for ${targetStudio}`);
+      return;
+    }
+    const picked = getRandomSubarray(pool, Math.min(8, pool.length));
+    setStudioRandomPick({ studio: targetStudio, items: picked });
+    showToast(`Picked ${picked.length} random ${targetStudio} scenes`);
+  }, [currentTab, itemsData, showToast]);
+
+  const selectPerformer = useCallback((perfName) => {
+    setCurrentTab('performers');
+    setSelectedPerformerFilter(perfName);
     setSelectedCoStarFilter(null);
-    showToast(`Rolled ${picked.length} random ${studioId.toUpperCase()} scenes`);
-  }, [itemsData, showToast]);
+    setMobileMenuOpen(false);
+  }, []);
 
   const toggleFavorite = useCallback((link) => {
     if (!link) return;
-    if (isReadOnlyPublicMode) {
-      showToast('Public view is read-only — connect Private Token in Sync menu to edit');
-      return;
-    }
     setFavorites(prev => {
       const exists = prev.includes(link);
       showToast(exists ? 'Removed from Watchlist' : 'Added to Watchlist');
       return exists ? prev.filter(l => l !== link) : [link, ...prev];
     });
-  }, [isReadOnlyPublicMode, showToast]);
+  }, [showToast]);
 
   const toggleWatchLater = useCallback((link) => {
     if (!link) return;
-    if (isReadOnlyPublicMode) {
-      showToast('Public view is read-only — connect Private Token in Sync menu to edit');
-      return;
-    }
     setWatchLater(prev => {
       const exists = prev.includes(link);
       showToast(exists ? 'Removed from Watch Later' : 'Added to Watch Later');
       return exists ? prev.filter(l => l !== link) : [link, ...prev];
     });
-  }, [isReadOnlyPublicMode, showToast]);
+  }, [showToast]);
 
   const rateScene = useCallback((ratingKey, starVal) => {
     if (!ratingKey) return;
-    if (isReadOnlyPublicMode) {
-      showToast('Public view is read-only — connect Private Token in Sync menu to rate');
-      return;
-    }
     setSceneRatings(prev => {
       const next = { ...prev };
       if (next[ratingKey] === starVal) {
@@ -1076,7 +1085,7 @@ function CinemaApp() {
       }
       return next;
     });
-  }, [isReadOnlyPublicMode, showToast]);
+  }, [showToast]);
 
   const resetAdvancedFilters = useCallback(() => {
     setAdvStudio('all');
@@ -3120,7 +3129,7 @@ function CinemaApp() {
               <div className={`space-y-1.5 pt-3 border-t ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-extrabold uppercase tracking-wider text-emerald-500 flex items-center gap-1.5">
-                    <Globe className="w-3.5 h-3.5" /> Public Token (Read-Only Mirror)
+                    <Globe className="w-3.5 h-3.5" /> Public Token (Read &amp; Write)
                   </label>
                   <button
                     type="button"
@@ -3128,7 +3137,7 @@ function CinemaApp() {
                       const freshPub = generateRandomSyncKey('vxn-pub');
                       setPublicKeyDraft(freshPub);
                       setPublicSyncKey(freshPub);
-                      showToast('Generated new Public Read-Only Token');
+                      showToast('Generated new Public Read & Write Token');
                     }}
                     className="text-[11px] font-bold text-emerald-500 hover:underline"
                   >
@@ -3136,13 +3145,13 @@ function CinemaApp() {
                   </button>
                 </div>
                 <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Share this public token or link with others. Whenever you push changes, a read-only mirror is published here so no one can tamper with your private lists.
+                  Share this public token or link with others. Both reading and writing (watchlist, watch later, ratings, and stream settings) are enabled when using the public token.
                 </p>
                 <input
                   type="text"
                   value={publicKeyDraft}
                   onChange={(e) => setPublicKeyDraft(sanitizeSyncKey(e.target.value))}
-                  placeholder="Enter public read-only ntfy token..."
+                  placeholder="Enter public read & write ntfy token..."
                   className={`w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-emerald-500 ${
                     darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
                   }`}
@@ -3179,7 +3188,7 @@ function CinemaApp() {
                   >
                     <RefreshCw className="w-3 h-3" /> Force Update
                   </button>
-                  {privateSyncKey && (
+                  {(privateSyncKey || publicSyncKey) && (
                     <button
                       type="button"
                       onClick={() => pushStateToCloud(undefined, true)}
@@ -3197,14 +3206,14 @@ function CinemaApp() {
                     type="button"
                     onClick={() => {
                       const publicShareUrl = `${window.location.origin}${window.location.pathname}?pub=${encodeURIComponent(publicSyncKey)}`;
-                      copyTextWithFallback(publicShareUrl, 'pubLink', 'Copied Public Read-Only Share URL!');
+                      copyTextWithFallback(publicShareUrl, 'pubLink', 'Copied Public Share URL!');
                     }}
                     className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition ${
                       darkMode ? 'bg-slate-950 border-slate-700 text-emerald-400 hover:bg-slate-800' : 'bg-white border-slate-200 text-emerald-700 hover:bg-slate-100'
                     }`}
                   >
                     {copiedFlag === 'pubLink' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Link2 className="w-3.5 h-3.5 text-emerald-500" />}
-                    <span>Copy Public Read-Only Link</span>
+                    <span>Copy Public Link</span>
                   </button>
                 </div>
               )}
