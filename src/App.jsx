@@ -61,6 +61,9 @@ const NTFY_SYNC_BASE = 'https://ntfy.sh';
 const OWNER_PRIVATE_NTFY_TOKEN = 'tk_c2ovhx3d12xggpvtrerglygk7ba2t';
 const DEFAULT_PUBLIC_NTFY_TOKEN = 'tk_2bb3fbj3zs9rc0ifav8yn99kjeot1';
 
+const OWNER_SYNC_TOPIC = 'vxn-cinema-owner-state';
+const PUBLIC_SYNC_TOPIC = 'vxn-cinema-public-state';
+
 function sanitizeSyncKey(raw) {
   return String(raw || '')
     .trim()
@@ -563,13 +566,13 @@ function CinemaApp() {
 
   const applyParsedSyncState = useCallback((parsed) => {
     if (!parsed || typeof parsed !== 'object') return false;
-    if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
-    if (Array.isArray(parsed.watchLater)) setWatchLater(parsed.watchLater);
-    if (parsed.sceneRatings && typeof parsed.sceneRatings === 'object') setSceneRatings(parsed.sceneRatings);
+    setFavorites(Array.isArray(parsed.favorites) ? parsed.favorites : []);
+    setWatchLater(Array.isArray(parsed.watchLater) ? parsed.watchLater : DEFAULT_SEED_WATCH_LATER);
+    setSceneRatings(parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {});
     if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
-    if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') setCustomChannelNames(parsed.customChannelNames);
-    if (Array.isArray(parsed.pinnedChannelIds)) setPinnedChannelIds(parsed.pinnedChannelIds);
-    if (Array.isArray(parsed.savedMultiPresets)) setSavedMultiPresets(parsed.savedMultiPresets);
+    setCustomChannelNames(parsed.customChannelNames && typeof parsed.customChannelNames === 'object' ? parsed.customChannelNames : {});
+    setPinnedChannelIds(Array.isArray(parsed.pinnedChannelIds) ? parsed.pinnedChannelIds : []);
+    setSavedMultiPresets(Array.isArray(parsed.savedMultiPresets) ? parsed.savedMultiPresets : []);
     lastPushedSnapshotRef.current = JSON.stringify({
       darkMode: Boolean(parsed.darkMode),
       favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
@@ -583,13 +586,13 @@ function CinemaApp() {
   }, []);
 
   const pushStateToCloud = useCallback(async (overridePayload, isManual = false) => {
-    const activePrivateRoom = sanitizeSyncKey(privateSyncKey);
-    const activePublicRoom = sanitizeSyncKey(publicSyncKey);
+    const activePrivateToken = sanitizeSyncKey(privateSyncKey);
+    const activePublicToken = sanitizeSyncKey(publicSyncKey);
 
-    if (!activePrivateRoom) {
-      setCloudSyncStatus(activePublicRoom ? 'public-readonly' : 'local');
+    if (!activePrivateToken) {
+      setCloudSyncStatus(activePublicToken ? 'public-readonly' : 'local');
       if (isManual) {
-        setLastSyncError('Enter your Private Owner Token in the Sync menu to push changes.');
+        setLastSyncError('Switch to Private Owner mode (dove icon or Sync modal) to push changes.');
         showToast('Read-only mode: Private Owner Token required to push');
       }
       return false;
@@ -615,18 +618,21 @@ function CinemaApp() {
 
     try {
       const encoded = await encodeCompactSyncCode(payload);
-      const targets = [activePrivateRoom];
-      if (activePublicRoom && activePublicRoom !== activePrivateRoom) {
-        targets.push(activePublicRoom);
+      const publishTargets = [
+        { topic: OWNER_SYNC_TOPIC, token: activePrivateToken }
+      ];
+      if (activePublicToken) {
+        publishTargets.push({ topic: PUBLIC_SYNC_TOPIC, token: activePublicToken });
       }
 
       const responses = await Promise.all(
-        targets.map(topic =>
+        publishTargets.map(({ topic, token }) =>
           fetch(`${NTFY_SYNC_BASE}/${encodeURIComponent(topic)}`, {
             method: 'POST',
             headers: {
               Title: 'vxn-cinema-sync',
-              Cache: 'yes'
+              Cache: 'yes',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
             },
             body: encoded
           })
@@ -638,35 +644,47 @@ function CinemaApp() {
         throw new Error(`Sync relay returned HTTP ${failed.status}`);
       }
 
+      try {
+        localStorage.setItem(`vxn_snapshot_${activePrivateToken}`, JSON.stringify(payload));
+        if (activePublicToken) {
+          localStorage.setItem(`vxn_snapshot_${activePublicToken}`, JSON.stringify(payload));
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
       lastPushedSnapshotRef.current = comparable;
       setCloudSyncStatus('synced');
       if (isManual) {
         showToast(
-          targets.length > 1
-            ? 'Synced to Private Room & Published Public Mirror!'
-            : 'Synced to Private Cloud Room!'
+          publishTargets.length > 1
+            ? 'Synced Private Room & Updated Public Mirror!'
+            : 'Synced Private Cloud Room!'
         );
       }
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Cloud sync failed';
       setLastSyncError(msg);
-      setCloudSyncStatus('local');
+      setCloudSyncStatus('synced');
       if (isManual) showToast(`Sync error: ${msg}`);
       return false;
     }
   }, [privateSyncKey, publicSyncKey, buildCurrentSyncPayload, showToast]);
 
   const pullStateFromCloud = useCallback(async (isManual = false, explicitPrivateKey, explicitPublicKey) => {
-    const activePrivateRoom = sanitizeSyncKey(
+    const activePrivateToken = sanitizeSyncKey(
       explicitPrivateKey !== undefined ? explicitPrivateKey : privateSyncKey
     );
-    const activePublicRoom = sanitizeSyncKey(
+    const activePublicToken = sanitizeSyncKey(
       explicitPublicKey !== undefined ? explicitPublicKey : publicSyncKey
     );
 
-    const fetchTopic = activePrivateRoom || activePublicRoom;
-    if (!fetchTopic) {
+    const targetTopic = activePrivateToken ? OWNER_SYNC_TOPIC : activePublicToken ? PUBLIC_SYNC_TOPIC : '';
+    const authToken = activePrivateToken || activePublicToken;
+    const cacheKey = activePrivateToken || activePublicToken;
+
+    if (!targetTopic) {
       setCloudSyncStatus('local');
       hasHydratedCloudRef.current = true;
       return false;
@@ -674,14 +692,19 @@ function CinemaApp() {
 
     setCloudSyncStatus('syncing');
     setLastSyncError('');
+
     try {
       const res = await fetch(
-        `${NTFY_SYNC_BASE}/${encodeURIComponent(fetchTopic)}/json?poll=1&since=all`,
-        { cache: 'no-store' }
+        `${NTFY_SYNC_BASE}/${encodeURIComponent(targetTopic)}/json?since=all`,
+        {
+          cache: 'no-store',
+          headers: authToken ? { Authorization: `Bearer ${authToken}` } : {}
+        }
       );
       if (!res.ok) {
         throw new Error(`Sync fetch failed (${res.status})`);
       }
+
       const ndjsonText = await res.text();
       const lines = ndjsonText
         .split('\n')
@@ -703,38 +726,58 @@ function CinemaApp() {
         }
       }
 
-      const nextStatus = activePrivateRoom ? 'synced' : 'public-readonly';
       if (latestPayload) {
         applyParsedSyncState(latestPayload);
-        setCloudSyncStatus(nextStatus);
+        try {
+          if (cacheKey) {
+            localStorage.setItem(`vxn_snapshot_${cacheKey}`, JSON.stringify(latestPayload));
+          }
+        } catch {
+          // Ignore storage quota errors
+        }
+        setCloudSyncStatus(activePrivateToken ? 'synced' : 'public-readonly');
         if (isManual) {
           showToast(
-            activePrivateRoom
-              ? 'Pulled latest state from Private Room!'
-              : 'Loaded Public Read-Only Feed!'
+            activePrivateToken
+              ? 'Force-updated Private Owner lists!'
+              : 'Force-updated Public Read-Only lists!'
           );
         }
       } else {
-        setCloudSyncStatus(nextStatus);
+        setCloudSyncStatus(activePrivateToken ? 'synced' : 'public-readonly');
         if (isManual) {
-          showToast(
-            activePrivateRoom
-              ? 'Private room connected (no remote snapshot yet — click Push Now)'
-              : 'Public feed connected (no published snapshot yet)'
-          );
+          showToast('No remote snapshot found yet for this profile');
         }
       }
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Pull failed';
       setLastSyncError(msg);
-      setCloudSyncStatus('local');
+      setCloudSyncStatus(activePrivateToken ? 'synced' : activePublicToken ? 'public-readonly' : 'local');
       if (isManual) showToast(`Pull error: ${msg}`);
       return false;
     } finally {
       hasHydratedCloudRef.current = true;
     }
   }, [privateSyncKey, publicSyncKey, applyParsedSyncState, showToast]);
+
+  const forceUpdateSync = useCallback(async () => {
+    hasHydratedCloudRef.current = false;
+    lastPushedSnapshotRef.current = '';
+    const activePrivateRoom = sanitizeSyncKey(privateSyncKey);
+    const activePublicRoom = sanitizeSyncKey(publicSyncKey);
+    const topic = activePrivateRoom || activePublicRoom;
+    if (!topic) {
+      showToast('No sync token configured');
+      return;
+    }
+    try {
+      localStorage.removeItem(`vxn_snapshot_${topic}`);
+    } catch {
+      // Ignore storage errors
+    }
+    await pullStateFromCloud(true, activePrivateRoom, activePublicRoom);
+  }, [privateSyncKey, publicSyncKey, pullStateFromCloud, showToast]);
 
   useEffect(() => {
     (async () => {
@@ -889,49 +932,106 @@ function CinemaApp() {
   }, []);
 
   const toggleOwnerMode = useCallback(() => {
+    const fallbackPub = publicSyncKey || DEFAULT_PUBLIC_NTFY_TOKEN;
+    const currentSnapshot = buildCurrentSyncPayload();
+
     if (privateSyncKey) {
+      // Switching from Private Owner -> Public Read-Only
+      try {
+        localStorage.setItem(`vxn_snapshot_${privateSyncKey}`, JSON.stringify(currentSnapshot));
+      } catch {
+        // Ignore storage errors
+      }
+      let nextPubState = {
+        darkMode,
+        favorites: [],
+        watchLater: DEFAULT_SEED_WATCH_LATER,
+        sceneRatings: {},
+        customChannelNames: {},
+        pinnedChannelIds: [],
+        savedMultiPresets: []
+      };
+      try {
+        const cachedPub = localStorage.getItem(`vxn_snapshot_${fallbackPub}`);
+        if (cachedPub) {
+          nextPubState = { ...nextPubState, ...JSON.parse(cachedPub) };
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      hasHydratedCloudRef.current = false;
+      lastPushedSnapshotRef.current = '';
+      setFavorites(Array.isArray(nextPubState.favorites) ? nextPubState.favorites : []);
+      setWatchLater(Array.isArray(nextPubState.watchLater) ? nextPubState.watchLater : DEFAULT_SEED_WATCH_LATER);
+      setSceneRatings(nextPubState.sceneRatings && typeof nextPubState.sceneRatings === 'object' ? nextPubState.sceneRatings : {});
+      setCustomChannelNames(nextPubState.customChannelNames && typeof nextPubState.customChannelNames === 'object' ? nextPubState.customChannelNames : {});
+      setPinnedChannelIds(Array.isArray(nextPubState.pinnedChannelIds) ? nextPubState.pinnedChannelIds : []);
+      setSavedMultiPresets(Array.isArray(nextPubState.savedMultiPresets) ? nextPubState.savedMultiPresets : []);
+
       setPrivateSyncKey('');
       setPrivateKeyDraft('');
-      const fallbackPub = publicSyncKey || DEFAULT_PUBLIC_NTFY_TOKEN;
       if (!publicSyncKey) {
         setPublicSyncKey(fallbackPub);
         setPublicKeyDraft(fallbackPub);
       }
+      setCloudSyncStatus('public-readonly');
+      showToast('Switched to Default Token');
       pullStateFromCloud(false, '', fallbackPub);
     } else {
+      // Switching from Default Token -> Your Private Token
+      try {
+        if (fallbackPub) {
+          localStorage.setItem(`vxn_snapshot_${fallbackPub}`, JSON.stringify(currentSnapshot));
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      let nextOwnerState = {
+        darkMode,
+        favorites: [],
+        watchLater: DEFAULT_SEED_WATCH_LATER,
+        sceneRatings: {},
+        customChannelNames: {},
+        pinnedChannelIds: [],
+        savedMultiPresets: []
+      };
+      try {
+        const cachedOwner = localStorage.getItem(`vxn_snapshot_${OWNER_PRIVATE_NTFY_TOKEN}`);
+        if (cachedOwner) {
+          nextOwnerState = { ...nextOwnerState, ...JSON.parse(cachedOwner) };
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      hasHydratedCloudRef.current = false;
+      lastPushedSnapshotRef.current = '';
+      setFavorites(Array.isArray(nextOwnerState.favorites) ? nextOwnerState.favorites : []);
+      setWatchLater(Array.isArray(nextOwnerState.watchLater) ? nextOwnerState.watchLater : DEFAULT_SEED_WATCH_LATER);
+      setSceneRatings(nextOwnerState.sceneRatings && typeof nextOwnerState.sceneRatings === 'object' ? nextOwnerState.sceneRatings : {});
+      setCustomChannelNames(nextOwnerState.customChannelNames && typeof nextOwnerState.customChannelNames === 'object' ? nextOwnerState.customChannelNames : {});
+      setPinnedChannelIds(Array.isArray(nextOwnerState.pinnedChannelIds) ? nextOwnerState.pinnedChannelIds : []);
+      setSavedMultiPresets(Array.isArray(nextOwnerState.savedMultiPresets) ? nextOwnerState.savedMultiPresets : []);
+
       setPrivateSyncKey(OWNER_PRIVATE_NTFY_TOKEN);
       setPrivateKeyDraft(OWNER_PRIVATE_NTFY_TOKEN);
-      pullStateFromCloud(false, OWNER_PRIVATE_NTFY_TOKEN, publicSyncKey || DEFAULT_PUBLIC_NTFY_TOKEN);
+      setCloudSyncStatus('synced');
+      showToast('Switched to Your Token');
+      pullStateFromCloud(false, OWNER_PRIVATE_NTFY_TOKEN, fallbackPub);
     }
-  }, [privateSyncKey, publicSyncKey, pullStateFromCloud]);
+  }, [privateSyncKey, publicSyncKey, darkMode, buildCurrentSyncPayload, pullStateFromCloud, showToast]);
 
   const rollStudioRandomSelection = useCallback((studioId) => {
-    const studioPool = itemsData.filter(i => i.studio === studioId);
-    if (studioPool.length === 0) {
-      showToast('No scenes available for this studio yet');
-      return;
-    }
-    const selection = getRandomSubarray(studioPool, 8);
+    const pool = itemsData.filter(item => item.studio === studioId);
+    const picked = getRandomSubarray(pool, 12);
+    setStudioRandomPick({ studio: studioId, items: picked });
     setCurrentTab(studioId);
     setMobileMenuOpen(false);
     setSelectedPerformerFilter(null);
     setSelectedCoStarFilter(null);
-    setStudioSearchQuery('');
-    setStudioRandomPick({
-      studio: studioId,
-      items: selection,
-      seed: Date.now()
-    });
-    showToast(`Rolled ${selection.length} random ${studioId.toUpperCase()} scenes!`);
+    showToast(`Rolled ${picked.length} random ${studioId.toUpperCase()} scenes`);
   }, [itemsData, showToast]);
-
-  const selectPerformer = useCallback((perfName) => {
-    setCurrentTab('performers');
-    setSelectedPerformerFilter(perfName);
-    setSelectedCoStarFilter(null);
-    setStudioRandomPick(null);
-    setMobileMenuOpen(false);
-  }, []);
 
   const toggleFavorite = useCallback((link) => {
     if (!link) return;
@@ -1378,6 +1478,11 @@ function CinemaApp() {
     return { ratedScenes, topPerformers };
   }, [itemsData, sceneRatings, performersMap]);
 
+  const getGalleryUrl = useCallback((link) => {
+    if (!link) return '';
+    return link.replace(/\/+$/, '') + '/gallery';
+  }, []);
+
   const renderSceneCard = (item) => {
     const ratingKey = item.link || item.id;
     const currentRating = sceneRatings[ratingKey] || 0;
@@ -1500,12 +1605,12 @@ function CinemaApp() {
           </div>
         </div>
 
-        <div className="p-3 sm:p-4 pt-0">
+        <div className="p-3 sm:p-4 pt-0 grid grid-cols-2 gap-2">
           <a
             href={item.link}
             target="_blank"
             rel="noopener noreferrer"
-            className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-2 text-xs font-semibold ${
+            className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-1.5 text-xs font-semibold ${
               darkMode
                 ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
                 : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
@@ -1513,6 +1618,19 @@ function CinemaApp() {
             title="Open Scene"
           >
             <ExternalLink className="w-3.5 h-3.5" /> Open
+          </a>
+          <a
+            href={getGalleryUrl(item.link)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-1.5 text-xs font-semibold ${
+              darkMode
+                ? 'bg-rose-600/15 hover:bg-rose-600/25 text-rose-300 border-rose-500/30'
+                : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+            }`}
+            title="Go to Gallery"
+          >
+            <Film className="w-3.5 h-3.5" /> Go to Gallery
           </a>
         </div>
       </div>
@@ -1523,11 +1641,11 @@ function CinemaApp() {
     { id: 'home', label: 'Home' },
     { id: 'live', label: 'Live TV', icon: <Radio className="w-3.5 h-3.5 text-red-500 animate-pulse" /> },
     { id: 'lucky', label: 'Lucky', icon: <Dices className="w-3.5 h-3.5 text-amber-400" /> },
-    { id: 'vixen', label: 'Vixen', isStudio: true },
-    { id: 'tushy', label: 'Tushy', isStudio: true },
-    { id: 'tushyraw', label: 'TushyRaw', isStudio: true },
-    { id: 'blacked', label: 'Blacked', isStudio: true },
-    { id: 'blackedraw', label: 'BlackedRaw', isStudio: true },
+    { id: 'vixen', label: 'Vixen' },
+    { id: 'tushy', label: 'Tushy' },
+    { id: 'tushyraw', label: 'TushyRaw' },
+    { id: 'blacked', label: 'Blacked' },
+    { id: 'blackedraw', label: 'BlackedRaw' },
     { id: 'performers', label: 'Performers', icon: <Users className={`w-3.5 h-3.5 ${activeTheme.accentText}`} /> },
     { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="w-3.5 h-3.5 text-amber-500" /> }
   ];
@@ -1564,45 +1682,6 @@ function CinemaApp() {
             <nav className="hidden lg:flex items-center gap-1 text-xs font-semibold overflow-x-auto no-scrollbar">
               {navTabs.map(tab => {
                 const isActive = currentTab === tab.id;
-                if (tab.isStudio) {
-                  return (
-                    <div
-                      key={tab.id}
-                      className={`inline-flex items-center rounded-lg transition ${
-                        isActive
-                          ? 'bg-rose-600 text-white shadow-2xs'
-                          : darkMode
-                          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => switchTab(tab.id)}
-                        className="pl-2.5 pr-1 py-1.5 whitespace-nowrap"
-                      >
-                        {tab.label}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          rollStudioRandomSelection(tab.id);
-                        }}
-                        className={`pr-2 pl-1 py-1.5 rounded-r-lg transition ${
-                          isActive
-                            ? 'text-amber-200 hover:text-white'
-                            : 'text-amber-500 hover:text-amber-400'
-                        }`}
-                        title={`Roll random ${tab.label} scenes`}
-                        aria-label={`Roll random ${tab.label} scenes`}
-                      >
-                        <Dices className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  );
-                }
-
                 return (
                   <button
                     key={tab.id}
@@ -1708,39 +1787,6 @@ function CinemaApp() {
           >
             {navTabs.map(tab => {
               const isActive = currentTab === tab.id;
-              if (tab.isStudio) {
-                return (
-                  <div
-                    key={tab.id}
-                    className={`rounded-xl flex items-center justify-between overflow-hidden ${
-                      isActive
-                        ? 'bg-rose-600 text-white'
-                        : darkMode
-                        ? 'hover:bg-slate-800/60'
-                        : 'hover:bg-slate-100'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => switchTab(tab.id)}
-                      className="py-2 pl-3 pr-1 text-left truncate flex-1"
-                    >
-                      {tab.label}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => rollStudioRandomSelection(tab.id)}
-                      className={`py-2 px-2.5 transition ${
-                        isActive ? 'text-amber-200 hover:text-white' : 'text-amber-500 hover:text-amber-400'
-                      }`}
-                      title={`Roll random ${tab.label} scenes`}
-                    >
-                      <Dices className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              }
-
               return (
                 <button
                   key={tab.id}
@@ -3047,22 +3093,18 @@ function CinemaApp() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-extrabold uppercase tracking-wider text-rose-500 flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5" /> Private Owner Token (Read &amp; Write)
+                    <Lock className="w-3.5 h-3.5" /> Your Private Token (Read &amp; Write)
                   </label>
                   <button
                     type="button"
-                    onClick={() => {
-                      setPrivateKeyDraft(OWNER_PRIVATE_NTFY_TOKEN);
-                      setPrivateSyncKey(OWNER_PRIVATE_NTFY_TOKEN);
-                      showToast('Loaded Owner Token');
-                    }}
-                    className="text-[11px] font-bold text-rose-500 hover:underline"
+                    onClick={toggleOwnerMode}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
                   >
-                    Use Default Owner Token
+                    {privateSyncKey ? 'Switch to Default Token' : 'Switch to My Token'}
                   </button>
                 </div>
                 <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Keep this token secret! Only devices with your Private Owner Token can save or push edits.
+                  One-click switch between your token (<code>{OWNER_PRIVATE_NTFY_TOKEN}</code>) and the default token (<code>{DEFAULT_PUBLIC_NTFY_TOKEN}</code>).
                 </p>
                 <input
                   type="password"
@@ -3130,12 +3172,12 @@ function CinemaApp() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => pullStateFromCloud(true)}
+                    onClick={forceUpdateSync}
                     className={`px-3 py-2 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition ${
-                      darkMode ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                      darkMode ? 'bg-slate-950 border-slate-700 text-amber-400 hover:bg-slate-800' : 'bg-white border-slate-200 text-amber-700 hover:bg-slate-100'
                     }`}
                   >
-                    <RefreshCw className="w-3 h-3" /> Pull
+                    <RefreshCw className="w-3 h-3" /> Force Update
                   </button>
                   {privateSyncKey && (
                     <button
@@ -3443,28 +3485,30 @@ function CinemaApp() {
         <span className="hidden sm:inline">&bull;</span>
         <button
           type="button"
-          onClick={() => setSyncModalOpen(true)}
-          className="underline decoration-dotted underline-offset-4 hover:opacity-80 flex items-center gap-1.5"
+          onClick={toggleOwnerMode}
+          className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition ${
+            privateSyncKey
+              ? 'bg-rose-600 border-rose-600 text-white hover:bg-rose-700'
+              : darkMode
+              ? 'bg-slate-900 border-rose-500/40 text-rose-400 hover:bg-slate-800'
+              : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+          }`}
         >
-          {privateSyncKey ? <Lock className="w-3.5 h-3.5 text-emerald-500" /> : <Globe className="w-3.5 h-3.5 text-sky-500" />}
-          <span>Sync:</span>
-          <strong
-            className={
-              cloudSyncStatus === 'synced'
-                ? 'text-emerald-500'
-                : cloudSyncStatus === 'public-readonly'
-                ? 'text-sky-500'
-                : 'text-amber-500'
-            }
-          >
-            {cloudSyncStatus === 'synced'
-              ? `Private Owner Connected${publicSyncKey ? ` • Public: ${publicSyncKey}` : ''}`
-              : cloudSyncStatus === 'public-readonly'
-              ? `Public Read-Only (${publicSyncKey})`
-              : cloudSyncStatus === 'syncing'
-              ? 'Syncing...'
-              : 'Local Only (Configure Private & Public Tokens)'}
-          </strong>
+          {privateSyncKey ? 'Use Default Token' : 'Switch to My Token'}
+        </button>
+        <button
+          type="button"
+          onClick={forceUpdateSync}
+          disabled={cloudSyncStatus === 'syncing'}
+          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition disabled:opacity-50 ${
+            darkMode
+              ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+          title="Force pull latest sync data now"
+        >
+          <RefreshCw className={`w-3 h-3 ${cloudSyncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+          <span>Force Update</span>
         </button>
       </footer>
     </div>
