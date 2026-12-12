@@ -30,8 +30,6 @@ import {
   Volume2,
   VolumeX,
   Bookmark,
-  Eye,
-  EyeOff,
   ChevronDown,
   Layers,
   Award,
@@ -45,29 +43,44 @@ import {
   RefreshCw,
   Link2,
   Copy,
-  CheckCheck
+  CheckCheck,
+  Images,
+  Sparkles,
+  Feather
 } from 'lucide-react';
 
 // --- Global Configuration ---
+// Source catalog URL, fallback embed streams, default public room token, and personal dove token.
 const GITHUB_RAW_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
 const EMBED_TXT_URL = 'embed.txt';
 const DEFAULT_SEED_WATCH_LATER = [];
-
 const NTFY_SYNC_BASE = 'https://ntfy.sh';
+const STUDIO_IDS = ['vixen', 'tushy', 'tushyraw', 'blacked', 'blackedraw'];
+const DEFAULT_PUBLIC_SYNC_TOKEN = 'tk_c2ovhx3d12xggpvtrerglygk7ba2t';
+const DOVE_SYNC_TOKEN = 'tk_2bb3fbj3zs9rc0ifav8yn99kjeot1';
 
+/**
+ * Sanitizes room keys so only URL-safe identifier characters remain.
+ */
 function sanitizeSyncKey(raw) {
   return String(raw || '')
-  .trim()
-  .replace(/[^a-zA-Z0-9_-]/g, '');
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+/**
+ * Generates a cryptographically random sync room identifier.
+ */
 function generateRandomSyncKey() {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
-  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `vxn-sync-${hex}`;
 }
 
+/**
+ * Encodes state payload into a compact URL-safe string, using deflate-raw when available.
+ */
 async function encodeCompactSyncCode(payloadObj) {
   const jsonStr = JSON.stringify(payloadObj);
   if (typeof CompressionStream !== 'undefined') {
@@ -91,6 +104,9 @@ async function encodeCompactSyncCode(payloadObj) {
   return `VXN0:${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
 }
 
+/**
+ * Decodes a VXN1: or VXN0: compact sync code back into a state object.
+ */
 async function decodeCompactSyncCode(codeStr) {
   const trimmed = String(codeStr || '').trim();
   const isCompressed = trimmed.startsWith('VXN1:');
@@ -128,6 +144,7 @@ const FALLBACK_EMBEDS = `
 <iframe src="https://thedaddy.li/cast/stream-505.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
 `;
 
+// Accent metadata per view and studio tab.
 const STUDIO_ACCENTS = {
   home: {
     heroText: 'Catalog & Discovery',
@@ -205,9 +222,15 @@ const STUDIO_ACCENTS = {
 
 const PAGE_BATCH_SIZE = 36;
 
+/**
+ * Parses raw embed markup or URLs into structured live channel objects.
+ */
 function parseEmbedText(rawText) {
   const channels = [];
-  const lines = rawText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+  const lines = rawText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
 
   lines.forEach((line, idx) => {
     let srcUrl = '';
@@ -227,8 +250,8 @@ function parseEmbedText(rawText) {
       channels.push({
         id: idx,
         defaultName: channelNum,
-          url: srcUrl,
-          rawTag: line
+        url: srcUrl,
+        rawTag: line
       });
     }
   });
@@ -236,18 +259,46 @@ function parseEmbedText(rawText) {
   return channels;
 }
 
+/**
+ * Derives a gallery URL from a scene link when available, or constructs a studio gallery fallback.
+ */
+function buildGalleryUrl(item) {
+  if (!item) return '#';
+  const rawLink = String(item.link || '').trim();
+  if (rawLink) {
+    if (rawLink.includes('/gallery')) return rawLink;
+    if (/\/video[s]?\/?/i.test(rawLink)) {
+      return rawLink.replace(/\/video[s]?\/?/i, '/gallery/');
+    }
+    const cleanBase = rawLink.replace(/\/+$/, '');
+    return `${cleanBase}/gallery`;
+  }
+  return `https://www.vixen.com/gallery`;
+}
+
+/**
+ * Parses the raw catalog text into scene records and a performer-to-scenes lookup map.
+ */
 function parseCatalogText(rawText) {
-  const lines = rawText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+  const lines = rawText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
   const parsedItems = [];
   const perfMap = {};
 
   for (const line of lines) {
     const urlMatches = line.match(/https?:\/\/[^\s]+/g);
     let link = '';
+    let galleryLink = '';
     let textPart = line;
 
     if (urlMatches && urlMatches.length > 0) {
       link = urlMatches[0];
+      const explicitGallery = urlMatches.find((u) => /gallery|photos|pics|thumbs/i.test(u));
+      if (explicitGallery && explicitGallery !== link) {
+        galleryLink = explicitGallery;
+      }
       for (const u of urlMatches) {
         textPart = textPart.replace(u, '');
       }
@@ -272,11 +323,17 @@ function parseCatalogText(rawText) {
       let performers = [];
       let sceneTitle = filename;
 
-      const cleanMiddle = filename.replace(/^(Vixen|TushyRaw|Tushy|BlackedRaw|Blacked)\s+(\d{4}[./]\d{2}[./]\d{2}|\d{2}[./]\d{2}[./]20\d{4})\s*/i, '');
+      const cleanMiddle = filename.replace(
+        /^(Vixen|TushyRaw|Tushy|BlackedRaw|Blacked)\s+(\d{4}[./]\d{2}[./]\d{2}|\d{2}[./]\d{2}[./]20\d{4})\s*/i,
+        ''
+      );
       if (cleanMiddle.includes(' - ')) {
         const segments = cleanMiddle.split(' - ');
         if (segments[0]) {
-          performers = segments[0].split(',').map(p => p.trim()).filter(Boolean);
+          performers = segments[0]
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
         }
         if (segments.length > 1) {
           sceneTitle = segments.slice(1).join(' - ').trim();
@@ -284,7 +341,10 @@ function parseCatalogText(rawText) {
       } else if (cleanMiddle.includes(' — ')) {
         const segments = cleanMiddle.split(' — ');
         if (segments[0]) {
-          performers = segments[0].split(',').map(p => p.trim()).filter(Boolean);
+          performers = segments[0]
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
         }
         if (segments.length > 1) {
           sceneTitle = segments.slice(1).join(' — ').trim();
@@ -293,7 +353,10 @@ function parseCatalogText(rawText) {
         const firstSpace = cleanMiddle.indexOf(' ');
         if (firstSpace !== -1) {
           const rawPerformers = cleanMiddle.substring(0, firstSpace);
-          performers = rawPerformers.split(',').map(p => p.trim()).filter(Boolean);
+          performers = rawPerformers
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
           sceneTitle = cleanMiddle.substring(firstSpace + 1).trim();
         }
       }
@@ -304,6 +367,7 @@ function parseCatalogText(rawText) {
         filename,
         sceneTitle,
         link,
+        galleryLink: galleryLink || buildGalleryUrl({ link, studio }),
         studio,
         dateStr,
         performers
@@ -311,7 +375,7 @@ function parseCatalogText(rawText) {
 
       parsedItems.push(itemObj);
 
-      performers.forEach(perf => {
+      performers.forEach((perf) => {
         if (!perfMap[perf]) perfMap[perf] = [];
         perfMap[perf].push(itemObj);
       });
@@ -321,6 +385,9 @@ function parseCatalogText(rawText) {
   return { items: parsedItems, performersMap: perfMap };
 }
 
+/**
+ * Sorts a list of scene items according to the requested sort mode.
+ */
 function sortItemsList(list, sortOrder) {
   return [...list].sort((a, b) => {
     if (sortOrder === 'date_desc') {
@@ -336,10 +403,15 @@ function sortItemsList(list, sortOrder) {
   });
 }
 
+/**
+ * Returns up to `size` randomly selected items without mutating the source array.
+ */
 function getRandomSubarray(arr, size) {
+  if (!Array.isArray(arr) || arr.length === 0) return [];
+  const targetSize = Math.min(size, arr.length);
   const shuffled = arr.slice(0);
   let i = arr.length;
-  const min = Math.max(0, i - size);
+  const min = Math.max(0, i - targetSize);
   while (i-- > min) {
     const index = Math.floor((i + 1) * Math.random());
     const temp = shuffled[index];
@@ -349,6 +421,9 @@ function getRandomSubarray(arr, size) {
   return shuffled.slice(min);
 }
 
+/**
+ * Main interactive catalog, live broadcast hub, ratings leaderboard, and studio explorer.
+ */
 function CinemaApp() {
   const [darkMode, setDarkMode] = useState(() => {
     try {
@@ -367,9 +442,10 @@ function CinemaApp() {
         localStorage.setItem('vxn_ntfy_sync_key', urlKey);
         return urlKey;
       }
-      return sanitizeSyncKey(localStorage.getItem('vxn_ntfy_sync_key') || '');
+      const savedKey = sanitizeSyncKey(localStorage.getItem('vxn_ntfy_sync_key') || '');
+      return savedKey || DEFAULT_PUBLIC_SYNC_TOKEN;
     } catch {
-      return '';
+      return DEFAULT_PUBLIC_SYNC_TOKEN;
     }
   });
   const [syncRoomDraft, setSyncRoomDraft] = useState(() => syncRoomKey);
@@ -415,14 +491,8 @@ function CinemaApp() {
     }
   });
 
-  const [watchedLinks, setWatchedLinks] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('vxn_watched') || '[]');
-    } catch {
-      return [];
-    }
-  });
-  const [hideWatched, setHideWatched] = useState(false);
+  // Per-studio dice spotlight state: stores { rollId, uids } for each studio.
+  const [studioDicePicks, setStudioDicePicks] = useState({});
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -473,7 +543,6 @@ function CinemaApp() {
   const [editingChannelId, setEditingChannelId] = useState(null);
   const [editingChannelDraft, setEditingChannelDraft] = useState('');
 
-  const [similarModalItem, setSimilarModalItem] = useState(null);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [luckySeed, setLuckySeed] = useState(0);
 
@@ -511,185 +580,200 @@ function CinemaApp() {
       localStorage.setItem('vxn_scene_ratings', JSON.stringify(sceneRatings));
       localStorage.setItem('vxn_favorites', JSON.stringify(favorites));
       localStorage.setItem('vxn_watch_later', JSON.stringify(watchLater));
-      localStorage.setItem('vxn_watched', JSON.stringify(watchedLinks));
       localStorage.setItem('vxn_channel_names', JSON.stringify(customChannelNames));
       localStorage.setItem('vxn_pinned_channels', JSON.stringify(pinnedChannelIds));
       localStorage.setItem('vxn_multistream_presets', JSON.stringify(savedMultiPresets));
     } catch {
       // Ignore storage quota errors
     }
-  }, [darkMode, syncRoomKey, sceneRatings, favorites, watchLater, watchedLinks, customChannelNames, pinnedChannelIds, savedMultiPresets]);
+  }, [
+    darkMode,
+    syncRoomKey,
+    sceneRatings,
+    favorites,
+    watchLater,
+    customChannelNames,
+    pinnedChannelIds,
+    savedMultiPresets
+  ]);
 
-  const buildCurrentSyncPayload = useCallback(() => ({
-    v: 1,
-    updatedAt: new Date().toISOString(),
-                                                     darkMode,
-                                                     favorites,
-                                                     watchLater,
-                                                     watchedLinks,
-                                                     sceneRatings,
-                                                     customChannelNames,
-                                                     pinnedChannelIds,
-                                                     savedMultiPresets
-  }), [darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets]);
+  const buildCurrentSyncPayload = useCallback(
+    () => ({
+      v: 1,
+      updatedAt: new Date().toISOString(),
+      darkMode,
+      favorites,
+      watchLater,
+      sceneRatings,
+      customChannelNames,
+      pinnedChannelIds,
+      savedMultiPresets
+    }),
+    [darkMode, favorites, watchLater, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets]
+  );
 
   const applyParsedSyncState = useCallback((parsed) => {
     if (!parsed || typeof parsed !== 'object') return false;
     if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
     if (Array.isArray(parsed.watchLater)) setWatchLater(parsed.watchLater);
-    if (Array.isArray(parsed.watchedLinks)) setWatchedLinks(parsed.watchedLinks);
     if (parsed.sceneRatings && typeof parsed.sceneRatings === 'object') setSceneRatings(parsed.sceneRatings);
     if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
-    if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') setCustomChannelNames(parsed.customChannelNames);
+    if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') {
+      setCustomChannelNames(parsed.customChannelNames);
+    }
     if (Array.isArray(parsed.pinnedChannelIds)) setPinnedChannelIds(parsed.pinnedChannelIds);
     if (Array.isArray(parsed.savedMultiPresets)) setSavedMultiPresets(parsed.savedMultiPresets);
     lastPushedSnapshotRef.current = JSON.stringify({
       darkMode: Boolean(parsed.darkMode),
-                                                   favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
-                                                   watchLater: Array.isArray(parsed.watchLater) ? parsed.watchLater : [],
-                                                   watchedLinks: Array.isArray(parsed.watchedLinks) ? parsed.watchedLinks : [],
-                                                   sceneRatings: parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {},
-                                                   customChannelNames: parsed.customChannelNames && typeof parsed.customChannelNames === 'object' ? parsed.customChannelNames : {},
-                                                   pinnedChannelIds: Array.isArray(parsed.pinnedChannelIds) ? parsed.pinnedChannelIds : [],
-                                                   savedMultiPresets: Array.isArray(parsed.savedMultiPresets) ? parsed.savedMultiPresets : []
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+      watchLater: Array.isArray(parsed.watchLater) ? parsed.watchLater : [],
+      sceneRatings: parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {},
+      customChannelNames:
+        parsed.customChannelNames && typeof parsed.customChannelNames === 'object' ? parsed.customChannelNames : {},
+      pinnedChannelIds: Array.isArray(parsed.pinnedChannelIds) ? parsed.pinnedChannelIds : [],
+      savedMultiPresets: Array.isArray(parsed.savedMultiPresets) ? parsed.savedMultiPresets : []
     });
     return true;
   }, []);
 
-  const pushStateToCloud = useCallback(async (overridePayload, isManual = false) => {
-    const activeRoom = sanitizeSyncKey(syncRoomKey);
-    if (!activeRoom) {
-      setCloudSyncStatus('local');
-      if (isManual) {
-        setLastSyncError('Create or enter a Sync Room Key first.');
+  const pushStateToCloud = useCallback(
+    async (overridePayload, isManual = false) => {
+      const activeRoom = sanitizeSyncKey(syncRoomKey);
+      if (!activeRoom) {
+        setCloudSyncStatus('local');
+        if (isManual) {
+          setLastSyncError('Create or enter a Sync Room Key first.');
+        }
+        return false;
       }
-      return false;
-    }
 
-    const payload = overridePayload || buildCurrentSyncPayload();
-    const comparable = JSON.stringify({
-      darkMode: payload.darkMode,
-      favorites: payload.favorites,
-      watchLater: payload.watchLater,
-      watchedLinks: payload.watchedLinks,
-      sceneRatings: payload.sceneRatings,
-      customChannelNames: payload.customChannelNames,
-      pinnedChannelIds: payload.pinnedChannelIds,
-      savedMultiPresets: payload.savedMultiPresets
-    });
-
-    if (!isManual && comparable === lastPushedSnapshotRef.current) {
-      return true;
-    }
-
-    setCloudSyncStatus('syncing');
-    setLastSyncError('');
-
-    try {
-      const encoded = await encodeCompactSyncCode(payload);
-      const res = await fetch(`${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}`, {
-        method: 'POST',
-        headers: {
-          Title: 'vxn-cinema-sync',
-          Cache: 'yes'
-        },
-        body: encoded
+      const payload = overridePayload || buildCurrentSyncPayload();
+      const comparable = JSON.stringify({
+        darkMode: payload.darkMode,
+        favorites: payload.favorites,
+        watchLater: payload.watchLater,
+        sceneRatings: payload.sceneRatings,
+        customChannelNames: payload.customChannelNames,
+        pinnedChannelIds: payload.pinnedChannelIds,
+        savedMultiPresets: payload.savedMultiPresets
       });
 
-      if (!res.ok) {
-        throw new Error(`Sync relay returned HTTP ${res.status}`);
+      if (!isManual && comparable === lastPushedSnapshotRef.current) {
+        return true;
       }
 
-      lastPushedSnapshotRef.current = comparable;
-      setCloudSyncStatus('synced');
-      if (isManual) showToast('Synced to Live Cloud Room!');
-      return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Cloud sync failed';
-      setLastSyncError(msg);
-      setCloudSyncStatus('local');
-      if (isManual) showToast(`Sync error: ${msg}`);
-      return false;
-    }
-  }, [syncRoomKey, buildCurrentSyncPayload, showToast]);
+      setCloudSyncStatus('syncing');
+      setLastSyncError('');
 
-  const pullStateFromCloud = useCallback(async (isManual = false, explicitRoomKey) => {
-    const activeRoom = sanitizeSyncKey(explicitRoomKey !== undefined ? explicitRoomKey : syncRoomKey);
-    if (!activeRoom) {
-      setCloudSyncStatus('local');
-      hasHydratedCloudRef.current = true;
-      return false;
-    }
-
-    setCloudSyncStatus('syncing');
-    setLastSyncError('');
-    try {
-      const res = await fetch(
-        `${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}/json?poll=1&since=all`,
-                              { cache: 'no-store' }
-      );
-      if (!res.ok) {
-        throw new Error(`Sync fetch failed (${res.status})`);
-      }
-      const ndjsonText = await res.text();
-      const lines = ndjsonText
-      .split('\n')
-      .map(l => l.trim())
-      .filter(Boolean);
-
-      let latestPayload = null;
-      for (let i = lines.length - 1; i >= 0; i -= 1) {
-        try {
-          const evt = JSON.parse(lines[i]);
-          if (evt.event === 'message' && typeof evt.message === 'string') {
-            if (evt.message.startsWith('VXN1:') || evt.message.startsWith('VXN0:')) {
-              latestPayload = await decodeCompactSyncCode(evt.message);
-              break;
-            }
-          }
-        } catch {
-          // Skip malformed event lines
-        }
-      }
-
-      if (latestPayload) {
-        applyParsedSyncState(latestPayload);
-        setCloudSyncStatus('synced');
-        if (isManual) showToast('Pulled latest state from Live Cloud Room!');
-      } else {
-        setCloudSyncStatus('synced');
-        if (isManual) showToast('Room connected (no remote snapshot yet — click Push Now)');
-      }
-      return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Pull failed';
-      setLastSyncError(msg);
-      setCloudSyncStatus('local');
-      if (isManual) showToast(`Pull error: ${msg}`);
-      return false;
-    } finally {
-      hasHydratedCloudRef.current = true;
-    }
-  }, [syncRoomKey, applyParsedSyncState, showToast]);
-
-  useEffect(() => {
-    (async () => {
       try {
-        const hash = window.location.hash || '';
-    if (hash.startsWith('#vxn=')) {
-      const code = decodeURIComponent(hash.slice(5));
-      const decoded = await decodeCompactSyncCode(code);
-      if (applyParsedSyncState(decoded)) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-        showToast('Loaded state from Sync Link!');
+        const encoded = await encodeCompactSyncCode(payload);
+        const res = await fetch(`${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}`, {
+          method: 'POST',
+          headers: {
+            Title: 'vxn-cinema-sync',
+            Cache: 'yes'
+          },
+          body: encoded
+        });
+
+        if (!res.ok) {
+          throw new Error(`Sync relay returned HTTP ${res.status}`);
+        }
+
+        lastPushedSnapshotRef.current = comparable;
+        setCloudSyncStatus('synced');
+        if (isManual) showToast('Synced to Live Cloud Room!');
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Cloud sync failed';
+        setLastSyncError(msg);
+        setCloudSyncStatus('local');
+        if (isManual) showToast(`Sync error: ${msg}`);
+        return false;
       }
-    }
-      } catch {
-        // Ignore invalid hash
+    },
+    [syncRoomKey, buildCurrentSyncPayload, showToast]
+  );
+
+  const pullStateFromCloud = useCallback(
+    async (isManual = false, explicitRoomKey) => {
+      const activeRoom = sanitizeSyncKey(explicitRoomKey !== undefined ? explicitRoomKey : syncRoomKey);
+      if (!activeRoom) {
+        setCloudSyncStatus('local');
+        hasHydratedCloudRef.current = true;
+        return false;
       }
-      await pullStateFromCloud(false);
-    })();
-  }, [pullStateFromCloud, applyParsedSyncState, showToast]);
+
+      setCloudSyncStatus('syncing');
+      setLastSyncError('');
+      try {
+        const res = await fetch(`${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}/json?poll=1&since=all`, {
+          cache: 'no-store'
+        });
+        if (!res.ok) {
+          throw new Error(`Sync fetch failed (${res.status})`);
+        }
+        const ndjsonText = await res.text();
+        const lines = ndjsonText
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+
+        let latestPayload = null;
+        for (let i = lines.length - 1; i >= 0; i -= 1) {
+          try {
+            const evt = JSON.parse(lines[i]);
+            if (evt.event === 'message' && typeof evt.message === 'string') {
+              if (evt.message.startsWith('VXN1:') || evt.message.startsWith('VXN0:')) {
+                latestPayload = await decodeCompactSyncCode(evt.message);
+                break;
+              }
+            }
+          } catch {
+            // Skip malformed event lines
+          }
+        }
+
+        if (latestPayload) {
+          applyParsedSyncState(latestPayload);
+          setCloudSyncStatus('synced');
+          if (isManual) showToast('Pulled latest state from Live Cloud Room!');
+        } else {
+          setCloudSyncStatus('synced');
+          if (isManual) showToast('Room connected (no remote snapshot yet — click Push Now)');
+        }
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Pull failed';
+        setLastSyncError(msg);
+        setCloudSyncStatus('local');
+        if (isManual) showToast(`Pull error: ${msg}`);
+        return false;
+      } finally {
+        hasHydratedCloudRef.current = true;
+      }
+    },
+    [syncRoomKey, applyParsedSyncState, showToast]
+  );
+
+  // Switches immediately to the dove token room and pulls its synced state.
+  const activateDoveToken = useCallback(() => {
+    const cleanToken = sanitizeSyncKey(DOVE_SYNC_TOKEN);
+    setSyncRoomDraft(cleanToken);
+    setSyncRoomKey(cleanToken);
+    showToast('Switched to Dove Token mode');
+    pullStateFromCloud(true, cleanToken);
+  }, [pullStateFromCloud, showToast]);
+
+  // Toggles between your private dove token and the default public token.
+  const toggleDoveAndPublicToken = useCallback(() => {
+    const isUsingDove = syncRoomKey === DOVE_SYNC_TOKEN;
+    const nextToken = sanitizeSyncKey(isUsingDove ? DEFAULT_PUBLIC_SYNC_TOKEN : DOVE_SYNC_TOKEN);
+    setSyncRoomDraft(nextToken);
+    setSyncRoomKey(nextToken);
+    showToast(isUsingDove ? 'Switched to Public Token mode' : 'Switched to Dove Token mode');
+    pullStateFromCloud(true, nextToken);
+  }, [syncRoomKey, pullStateFromCloud, showToast]);
 
   useEffect(() => {
     if (!hasHydratedCloudRef.current || !syncRoomKey) return;
@@ -697,34 +781,47 @@ function CinemaApp() {
       pushStateToCloud(undefined, false);
     }, 800);
     return () => clearTimeout(timer);
-  }, [syncRoomKey, darkMode, favorites, watchLater, watchedLinks, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets, pushStateToCloud]);
+  }, [
+    syncRoomKey,
+    darkMode,
+    favorites,
+    watchLater,
+    sceneRatings,
+    customChannelNames,
+    pinnedChannelIds,
+    savedMultiPresets,
+    pushStateToCloud
+  ]);
 
   useEffect(() => {
     if (!syncModalOpen) return;
     setSyncRoomDraft(syncRoomKey);
     encodeCompactSyncCode(buildCurrentSyncPayload())
-    .then(code => setCompactCodeOutput(code))
-    .catch(() => setCompactCodeOutput(''));
+      .then((code) => setCompactCodeOutput(code))
+      .catch(() => setCompactCodeOutput(''));
   }, [syncModalOpen, syncRoomKey, buildCurrentSyncPayload]);
 
-  const copyTextWithFallback = useCallback((text, labelKey, successMsg) => {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      document.execCommand('copy');
-      setCopiedFlag(labelKey);
-      setTimeout(() => setCopiedFlag(''), 2000);
-      showToast(successMsg);
-    } catch {
-      showToast('Copy failed — please select and copy manually');
-    } finally {
-      document.body.removeChild(textarea);
-    }
-  }, [showToast]);
+  const copyTextWithFallback = useCallback(
+    (text, labelKey, successMsg) => {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        setCopiedFlag(labelKey);
+        setTimeout(() => setCopiedFlag(''), 2000);
+        showToast(successMsg);
+      } catch {
+        showToast('Copy failed — please select and copy manually');
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    },
+    [showToast]
+  );
 
   const exportFullBackupJson = useCallback(() => {
     const payload = buildCurrentSyncPayload();
@@ -738,26 +835,29 @@ function CinemaApp() {
     showToast('Downloaded full VXN Cinema backup JSON');
   }, [buildCurrentSyncPayload, showToast]);
 
-  const handleImportFullBackup = useCallback((e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result || '{}'));
-        if (applyParsedSyncState(parsed)) {
-          showToast('Restored full backup!');
-        } else {
-          showToast('Invalid backup file');
+  const handleImportFullBackup = useCallback(
+    (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || '{}'));
+          if (applyParsedSyncState(parsed)) {
+            showToast('Restored full backup!');
+          } else {
+            showToast('Invalid backup file');
+          }
+        } catch {
+          showToast('Failed to parse backup JSON');
+        } finally {
+          e.target.value = '';
         }
-      } catch {
-        showToast('Failed to parse backup JSON');
-      } finally {
-        e.target.value = '';
-      }
-    };
-    reader.readAsText(file);
-  }, [applyParsedSyncState, showToast]);
+      };
+      reader.readAsText(file);
+    },
+    [applyParsedSyncState, showToast]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -818,92 +918,124 @@ function CinemaApp() {
     setMobileMenuOpen(false);
   }, []);
 
-  const toggleFavorite = useCallback((link) => {
-    if (!link) return;
-    setFavorites(prev => {
-      const exists = prev.includes(link);
-      showToast(exists ? 'Removed from Watchlist' : 'Added to Watchlist');
-      return exists ? prev.filter(l => l !== link) : [link, ...prev];
-    });
-  }, [showToast]);
+  const toggleFavorite = useCallback(
+    (link) => {
+      if (!link) return;
+      setFavorites((prev) => {
+        const exists = prev.includes(link);
+        showToast(exists ? 'Removed from Watchlist' : 'Added to Watchlist');
+        return exists ? prev.filter((l) => l !== link) : [link, ...prev];
+      });
+    },
+    [showToast]
+  );
 
-  const toggleWatchLater = useCallback((link) => {
-    if (!link) return;
-    setWatchLater(prev => {
-      const exists = prev.includes(link);
-      showToast(exists ? 'Removed from Watch Later' : 'Added to Watch Later');
-      return exists ? prev.filter(l => l !== link) : [link, ...prev];
-    });
-  }, [showToast]);
+  const toggleWatchLater = useCallback(
+    (link) => {
+      if (!link) return;
+      setWatchLater((prev) => {
+        const exists = prev.includes(link);
+        showToast(exists ? 'Removed from Watch Later' : 'Added to Watch Later');
+        return exists ? prev.filter((l) => l !== link) : [link, ...prev];
+      });
+    },
+    [showToast]
+  );
 
-  const markAsWatched = useCallback((link) => {
-    if (!link) return;
-    setWatchedLinks(prev => (prev.includes(link) ? prev : [link, ...prev]));
-  }, []);
+  const rateScene = useCallback(
+    (ratingKey, scoreVal) => {
+      if (!ratingKey) return;
+      const clampedScore = Math.max(1, Math.min(10, Number(scoreVal)));
+      setSceneRatings((prev) => {
+        const next = { ...prev };
+        if (next[ratingKey] === clampedScore) {
+          delete next[ratingKey];
+          showToast('Cleared scene rating');
+        } else {
+          next[ratingKey] = clampedScore;
+          showToast(`Rated ${clampedScore} / 10`);
+        }
+        return next;
+      });
+    },
+    [showToast]
+  );
 
-  const toggleWatchedStatus = useCallback((link) => {
-    if (!link) return;
-    setWatchedLinks(prev => {
-      const exists = prev.includes(link);
-      showToast(exists ? 'Marked as Unseen' : 'Marked as Seen');
-      return exists ? prev.filter(l => l !== link) : [link, ...prev];
-    });
-  }, [showToast]);
-
-  const rateScene = useCallback((ratingKey, starVal) => {
-    if (!ratingKey) return;
-    setSceneRatings(prev => {
-      const next = { ...prev };
-      if (next[ratingKey] === starVal) {
-        delete next[ratingKey];
-        showToast('Cleared scene rating');
-      } else {
-        next[ratingKey] = starVal;
-        showToast(`Rated ${starVal} / 5 stars`);
+  /**
+   * Rolls a random selection of up to 4 scenes for the specified studio.
+   */
+  const rollStudioDice = useCallback(
+    (studioId) => {
+      const studioPool = itemsData.filter((i) => i.studio === studioId);
+      if (studioPool.length === 0) {
+        showToast(`No scenes available in ${studioId.toUpperCase()}`);
+        return;
       }
+      const picks = getRandomSubarray(studioPool, 4);
+      setStudioDicePicks((prev) => ({
+        ...prev,
+        [studioId]: {
+          rollId: (prev[studioId]?.rollId || 0) + 1,
+          uids: picks.map((p) => p.uid)
+        }
+      }));
+      showToast(`Rolled ${picks.length} random ${studioId.toUpperCase()} scenes!`);
+    },
+    [itemsData, showToast]
+  );
+
+  const clearStudioDice = useCallback((studioId) => {
+    setStudioDicePicks((prev) => {
+      const next = { ...prev };
+      delete next[studioId];
       return next;
     });
-  }, [showToast]);
+  }, []);
 
   const resetAdvancedFilters = useCallback(() => {
     setAdvStudio('all');
     setAdvPerformer('all');
     setAdvYear('all');
     setAdvSort('date_desc');
-    setHideWatched(false);
     setSearchInput('');
     setDebouncedSearch('');
     setHomeVisibleCount(PAGE_BATCH_SIZE);
   }, []);
 
-  const getChannelDisplayName = useCallback((ch) => {
-    if (!ch) return 'Live Stream';
-    return customChannelNames[ch.id] || ch.defaultName;
-  }, [customChannelNames]);
+  const getChannelDisplayName = useCallback(
+    (ch) => {
+      if (!ch) return 'Live Stream';
+      return customChannelNames[ch.id] || ch.defaultName;
+    },
+    [customChannelNames]
+  );
 
-  const saveChannelRename = useCallback((channelId) => {
-    const trimmed = editingChannelDraft.trim();
-    setCustomChannelNames(prev => {
-      const next = { ...prev };
-      if (trimmed) {
-        next[channelId] = trimmed;
-      } else {
-        delete next[channelId];
-      }
-      return next;
-    });
-    setEditingChannelId(null);
-    setEditingChannelDraft('');
-  }, [editingChannelDraft]);
+  const saveChannelRename = useCallback(
+    (channelId) => {
+      const trimmed = editingChannelDraft.trim();
+      setCustomChannelNames((prev) => {
+        const next = { ...prev };
+        if (trimmed) {
+          next[channelId] = trimmed;
+        } else {
+          delete next[channelId];
+        }
+        return next;
+      });
+      setEditingChannelId(null);
+      setEditingChannelDraft('');
+    },
+    [editingChannelDraft]
+  );
 
   const togglePinChannel = useCallback((channelId) => {
-    setPinnedChannelIds(prev =>
-    prev.includes(channelId) ? prev.filter(id => id !== channelId) : [channelId, ...prev]
+    setPinnedChannelIds((prev) =>
+      prev.includes(channelId) ? prev.filter((id) => id !== channelId) : [channelId, ...prev]
     );
   }, []);
 
   const assignStreamToSlot = useCallback((slotIdx, rawVal) => {
-    setMultiStreamSlots(prev => {
+    setMultiStreamSlots((prev) => {
       const next = { ...prev };
       if (rawVal === '') {
         delete next[slotIdx];
@@ -915,7 +1047,7 @@ function CinemaApp() {
   }, []);
 
   const reloadMultiStreamSlot = useCallback((slotKey) => {
-    setSlotReloadTokens(prev => ({
+    setSlotReloadTokens((prev) => ({
       ...prev,
       [slotKey]: (prev[slotKey] || 0) + 1
     }));
@@ -930,70 +1062,81 @@ function CinemaApp() {
   const saveCurrentMultiPreset = useCallback(() => {
     const newPreset = {
       id: `preset-${Date.now()}`,
-                                             name: `Grid ${activeMultiLayout} (${savedMultiPresets.length + 1})`,
-                                             layout: activeMultiLayout,
-                                             slots: { ...multiStreamSlots }
+      name: `Grid ${activeMultiLayout} (${savedMultiPresets.length + 1})`,
+      layout: activeMultiLayout,
+      slots: { ...multiStreamSlots }
     };
-    setSavedMultiPresets(prev => [...prev, newPreset]);
+    setSavedMultiPresets((prev) => [...prev, newPreset]);
     showToast(`Saved ${newPreset.name}`);
   }, [activeMultiLayout, savedMultiPresets.length, multiStreamSlots, showToast]);
 
-  const applyMultiPreset = useCallback((preset) => {
-    setActiveMultiLayout(preset.layout);
-    setMultiStreamSlots({ ...preset.slots });
-    setSoloSlotIndex(null);
-    showToast(`Loaded ${preset.name}`);
-  }, [showToast]);
+  const applyMultiPreset = useCallback(
+    (preset) => {
+      setActiveMultiLayout(preset.layout);
+      setMultiStreamSlots({ ...preset.slots });
+      setSoloSlotIndex(null);
+      showToast(`Loaded ${preset.name}`);
+    },
+    [showToast]
+  );
 
-  const exportWatchlist = useCallback((format) => {
-    if (favorites.length === 0) {
-      showToast('Watchlist is empty');
-      return;
-    }
-    const content = format === 'json' ? JSON.stringify(favorites, null, 2) : favorites.join('\n');
-    const mime = format === 'json' ? 'application/json' : 'text/plain';
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `vxn-watchlist.${format}`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast(`Exported Watchlist (.${format.toUpperCase()})`);
-  }, [favorites, showToast]);
-
-  const handleImportWatchlist = useCallback((e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const raw = String(reader.result || '').trim();
-        let imported = [];
-        if (raw.startsWith('[')) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            imported = parsed.filter(x => typeof x === 'string' && x.trim().length > 0);
-          }
-        } else {
-          imported = raw.split('\n').map(l => l.trim()).filter(Boolean);
-        }
-        setFavorites(prev => Array.from(new Set([...imported, ...prev])));
-        showToast(`Imported ${imported.length} items to Watchlist`);
-      } catch {
-        showToast('Invalid watchlist file');
-      } finally {
-        e.target.value = '';
+  const exportWatchlist = useCallback(
+    (format) => {
+      if (favorites.length === 0) {
+        showToast('Watchlist is empty');
+        return;
       }
-    };
-    reader.readAsText(file);
-  }, [showToast]);
+      const content = format === 'json' ? JSON.stringify(favorites, null, 2) : favorites.join('\n');
+      const mime = format === 'json' ? 'application/json' : 'text/plain';
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vxn-watchlist.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported Watchlist (.${format.toUpperCase()})`);
+    },
+    [favorites, showToast]
+  );
+
+  const handleImportWatchlist = useCallback(
+    (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const raw = String(reader.result || '').trim();
+          let imported = [];
+          if (raw.startsWith('[')) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              imported = parsed.filter((x) => typeof x === 'string' && x.trim().length > 0);
+            }
+          } else {
+            imported = raw
+              .split('\n')
+              .map((l) => l.trim())
+              .filter(Boolean);
+          }
+          setFavorites((prev) => Array.from(new Set([...imported, ...prev])));
+          showToast(`Imported ${imported.length} items to Watchlist`);
+        } catch {
+          showToast('Invalid watchlist file');
+        } finally {
+          e.target.value = '';
+        }
+      };
+      reader.readAsText(file);
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (similarModalItem) setSimilarModalItem(null);
-        else if (shortcutsModalOpen) setShortcutsModalOpen(false);
+        if (shortcutsModalOpen) setShortcutsModalOpen(false);
         else if (syncModalOpen) setSyncModalOpen(false);
         else if (isTheaterMode) setIsTheaterMode(false);
         return;
@@ -1010,13 +1153,13 @@ function CinemaApp() {
         setTimeout(() => searchInputRef.current?.focus(), 40);
       } else if (e.key === '?') {
         e.preventDefault();
-        setShortcutsModalOpen(prev => !prev);
+        setShortcutsModalOpen((prev) => !prev);
       } else if (e.key.toLowerCase() === 'r' && currentTab === 'lucky') {
         e.preventDefault();
-        setLuckySeed(s => s + 1);
+        setLuckySeed((s) => s + 1);
       } else if (e.key.toLowerCase() === 'm' && currentTab === 'live') {
         e.preventDefault();
-        setIsMultiStreamMode(prev => !prev);
+        setIsMultiStreamMode((prev) => !prev);
       } else if (e.key === '1') {
         switchTab('home');
       } else if (e.key === '2') {
@@ -1032,7 +1175,7 @@ function CinemaApp() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [similarModalItem, shortcutsModalOpen, syncModalOpen, isTheaterMode, currentTab, switchTab]);
+  }, [shortcutsModalOpen, syncModalOpen, isTheaterMode, currentTab, switchTab]);
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
 
@@ -1046,13 +1189,12 @@ function CinemaApp() {
     const mm = String(now.getMonth() + 1).padStart(2, '0');
     const dd = String(now.getDate()).padStart(2, '0');
     const suffix = `-${mm}-${dd}`;
-    const matches = itemsData.filter(item => item.dateStr.endsWith(suffix));
+    const matches = itemsData.filter((item) => item.dateStr.endsWith(suffix));
     return sortItemsList(matches, 'date_desc').slice(0, 8);
   }, [itemsData]);
 
   const homeFilteredItems = useMemo(() => {
-    const filtered = itemsData.filter(item => {
-      if (hideWatched && watchedLinks.includes(item.link)) return false;
+    const filtered = itemsData.filter((item) => {
       if (advStudio !== 'all' && item.studio !== advStudio) return false;
       if (advPerformer !== 'all' && !item.performers.includes(advPerformer)) return false;
       if (advYear !== 'all') {
@@ -1066,50 +1208,56 @@ function CinemaApp() {
       if (debouncedSearch.length > 0) {
         const fullText = `${item.filename} ${item.link}`.toLowerCase();
         const terms = debouncedSearch.split(/\s+/);
-        return terms.every(t => fullText.includes(t));
+        return terms.every((t) => fullText.includes(t));
       }
       return true;
     });
     return sortItemsList(filtered, advSort);
-  }, [itemsData, hideWatched, watchedLinks, advStudio, advPerformer, advYear, debouncedSearch, advSort]);
+  }, [itemsData, advStudio, advPerformer, advYear, debouncedSearch, advSort]);
 
   const watchlistItems = useMemo(() => {
-    return itemsData.filter(i => favorites.includes(i.link));
+    return itemsData.filter((i) => favorites.includes(i.link));
   }, [itemsData, favorites]);
 
   const watchLaterItems = useMemo(() => {
-    return itemsData.filter(i => watchLater.includes(i.link));
+    return itemsData.filter((i) => watchLater.includes(i.link));
   }, [itemsData, watchLater]);
 
   const luckyScenes = useMemo(() => {
     void luckySeed;
-    const pool = hideWatched ? itemsData.filter(i => !watchedLinks.includes(i.link)) : itemsData;
-    return getRandomSubarray(pool, 16);
-  }, [itemsData, luckySeed, hideWatched, watchedLinks]);
+    return getRandomSubarray(itemsData, 16);
+  }, [itemsData, luckySeed]);
 
   const studioFilteredItems = useMemo(() => {
-    let workingList = itemsData.filter(i => i.studio === currentTab);
-    if (hideWatched) {
-      workingList = workingList.filter(i => !watchedLinks.includes(i.link));
-    }
+    let workingList = itemsData.filter((i) => i.studio === currentTab);
     if (studioSearchQuery.trim().length > 0) {
       const q = studioSearchQuery.toLowerCase().trim();
-      workingList = workingList.filter(item => {
+      workingList = workingList.filter((item) => {
         const fullText = `${item.sceneTitle} ${item.performers.join(' ')}`.toLowerCase();
         return fullText.includes(q);
       });
     }
     return sortItemsList(workingList, studioSort);
-  }, [itemsData, currentTab, hideWatched, watchedLinks, studioSearchQuery, studioSort]);
+  }, [itemsData, currentTab, studioSearchQuery, studioSort]);
+
+  const activeStudioDiceScenes = useMemo(() => {
+    if (!STUDIO_IDS.includes(currentTab)) return [];
+    const pickEntry = studioDicePicks[currentTab];
+    if (!pickEntry || !Array.isArray(pickEntry.uids) || pickEntry.uids.length === 0) {
+      return [];
+    }
+    const byUid = new Map(itemsData.map((item) => [item.uid, item]));
+    return pickEntry.uids.map((uid) => byUid.get(uid)).filter(Boolean);
+  }, [currentTab, studioDicePicks, itemsData]);
 
   const directoryPerformers = useMemo(() => {
-    let list = Object.keys(performersMap).map(p => ({
+    let list = Object.keys(performersMap).map((p) => ({
       name: p,
       count: performersMap[p].length
     }));
     if (perfSearchQuery.trim().length > 0) {
       const q = perfSearchQuery.toLowerCase().trim();
-      list = list.filter(p => p.name.toLowerCase().includes(q));
+      list = list.filter((p) => p.name.toLowerCase().includes(q));
     }
     if (perfSort === 'count_desc') {
       list.sort((a, b) => b.count - a.count);
@@ -1128,11 +1276,11 @@ function CinemaApp() {
     const coStarCounts = {};
     const years = [];
 
-    scenes.forEach(scene => {
+    scenes.forEach((scene) => {
       studioCounts[scene.studio] = (studioCounts[scene.studio] || 0) + 1;
       const yr = parseInt(scene.dateStr.substring(0, 4), 10);
       if (yr >= 2000) years.push(yr);
-      scene.performers.forEach(p => {
+      scene.performers.forEach((p) => {
         if (p !== selectedPerformerFilter) {
           coStarCounts[p] = (coStarCounts[p] || 0) + 1;
         }
@@ -1141,55 +1289,33 @@ function CinemaApp() {
 
     const topStudios = Object.entries(studioCounts).sort((a, b) => b[1] - a[1]);
     const frequentCoStars = Object.entries(coStarCounts)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 10);
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10);
     const activeYears =
-    years.length > 0
-    ? Math.min(...years) === Math.max(...years)
-    ? `${Math.min(...years)}`
-    : `${Math.min(...years)} – ${Math.max(...years)}`
-    : null;
+      years.length > 0
+        ? Math.min(...years) === Math.max(...years)
+          ? `${Math.min(...years)}`
+          : `${Math.min(...years)} – ${Math.max(...years)}`
+        : null;
 
     const filteredScenes = selectedCoStarFilter
-    ? scenes.filter(s => s.performers.includes(selectedCoStarFilter))
-    : scenes;
+      ? scenes.filter((s) => s.performers.includes(selectedCoStarFilter))
+      : scenes;
 
     return {
       scenes: sortItemsList(filteredScenes, 'date_desc'),
-                                    totalCount: scenes.length,
-                                    topStudios,
-                                    frequentCoStars,
-                                    activeYears
+      totalCount: scenes.length,
+      topStudios,
+      frequentCoStars,
+      activeYears
     };
   }, [selectedPerformerFilter, selectedCoStarFilter, performersMap]);
-
-  const similarScenes = useMemo(() => {
-    if (!similarModalItem) return [];
-    const targetPerfs = new Set(similarModalItem.performers);
-    const targetYear = similarModalItem.dateStr.substring(0, 4);
-
-    return itemsData
-    .filter(item => item.uid !== similarModalItem.uid)
-    .map(item => {
-      let score = 0;
-      item.performers.forEach(p => {
-        if (targetPerfs.has(p)) score += 10;
-      });
-        if (item.studio === similarModalItem.studio) score += 3;
-        if (item.dateStr.substring(0, 4) === targetYear) score += 1;
-        return { item, score };
-    })
-    .filter(entry => entry.score > 0)
-    .sort((a, b) => b.score - a.score || new Date(b.item.dateStr) - new Date(a.item.dateStr))
-    .slice(0, 6)
-    .map(entry => entry.item);
-  }, [similarModalItem, itemsData]);
 
   const filteredLiveChannels = useMemo(() => {
     let list = [...liveChannels];
     if (liveSearchQuery.trim().length > 0) {
       const q = liveSearchQuery.toLowerCase().trim();
-      list = list.filter(c => getChannelDisplayName(c).toLowerCase().includes(q));
+      list = list.filter((c) => getChannelDisplayName(c).toLowerCase().includes(q));
     }
     list.sort((a, b) => {
       const aPinned = pinnedChannelIds.includes(a.id) ? 0 : 1;
@@ -1204,23 +1330,23 @@ function CinemaApp() {
 
   const leaderboardData = useMemo(() => {
     const ratedScenes = itemsData
-    .map(item => {
-      const ratingKey = item.link || item.id;
-      const rating = sceneRatings[ratingKey] || 0;
-      return { item, rating };
-    })
-    .filter(entry => entry.rating > 0)
-    .sort((a, b) => {
-      if (b.rating !== a.rating) return b.rating - a.rating;
-      return new Date(b.item.dateStr) - new Date(a.item.dateStr);
-    });
+      .map((item) => {
+        const ratingKey = item.link || item.id;
+        const rating = sceneRatings[ratingKey] || 0;
+        return { item, rating };
+      })
+      .filter((entry) => entry.rating > 0)
+      .sort((a, b) => {
+        if (b.rating !== a.rating) return b.rating - a.rating;
+        return new Date(b.item.dateStr) - new Date(a.item.dateStr);
+      });
 
     const performerStats = {};
-    itemsData.forEach(item => {
+    itemsData.forEach((item) => {
       const ratingKey = item.link || item.id;
       const rating = sceneRatings[ratingKey] || 0;
       if (rating > 0) {
-        item.performers.forEach(perf => {
+        item.performers.forEach((perf) => {
           if (!performerStats[perf]) {
             performerStats[perf] = {
               name: perf,
@@ -1236,167 +1362,189 @@ function CinemaApp() {
     });
 
     const topPerformers = Object.values(performerStats)
-    .map(p => ({
-      ...p,
-      avgRating: Number((p.totalPoints / p.ratedCount).toFixed(2))
-    }))
-    .sort((a, b) => {
-      if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
-      return b.avgRating - a.avgRating;
-    });
+      .map((p) => ({
+        ...p,
+        avgRating: Number((p.totalPoints / p.ratedCount).toFixed(2))
+      }))
+      .sort((a, b) => {
+        if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+        return b.avgRating - a.avgRating;
+      });
 
     return { ratedScenes, topPerformers };
   }, [itemsData, sceneRatings, performersMap]);
 
-  const renderSceneCard = (item) => {
+  const renderSceneCard = (item, isSpotlight = false) => {
     const ratingKey = item.link || item.id;
     const currentRating = sceneRatings[ratingKey] || 0;
     const isFav = favorites.includes(item.link);
     const isWatchLater = watchLater.includes(item.link);
-    const isWatched = watchedLinks.includes(item.link);
     const badgeInfo = STUDIO_ACCENTS[item.studio] || STUDIO_ACCENTS.home;
+    const galleryHref = item.galleryLink || buildGalleryUrl(item);
 
     return (
       <div
-      key={item.uid}
-      className={`relative border rounded-2xl overflow-hidden transition duration-300 flex flex-col justify-between group ${
-        darkMode
-        ? `bg-[#131c2e] shadow-lg hover:border-slate-600 ${isWatched ? 'border-slate-800/40 opacity-85' : 'border-slate-800/80'}`
-        : `bg-white shadow-sm hover:shadow-md hover:border-slate-300 ${isWatched ? 'border-slate-200/70 opacity-85' : 'border-slate-200'}`
-      }`}
-      >
-      <div className="p-4 sm:p-5 space-y-2.5 sm:space-y-3">
-      <div className="flex items-center justify-between gap-2">
-      <div className="flex items-center gap-1.5 flex-wrap">
-      <span className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border tracking-wider ${badgeInfo.badgeClass}`}>
-      {item.studio.toUpperCase()}
-      </span>
-      {isWatched && (
-        <button
-        type="button"
-        onClick={() => toggleWatchedStatus(item.link)}
-        className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/30 flex items-center gap-1"
-        title="Click to mark unseen"
-        >
-        <Check className="w-2.5 h-2.5" /> Seen
-        </button>
-      )}
-      </div>
-
-      <div className="flex items-center gap-1">
-      <button
-      type="button"
-      onClick={() => setSimilarModalItem(item)}
-      className={`transition p-1 ${darkMode ? 'text-slate-400 hover:text-amber-400' : 'text-slate-500 hover:text-amber-600'}`}
-      title="Find Similar Scenes"
-      >
-      <Layers className="w-4 h-4" />
-      </button>
-      <button
-      type="button"
-      onClick={() => toggleWatchLater(item.link)}
-      className={`transition p-1 ${
-        isWatchLater
-        ? 'text-sky-500'
-        : darkMode
-        ? 'text-slate-400 hover:text-sky-400'
-        : 'text-slate-500 hover:text-sky-600'
-      }`}
-      title={isWatchLater ? 'Remove from Watch Later' : 'Save for Watch Later'}
-      >
-      <Clock className={`w-4 h-4 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
-      </button>
-      <button
-      type="button"
-      onClick={() => toggleFavorite(item.link)}
-      className={`transition p-1 ${darkMode ? 'text-slate-400 hover:text-rose-500' : 'text-slate-500 hover:text-rose-600'}`}
-      title={isFav ? 'Remove from Watchlist' : 'Add to Watchlist'}
-      >
-      <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
-      </button>
-      </div>
-      </div>
-
-      <div className="space-y-1 pt-0.5">
-      <h4
-      className={`text-xs sm:text-sm font-bold group-hover:text-rose-500 transition line-clamp-2 leading-snug ${
-        darkMode ? 'text-white' : 'text-slate-900'
-      }`}
-      title={item.sceneTitle}
-      >
-      {item.sceneTitle}
-      </h4>
-      <p className={`text-[11px] sm:text-xs font-medium ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-      <span className={darkMode ? 'text-slate-300' : 'text-slate-800'}>{item.dateStr}</span> &bull;{' '}
-      <span>
-      {item.performers.length > 0 ? (
-        item.performers.map((perf, idx) => (
-          <React.Fragment key={perf + idx}>
-          {idx > 0 && ', '}
-          <span
-          onClick={() => selectPerformer(perf)}
-          className={`hover:underline cursor-pointer transition ${
-            darkMode ? 'text-rose-400/90 hover:text-rose-300' : 'text-rose-600 hover:text-rose-700'
-          }`}
-          >
-          {perf}
-          </span>
-          </React.Fragment>
-        ))
-      ) : (
-        'Solo / Unknown'
-      )}
-      </span>
-      </p>
-      </div>
-
-      <div className="flex items-center justify-between pt-1">
-      <div className="flex items-center gap-0.5" role="group" aria-label={`Rate ${item.sceneTitle}`}>
-      {[1, 2, 3, 4, 5].map(starVal => {
-        const active = starVal <= currentRating;
-        return (
-          <button
-          key={starVal}
-          type="button"
-          onClick={() => rateScene(ratingKey, starVal)}
-          className="p-0.5 rounded transition hover:scale-110"
-          title={`Rate ${starVal} star${starVal > 1 ? 's' : ''}`}
-          >
-          <Star
-          className={`w-3.5 h-3.5 ${
-            active
-            ? 'fill-amber-400 text-amber-400'
+        key={item.uid}
+        className={`relative border rounded-2xl overflow-hidden transition duration-300 flex flex-col justify-between group ${
+          isSpotlight
+            ? darkMode
+              ? 'bg-gradient-to-b from-[#1a243b] to-[#131c2e] border-amber-400/60 shadow-lg shadow-amber-500/10 hover:border-amber-400'
+              : 'bg-gradient-to-b from-amber-50/90 to-white border-amber-300 shadow-sm hover:border-amber-400'
             : darkMode
-            ? 'text-slate-600 hover:text-amber-300'
-            : 'text-slate-300 hover:text-amber-400'
-          }`}
-          />
-          </button>
-        );
-      })}
-      </div>
-      {currentRating > 0 && (
-        <span className="text-[11px] font-bold text-amber-500">{currentRating}.0 / 5</span>
-      )}
-      </div>
-      </div>
-
-      <div className="p-3 sm:p-4 pt-0">
-      <a
-      href={item.link}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={() => markAsWatched(item.link)}
-      className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-2 text-xs font-semibold ${
-        darkMode
-        ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-        : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
-      }`}
-      title="Open Scene"
+              ? 'bg-[#131c2e] border-slate-800/80 shadow-lg hover:border-slate-600'
+              : 'bg-white border-slate-200 shadow-sm hover:shadow-md hover:border-slate-300'
+        }`}
       >
-      <ExternalLink className="w-3.5 h-3.5" /> Open
-      </a>
-      </div>
+        <div className="p-4 sm:p-5 space-y-2.5 sm:space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span
+                className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border tracking-wider ${badgeInfo.badgeClass}`}
+              >
+                {item.studio.toUpperCase()}
+              </span>
+              {isSpotlight && (
+                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-500 border border-amber-400/40 flex items-center gap-1">
+                  <Sparkles className="w-2.5 h-2.5" /> Pick
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => toggleWatchLater(item.link)}
+                className={`transition p-1 ${
+                  isWatchLater
+                    ? 'text-sky-500'
+                    : darkMode
+                      ? 'text-slate-400 hover:text-sky-400'
+                      : 'text-slate-500 hover:text-sky-600'
+                }`}
+                title={isWatchLater ? 'Remove from Watch Later' : 'Save for Watch Later'}
+              >
+                <Clock className={`w-4 h-4 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleFavorite(item.link)}
+                className={`transition p-1 ${
+                  darkMode ? 'text-slate-400 hover:text-rose-500' : 'text-slate-500 hover:text-rose-600'
+                }`}
+                title={isFav ? 'Remove from Watchlist' : 'Add to Watchlist'}
+              >
+                <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1 pt-0.5">
+            <h4
+              className={`text-xs sm:text-sm font-bold group-hover:text-rose-500 transition line-clamp-2 leading-snug ${
+                darkMode ? 'text-white' : 'text-slate-900'
+              }`}
+              title={item.sceneTitle}
+            >
+              {item.sceneTitle}
+            </h4>
+            <p className={`text-[11px] sm:text-xs font-medium ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              <span className={darkMode ? 'text-slate-300' : 'text-slate-800'}>{item.dateStr}</span> &bull;{' '}
+              <span>
+                {item.performers.length > 0 ? (
+                  item.performers.map((perf, idx) => (
+                    <React.Fragment key={perf + idx}>
+                      {idx > 0 && ', '}
+                      <span
+                        onClick={() => selectPerformer(perf)}
+                        className={`hover:underline cursor-pointer transition ${
+                          darkMode ? 'text-rose-400/90 hover:text-rose-300' : 'text-rose-600 hover:text-rose-700'
+                        }`}
+                      >
+                        {perf}
+                      </span>
+                    </React.Fragment>
+                  ))
+                ) : (
+                  'Solo / Unknown'
+                )}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/50 dark:border-slate-800/70">
+            <div className="flex items-center gap-1 flex-wrap" role="group" aria-label={`Rate ${item.sceneTitle} from 1 to 10`}>
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((scoreVal) => {
+                const isSelected = scoreVal === currentRating;
+                const isFilled = currentRating > 0 && scoreVal <= currentRating;
+                return (
+                  <button
+                    key={scoreVal}
+                    type="button"
+                    onClick={() => rateScene(ratingKey, scoreVal)}
+                    className={`w-5 h-5 rounded-md text-[10px] font-extrabold transition flex items-center justify-center ${
+                      isSelected
+                        ? 'bg-amber-400 text-slate-950 shadow-2xs scale-105 ring-1 ring-amber-300'
+                        : isFilled
+                          ? darkMode
+                            ? 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35'
+                            : 'bg-amber-100 text-amber-800 hover:bg-amber-200/80'
+                          : darkMode
+                            ? 'bg-slate-800/90 text-slate-400 hover:bg-slate-700 hover:text-amber-300'
+                            : 'bg-slate-100 text-slate-500 hover:bg-amber-50 hover:text-amber-700'
+                    }`}
+                    title={`Rate ${scoreVal} out of 10`}
+                    aria-pressed={isSelected}
+                  >
+                    {scoreVal}
+                  </button>
+                );
+              })}
+            </div>
+            <span
+              className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                currentRating > 0
+                  ? 'bg-amber-400/15 text-amber-500 border border-amber-400/30'
+                  : darkMode
+                    ? 'text-slate-500'
+                    : 'text-slate-400'
+              }`}
+            >
+              {currentRating > 0 ? `${currentRating}/10` : '—/10'}
+            </span>
+          </div>
+        </div>
+
+        <div className="p-3 sm:p-4 pt-0 grid grid-cols-2 gap-2">
+          <a
+            href={item.link || '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-1.5 text-xs font-semibold ${
+              darkMode
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
+            }`}
+            title="Open Scene"
+          >
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            <span>Open</span>
+          </a>
+
+          <a
+            href={galleryHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-1.5 text-xs font-semibold ${
+              darkMode
+                ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
+                : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+            }`}
+            title="Open Gallery"
+          >
+            <Images className="w-3.5 h-3.5 shrink-0" />
+            <span>Open Gallery</span>
+          </a>
+        </div>
       </div>
     );
   };
@@ -1415,1806 +1563,2000 @@ function CinemaApp() {
   ];
 
   const hasActiveHomeFilter =
-  debouncedSearch.length > 0 ||
-  advStudio !== 'all' ||
-  advPerformer !== 'all' ||
-  advYear !== 'all' ||
-  hideWatched;
+    debouncedSearch.length > 0 || advStudio !== 'all' || advPerformer !== 'all' || advYear !== 'all';
 
   return (
     <div
-    className={`min-h-screen flex flex-col justify-between ${
-      darkMode ? 'bg-[#0b0f19] text-slate-100' : 'bg-[#f8fafc] text-slate-900'
-    } ${activeTheme.selection} transition-colors duration-300`}
+      className={`min-h-screen flex flex-col justify-between ${
+        darkMode ? 'bg-[#0b0f19] text-slate-100' : 'bg-[#f8fafc] text-slate-900'
+      } ${activeTheme.selection} transition-colors duration-300`}
     >
-    {/* Compact Single-Row Top Bar */}
-    <header
-    className={`sticky top-0 z-50 backdrop-blur-md border-b transition-all duration-300 ${
-      darkMode ? 'bg-[#0b0f19]/90 border-slate-800/60' : 'bg-white/90 border-slate-200/80 shadow-2xs'
-    }`}
-    >
-    <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
-    <div className="flex items-center gap-3 min-w-0">
-    <button
-    type="button"
-    onClick={() => switchTab('home')}
-    className="text-base sm:text-lg font-extrabold tracking-tight text-rose-600 flex items-center gap-1.5 shrink-0"
-    >
-    <Clapperboard className="w-5 h-5" />
-    <span>VXN</span>
-    </button>
-
-    <nav className="hidden lg:flex items-center gap-0.5 text-xs font-semibold overflow-x-auto no-scrollbar">
-    {navTabs.map(tab => {
-      const isActive = currentTab === tab.id;
-      return (
-        <button
-        key={tab.id}
-        type="button"
-        onClick={() => switchTab(tab.id)}
-        className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 whitespace-nowrap ${
-          isActive
-          ? 'bg-rose-600 text-white shadow-2xs'
-          : darkMode
-          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
-          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+      {/* Compact Single-Row Top Bar */}
+      <header
+        className={`sticky top-0 z-50 backdrop-blur-md border-b transition-all duration-300 ${
+          darkMode ? 'bg-[#0b0f19]/90 border-slate-800/60' : 'bg-white/90 border-slate-200/80 shadow-2xs'
         }`}
-        >
-        {tab.icon}
-        <span>{tab.label}</span>
-        </button>
-      );
-    })}
-    </nav>
-    </div>
-
-    <div className="flex items-center gap-1.5 shrink-0">
-    <button
-    type="button"
-    onClick={() => switchTab('watchlater')}
-    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-      currentTab === 'watchlater'
-      ? 'bg-sky-600 text-white'
-      : darkMode
-      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-      : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
-    }`}
-    title="Watch Later"
-    >
-    <Clock className="w-3.5 h-3.5" />
-    <span>({watchLater.length})</span>
-    </button>
-
-    <button
-    type="button"
-    onClick={() => switchTab('watchlist')}
-    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-      currentTab === 'watchlist'
-      ? 'bg-rose-600 text-white'
-      : darkMode
-      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-      : 'bg-rose-600 hover:bg-rose-700 text-white'
-    }`}
-    title="Watchlist"
-    >
-    <Heart className="w-3.5 h-3.5" />
-    <span>({favorites.length})</span>
-    </button>
-
-    <button
-    type="button"
-    onClick={() => setDarkMode(prev => !prev)}
-    className={`p-1.5 rounded-lg border transition ${
-      darkMode
-      ? 'bg-slate-800 border-slate-700 text-amber-400 hover:bg-slate-700'
-      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-    }`}
-    title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-    aria-label="Toggle Dark or Light Mode"
-    >
-    {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-    </button>
-
-    <button
-    type="button"
-    onClick={() => setMobileMenuOpen(prev => !prev)}
-    className={`lg:hidden p-1.5 rounded-lg transition ${
-      darkMode
-      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-      : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
-    }`}
-    aria-label="Toggle Menu"
-    >
-    {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-    </button>
-    </div>
-    </div>
-
-    {mobileMenuOpen && (
-      <div
-      className={`lg:hidden px-4 pb-3 pt-2 border-t grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-semibold ${
-        darkMode ? 'bg-[#0b0f19] border-slate-800/80 text-slate-300' : 'bg-white border-slate-200 text-slate-700'
-      }`}
       >
-      {navTabs.map(tab => (
-        <button
-        key={tab.id}
-        type="button"
-        onClick={() => switchTab(tab.id)}
-        className={`py-2 px-3 rounded-xl text-left flex items-center gap-2 ${
-          currentTab === tab.id
-          ? 'bg-rose-600 text-white'
-          : darkMode
-          ? 'hover:bg-slate-800/60'
-          : 'hover:bg-slate-100'
-        }`}
-        >
-        {tab.icon}
-        <span className="truncate">{tab.label}</span>
-        </button>
-      ))}
-      </div>
-    )}
-    </header>
-
-    {/* Main Content Area */}
-    <main className="flex-grow pb-20">
-    <section
-    className={`relative border-b pt-9 pb-9 px-4 sm:px-6 overflow-hidden ${
-      darkMode ? 'bg-[#0b0f19] border-slate-800/70' : 'bg-white border-slate-200/80'
-    }`}
-    >
-    <div className="max-w-4xl mx-auto text-center space-y-5">
-    <div className="space-y-2">
-    <div
-    className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold tracking-wide uppercase border ${activeTheme.badgeClass}`}
-    >
-    <span>{activeTheme.heroText}</span>
-    </div>
-    <h2 className={`text-2xl sm:text-4xl font-extrabold tracking-tight ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-    Find Your Next Scene
-    </h2>
-    </div>
-
-    {currentTab === 'home' && (
-      <>
-      <div className="relative max-w-2xl mx-auto">
-      <div className="relative flex items-center">
-      <Search className="w-4 h-4 sm:w-5 sm:h-5 absolute left-4 text-slate-400 pointer-events-none" />
-      <input
-      ref={searchInputRef}
-      type="text"
-      value={searchInput}
-      onChange={(e) => setSearchInput(e.target.value)}
-      placeholder="Search by performer, studio, title, or date... (Press /)"
-      className={`w-full pl-11 pr-24 py-3.5 rounded-2xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition shadow-2xs border ${
-        darkMode
-        ? 'bg-[#131c2e] border-slate-700/80 text-white placeholder-slate-400'
-        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
-      }`}
-      />
-
-      <button
-      type="button"
-      onClick={() => setAdvancedOpen(prev => !prev)}
-      className={`absolute right-3 p-2 rounded-xl transition flex items-center gap-1 text-xs font-bold ${
-        advancedOpen
-        ? 'bg-rose-600 text-white'
-        : darkMode
-        ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-        : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-      }`}
-      title="Toggle Advanced Filters"
-      >
-      <SlidersHorizontal className="w-3.5 h-3.5" />
-      <span className="hidden sm:inline">Filters</span>
-      </button>
-
-      {searchInput.length > 0 && (
-        <button
-        type="button"
-        onClick={() => {
-          setSearchInput('');
-          setDebouncedSearch('');
-          setHomeVisibleCount(PAGE_BATCH_SIZE);
-        }}
-        className="absolute right-20 sm:right-24 text-slate-400 hover:text-rose-500 transition"
-        title="Clear Search"
-        >
-        <XCircle className="w-4 h-4" />
-        </button>
-      )}
-      </div>
-      </div>
-
-      {advancedOpen && (
-        <div
-        className={`max-w-3xl mx-auto border rounded-2xl p-4 sm:p-5 text-left space-y-4 shadow-lg ${
-          darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200'
-        }`}
-        >
-        <div className="flex items-center justify-between border-b border-slate-200/60 pb-3">
-        <span className={`text-xs font-bold uppercase tracking-wider flex items-center gap-2 ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
-        <SlidersHorizontal className="w-3.5 h-3.5 text-rose-500" /> Granular Search &amp; Filters
-        </span>
-        <button
-        type="button"
-        onClick={resetAdvancedFilters}
-        className="text-xs text-rose-500 hover:underline font-semibold"
-        >
-        Reset All
-        </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-        <div>
-        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
-        Studio
-        </label>
-        <select
-        value={advStudio}
-        onChange={(e) => {
-          setAdvStudio(e.target.value);
-          setHomeVisibleCount(PAGE_BATCH_SIZE);
-        }}
-        className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
-          darkMode
-          ? 'bg-slate-900 border-slate-700 text-slate-200'
-          : 'bg-slate-50 border-slate-200 text-slate-800'
-        }`}
-        >
-        <option value="all">All Studios</option>
-        <option value="vixen">Vixen</option>
-        <option value="tushy">Tushy</option>
-        <option value="tushyraw">TushyRaw</option>
-        <option value="blacked">Blacked</option>
-        <option value="blackedraw">BlackedRaw</option>
-        </select>
-        </div>
-
-        <div>
-        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
-        Performer
-        </label>
-        <select
-        value={advPerformer}
-        onChange={(e) => {
-          setAdvPerformer(e.target.value);
-          setHomeVisibleCount(PAGE_BATCH_SIZE);
-        }}
-        className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
-          darkMode
-          ? 'bg-slate-900 border-slate-700 text-slate-200'
-          : 'bg-slate-50 border-slate-200 text-slate-800'
-        }`}
-        >
-        <option value="all">All Performers</option>
-        {sortedPerformersList.map(p => (
-          <option key={p} value={p}>
-          {p} ({performersMap[p].length})
-          </option>
-        ))}
-        </select>
-        </div>
-
-        <div>
-        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
-        Release Year
-        </label>
-        <select
-        value={advYear}
-        onChange={(e) => {
-          setAdvYear(e.target.value);
-          setHomeVisibleCount(PAGE_BATCH_SIZE);
-        }}
-        className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
-          darkMode
-          ? 'bg-slate-900 border-slate-700 text-slate-200'
-          : 'bg-slate-50 border-slate-200 text-slate-800'
-        }`}
-        >
-        <option value="all">All Years</option>
-        <option value="2026">2026</option>
-        <option value="2025">2025</option>
-        <option value="2024">2024</option>
-        <option value="2023">2023</option>
-        <option value="2022">2022</option>
-        <option value="older">2021 &amp; Older</option>
-        </select>
-        </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 pt-3 border-t border-slate-200/60">
-        <div>
-        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
-        Sort By
-        </label>
-        <select
-        value={advSort}
-        onChange={(e) => setAdvSort(e.target.value)}
-        className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
-          darkMode
-          ? 'bg-slate-900 border-slate-700 text-slate-200'
-          : 'bg-slate-50 border-slate-200 text-slate-800'
-        }`}
-        >
-        <option value="date_desc">Date: Newest First</option>
-        <option value="date_asc">Date: Oldest First</option>
-        <option value="title_asc">Title: A to Z</option>
-        </select>
-        </div>
-        <div className="flex items-end justify-between gap-2">
-        <button
-        type="button"
-        onClick={() => setHideWatched(prev => !prev)}
-        className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
-          hideWatched
-          ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-          : darkMode
-          ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-        }`}
-        >
-        {hideWatched ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-        <span>{hideWatched ? 'Hiding Seen' : 'Hide Seen'}</span>
-        </button>
-
-        <div className="text-xs font-medium text-slate-500 py-1.5 flex items-center gap-1.5">
-        <Info className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-        <span>{itemsData.length} scenes</span>
-        </div>
-        </div>
-        </div>
-        </div>
-      )}
-      </>
-    )}
-    </div>
-    </section>
-
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-10">
-    {isLoadingData && currentTab !== 'live' ? (
-      <div className="flex flex-col items-center justify-center py-20 text-slate-500 gap-3">
-      <div className="w-9 h-9 border-4 border-slate-200 border-t-rose-600 rounded-full animate-spin" />
-      <p className="text-xs font-bold">Loading catalog...</p>
-      </div>
-    ) : currentTab === 'home' ? (
-      !hasActiveHomeFilter ? (
-        <>
-        {onThisDayScenes.length > 0 && (
-          <div className="space-y-4">
-          <div className="flex items-center justify-between">
-          <h3 className={`text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-          <span className={`w-7 h-7 rounded-lg flex items-center justify-center ${darkMode ? 'bg-amber-500/15 text-amber-400' : 'bg-amber-100 text-amber-700'}`}>
-          <Calendar className="w-4 h-4" />
-          </span>
-          <span>On This Day</span>
-          <span className={`text-xs font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>({onThisDayScenes.length})</span>
-          </h3>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-          {onThisDayScenes.map(renderSceneCard)}
-          </div>
-          </div>
-        )}
-
-        {watchlistItems.length > 0 && (
-          <div className="space-y-4">
-          <div className="flex items-center justify-between">
-          <h3 className={`text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-          <span className="w-2 h-5 bg-rose-600 rounded-full" />
-          <span>Watchlist Highlights</span>
-          </h3>
-          <button
-          type="button"
-          onClick={() => switchTab('watchlist')}
-          className="text-xs text-rose-500 hover:underline font-bold"
-          >
-          View All ({watchlistItems.length})
-          </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-          {watchlistItems.slice(0, 8).map(renderSceneCard)}
-          </div>
-          </div>
-        )}
-        </>
-      ) : (
-        <div className="space-y-6">
-        <div className={`flex flex-col sm:flex-row sm:items-center justify-between border-b pb-4 gap-2 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-        <h3 className={`text-lg sm:text-xl font-extrabold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-        Matching Scenes{' '}
-        <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-        ({homeFilteredItems.length})
-        </span>
-        </h3>
-        <button
-        type="button"
-        onClick={() => setHideWatched(prev => !prev)}
-        className={`self-start sm:self-auto px-3.5 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
-          hideWatched
-          ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-          : darkMode
-          ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:bg-slate-800'
-          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-        }`}
-        >
-        {hideWatched ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-        <span>{hideWatched ? 'Hiding Seen' : 'Hide Seen'}</span>
-        </button>
-        </div>
-        {homeFilteredItems.length === 0 ? (
-          <div className={`text-center py-20 border rounded-2xl px-4 ${darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'}`}>
-          <Film className="w-10 h-10 mx-auto mb-3 text-slate-400" />
-          <p className="text-sm font-semibold">No titles match your filter criteria.</p>
-          </div>
-        ) : (
-          <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-          {homeFilteredItems.slice(0, homeVisibleCount).map(renderSceneCard)}
-          </div>
-          {homeVisibleCount < homeFilteredItems.length && (
-            <div className="flex justify-center pt-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
             <button
-            type="button"
-            onClick={() => setHomeVisibleCount(c => c + PAGE_BATCH_SIZE)}
-            className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${
-              darkMode
-              ? 'bg-[#131c2e] hover:bg-slate-800 text-white border-slate-700'
-              : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-300 shadow-2xs'
-            }`}
+              type="button"
+              onClick={() => switchTab('home')}
+              className="text-base sm:text-lg font-extrabold tracking-tight text-rose-600 flex items-center gap-1.5 shrink-0"
             >
-            <ChevronDown className="w-4 h-4 text-rose-600" />
-            <span>
-            Show More ({homeFilteredItems.length - homeVisibleCount} remaining)
-            </span>
+              <Clapperboard className="w-5 h-5" />
+              <span>VXN</span>
             </button>
-            </div>
-          )}
-          </>
-        )}
-        </div>
-      )
-    ) : currentTab === 'live' ? (
-      <div className="space-y-6">
-      <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-      <h3 className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-      <Radio className="w-5 h-5 text-red-600 animate-pulse" /> Live Broadcast Hub
-      </h3>
-      <div className="flex items-center gap-2 flex-wrap">
-      <button
-      type="button"
-      onClick={() => {
-        setIsMultiStreamMode(prev => !prev);
-        setSoloSlotIndex(null);
-      }}
-      className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 border ${
-        isMultiStreamMode
-        ? 'bg-red-600 text-white border-red-600'
-        : darkMode
-        ? 'bg-[#131c2e] text-red-400 border-slate-800 hover:bg-slate-800'
-        : 'bg-white text-red-700 border-red-200 hover:bg-red-50'
-      }`}
-      >
-      <Grid className="w-3.5 h-3.5" />
-      <span>{isMultiStreamMode ? 'Exit Grid' : 'Multi-Grid (M)'}</span>
-      </button>
-      <button
-      type="button"
-      onClick={() => setIsTheaterMode(true)}
-      className={`px-3.5 py-2 border rounded-xl text-xs font-bold transition flex items-center gap-2 ${
-        darkMode
-        ? 'bg-[#131c2e] hover:bg-slate-800 text-slate-200 border-slate-800'
-        : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
-      }`}
-      >
-      <Maximize2 className="w-3.5 h-3.5" />
-      <span>Theater Mode</span>
-      </button>
-      </div>
-      </div>
 
-      {isMultiStreamMode ? (
-        <div className="space-y-6">
-        <div className={`border rounded-2xl p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 ${
-          darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
-        }`}>
-        <div className="flex items-center gap-2 flex-wrap">
-        <Grid className="w-4 h-4 text-red-600" />
-        <span className={`text-xs font-extrabold mr-1 ${darkMode ? 'text-white' : 'text-slate-900'}`}>Grid:</span>
-        {['2', '3', '4', '6'].map(layout => (
-          <button
-          key={layout}
-          type="button"
-          onClick={() => {
-            setActiveMultiLayout(layout);
-            setSoloSlotIndex(null);
-          }}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border ${
-            activeMultiLayout === layout
-            ? 'bg-red-600 text-white border-red-600'
-            : darkMode
-            ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-          }`}
-          >
-          {layout} Streams
-          </button>
-        ))}
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-        <button
-        type="button"
-        onClick={saveCurrentMultiPreset}
-        className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition border border-slate-700"
-        >
-        <Bookmark className="w-3.5 h-3.5 text-amber-400" /> Save Preset
-        </button>
-
-        {savedMultiPresets.map(preset => (
-          <div
-          key={preset.id}
-          className={`flex items-center border rounded-xl overflow-hidden ${
-            darkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'
-          }`}
-          >
-          <button
-          type="button"
-          onClick={() => applyMultiPreset(preset)}
-          className={`px-2.5 py-1.5 text-xs font-semibold transition ${
-            darkMode ? 'text-slate-200 hover:bg-slate-800' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-          >
-          {preset.name}
-          </button>
-          <button
-          type="button"
-          onClick={() => setSavedMultiPresets(prev => prev.filter(p => p.id !== preset.id))}
-          className="px-1.5 py-1.5 text-slate-400 hover:text-red-500 transition"
-          title="Delete Preset"
-          >
-          <X className="w-3 h-3" />
-          </button>
+            <nav className="hidden lg:flex items-center gap-0.5 text-xs font-semibold overflow-x-auto no-scrollbar">
+              {navTabs.map((tab) => {
+                const isActive = currentTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => switchTab(tab.id)}
+                    className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 whitespace-nowrap ${
+                      isActive
+                        ? 'bg-rose-600 text-white shadow-2xs'
+                        : darkMode
+                          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
           </div>
-        ))}
-        </div>
-        </div>
 
-        <div
-        className={`grid gap-4 ${
-          soloSlotIndex !== null
-          ? 'grid-cols-1'
-          : parseInt(activeMultiLayout, 10) === 3 || parseInt(activeMultiLayout, 10) === 6
-          ? 'grid-cols-1 md:grid-cols-3'
-          : 'grid-cols-1 md:grid-cols-2'
-        }`}
-        >
-        {Array.from({ length: parseInt(activeMultiLayout, 10) }).map((_, slotIdx) => {
-          if (soloSlotIndex !== null && soloSlotIndex !== slotIdx) return null;
-
-          const assignedId = multiStreamSlots[slotIdx];
-          const slotChannel = liveChannels.find(c => c.id === assignedId);
-          const reloadCount = slotReloadTokens[slotIdx] || 0;
-          const isSoloed = soloSlotIndex === slotIdx;
-
-          return (
-            <div
-            key={slotIdx}
-            className={`border rounded-2xl p-3 sm:p-4 flex flex-col space-y-3 transition ${
-              darkMode ? 'bg-[#131c2e]' : 'bg-white shadow-2xs'
-            } ${
-              isSoloed
-              ? 'border-red-500 ring-2 ring-red-500/20'
-              : darkMode
-              ? 'border-slate-800'
-              : 'border-slate-200'
-            }`}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => switchTab('watchlater')}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                currentTab === 'watchlater'
+                  ? 'bg-sky-600 text-white'
+                  : darkMode
+                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                    : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
+              }`}
+              title="Watch Later"
             >
-            <div className={`flex items-center justify-between border-b pb-2.5 gap-2 flex-wrap ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
-            <span className={`text-xs font-extrabold flex items-center gap-1.5 truncate ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-            <Tv className="w-3.5 h-3.5 text-red-600 shrink-0" />
-            <span>
-            Slot #{slotIdx + 1}
-            {slotChannel && (
-              <>
-              {' '}
-              &bull; <span className="text-red-500">{getChannelDisplayName(slotChannel)}</span>
-              </>
-            )}
-            </span>
-            </span>
+              <Clock className="w-3.5 h-3.5" />
+              <span>({watchLater.length})</span>
+            </button>
 
-            <div className="flex items-center gap-1.5">
-            {slotChannel && (
-              <>
-              <button
+            <button
               type="button"
-              onClick={() => reloadMultiStreamSlot(slotIdx)}
-              className={`p-1.5 border rounded-lg transition ${
-                darkMode
-                ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+              onClick={() => switchTab('watchlist')}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                currentTab === 'watchlist'
+                  ? 'bg-rose-600 text-white'
+                  : darkMode
+                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                    : 'bg-rose-600 hover:bg-rose-700 text-white'
               }`}
-              title="Reload Stream"
-              >
-              <RotateCw className="w-3.5 h-3.5" />
-              </button>
-              <button
-              type="button"
-              onClick={() => setSoloSlotIndex(isSoloed ? null : slotIdx)}
-              className={`p-1.5 border rounded-lg transition ${
-                isSoloed
-                ? 'bg-red-600 text-white border-red-600'
-                : darkMode
-                ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-              }`}
-              title={isSoloed ? 'Show All Slots' : 'Focus Slot'}
-              >
-              {isSoloed ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              </button>
-              <button
-              type="button"
-              onClick={() => promoteSlotToSinglePlayer(slotChannel.id)}
-              className={`p-1.5 border rounded-lg transition ${
-                darkMode
-                ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-              }`}
-              title="Open in Main Player"
-              >
-              <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              </>
-            )}
-
-            <select
-            value={assignedId !== undefined ? String(assignedId) : ''}
-            onChange={(e) => assignStreamToSlot(slotIdx, e.target.value)}
-            className={`border text-xs font-semibold px-2.5 py-1 rounded-xl focus:outline-none focus:border-red-500 ${
-              darkMode
-              ? 'bg-slate-900 border-slate-700 text-slate-200'
-              : 'bg-slate-50 border-slate-200 text-slate-800'
-            }`}
+              title="Watchlist"
             >
-            <option value="">+ Choose Stream</option>
-            {liveChannels.map(ch => (
-              <option key={ch.id} value={String(ch.id)}>
-              {getChannelDisplayName(ch)}
-              </option>
-            ))}
-            </select>
-            </div>
-            </div>
+              <Heart className="w-3.5 h-3.5" />
+              <span>({favorites.length})</span>
+            </button>
 
-            <div className={`relative w-full aspect-video bg-slate-900 rounded-xl overflow-hidden border flex items-center justify-center ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-            {slotChannel ? (
-              <iframe
-              key={`${slotChannel.id}-${reloadCount}`}
-              src={slotChannel.url}
-              title={`${getChannelDisplayName(slotChannel)} Slot ${slotIdx + 1}`}
-              className="w-full h-full border-0"
-              allowFullScreen
-              allow="autoplay; encrypted-media"
-              />
-            ) : (
-              <div className="text-center space-y-2 p-4">
-              <Tv className="w-8 h-8 text-slate-500 mx-auto" />
-              <p className="text-xs font-medium text-slate-400">Select a stream from the dropdown</p>
-              </div>
-            )}
-            </div>
-            </div>
-          );
-        })}
-        </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <div className={`lg:col-span-1 border rounded-2xl p-4 flex flex-col space-y-3 max-h-[600px] overflow-hidden ${
-          darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
-        }`}>
-        <div className="relative">
-        <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-        <input
-        type="text"
-        value={liveSearchQuery}
-        onChange={(e) => setLiveSearchQuery(e.target.value)}
-        placeholder="Search channel..."
-        className={`w-full pl-8 pr-3 py-1.5 border rounded-xl text-xs font-semibold focus:outline-none focus:border-red-500 ${
-          darkMode
-          ? 'bg-slate-900 border-slate-700 text-slate-200 placeholder-slate-500'
-          : 'bg-slate-50 border-slate-200 text-slate-800'
-        }`}
-        />
-        </div>
-
-        <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-        {filteredLiveChannels.length === 0 ? (
-          <p className="text-xs text-slate-400 text-center py-4">No channels found</p>
-        ) : (
-          filteredLiveChannels.map(ch => {
-            const isActive = activeLiveChannel && activeLiveChannel.id === ch.id;
-            const isPinned = pinnedChannelIds.includes(ch.id);
-            const isEditing = editingChannelId === ch.id;
-            const label = getChannelDisplayName(ch);
-
-            return (
-              <div
-              key={ch.id}
-              className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-between gap-1.5 ${
-                isActive
-                ? 'bg-red-600 text-white border-red-600 shadow-2xs'
-                : darkMode
-                ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-slate-800'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200/80'
+            <button
+              type="button"
+              onClick={() => setDarkMode((prev) => !prev)}
+              className={`p-1.5 rounded-lg border transition ${
+                darkMode
+                  ? 'bg-slate-800 border-slate-700 text-amber-400 hover:bg-slate-700'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
               }`}
-              >
-              {isEditing ? (
-                <div className="flex items-center gap-1 w-full">
-                <input
-                type="text"
-                value={editingChannelDraft}
-                onChange={(e) => setEditingChannelDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') saveChannelRename(ch.id);
-                  if (e.key === 'Escape') setEditingChannelId(null);
-                }}
-                autoFocus
-                placeholder={ch.defaultName}
-                className="w-full px-2 py-1 bg-white text-slate-900 rounded border border-slate-300 text-xs focus:outline-none"
-                />
-                <button
+              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label="Toggle Dark or Light Mode"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className={`lg:hidden p-1.5 rounded-lg transition ${
+                darkMode
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+              }`}
+              aria-label="Toggle Menu"
+            >
+              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        {mobileMenuOpen && (
+          <div
+            className={`lg:hidden px-4 pb-3 pt-2 border-t grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-semibold ${
+              darkMode ? 'bg-[#0b0f19] border-slate-800/80 text-slate-300' : 'bg-white border-slate-200 text-slate-700'
+            }`}
+          >
+            {navTabs.map((tab) => (
+              <button
+                key={tab.id}
                 type="button"
-                onClick={() => saveChannelRename(ch.id)}
-                className={`p-1 ${isActive ? 'text-white' : 'text-emerald-600 hover:text-emerald-700'}`}
-                title="Save Name"
+                onClick={() => switchTab(tab.id)}
+                className={`py-2 px-3 rounded-xl text-left flex items-center gap-2 ${
+                  currentTab === tab.id
+                    ? 'bg-rose-600 text-white'
+                    : darkMode
+                      ? 'hover:bg-slate-800/60'
+                      : 'hover:bg-slate-100'
+                }`}
+              >
+                {tab.icon}
+                <span className="truncate">{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </header>
+
+      {/* Main Content Area */}
+      <main className="flex-grow pb-20">
+        <section
+          className={`relative border-b pt-9 pb-9 px-4 sm:px-6 overflow-hidden ${
+            darkMode ? 'bg-[#0b0f19] border-slate-800/70' : 'bg-white border-slate-200/80'
+          }`}
+        >
+          <div className="max-w-4xl mx-auto text-center space-y-5">
+            <div className="space-y-2">
+              <div
+                className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold tracking-wide uppercase border ${activeTheme.badgeClass}`}
+              >
+                <span>{activeTheme.heroText}</span>
+              </div>
+              <h2
+                className={`text-2xl sm:text-4xl font-extrabold tracking-tight ${
+                  darkMode ? 'text-white' : 'text-slate-900'
+                }`}
+              >
+                Find Your Next Scene
+              </h2>
+            </div>
+
+            {currentTab === 'home' && (
+              <>
+                <div className="relative max-w-2xl mx-auto">
+                  <div className="relative flex items-center">
+                    <Search className="w-4 h-4 sm:w-5 sm:h-5 absolute left-4 text-slate-400 pointer-events-none" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchInput}
+                      onChange={(e) => setSearchInput(e.target.value)}
+                      placeholder="Search by performer, studio, title, or date... (Press /)"
+                      className={`w-full pl-11 pr-24 py-3.5 rounded-2xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition shadow-2xs border ${
+                        darkMode
+                          ? 'bg-[#131c2e] border-slate-700/80 text-white placeholder-slate-400'
+                          : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
+                      }`}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => setAdvancedOpen((prev) => !prev)}
+                      className={`absolute right-3 p-2 rounded-xl transition flex items-center gap-1 text-xs font-bold ${
+                        advancedOpen
+                          ? 'bg-rose-600 text-white'
+                          : darkMode
+                            ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                            : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+                      }`}
+                      title="Toggle Advanced Filters"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Filters</span>
+                    </button>
+
+                    {searchInput.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchInput('');
+                          setDebouncedSearch('');
+                          setHomeVisibleCount(PAGE_BATCH_SIZE);
+                        }}
+                        className="absolute right-20 sm:right-24 text-slate-400 hover:text-rose-500 transition"
+                        title="Clear Search"
+                      >
+                        <XCircle className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {advancedOpen && (
+                  <div
+                    className={`max-w-3xl mx-auto border rounded-2xl p-4 sm:p-5 text-left space-y-4 shadow-lg ${
+                      darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-200/60 pb-3">
+                      <span
+                        className={`text-xs font-bold uppercase tracking-wider flex items-center gap-2 ${
+                          darkMode ? 'text-slate-300' : 'text-slate-700'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-rose-500" /> Granular Search &amp; Filters
+                      </span>
+                      <button
+                        type="button"
+                        onClick={resetAdvancedFilters}
+                        className="text-xs text-rose-500 hover:underline font-semibold"
+                      >
+                        Reset All
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                      <div>
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                          Studio
+                        </label>
+                        <select
+                          value={advStudio}
+                          onChange={(e) => {
+                            setAdvStudio(e.target.value);
+                            setHomeVisibleCount(PAGE_BATCH_SIZE);
+                          }}
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
+                            darkMode
+                              ? 'bg-slate-900 border-slate-700 text-slate-200'
+                              : 'bg-slate-50 border-slate-200 text-slate-800'
+                          }`}
+                        >
+                          <option value="all">All Studios</option>
+                          <option value="vixen">Vixen</option>
+                          <option value="tushy">Tushy</option>
+                          <option value="tushyraw">TushyRaw</option>
+                          <option value="blacked">Blacked</option>
+                          <option value="blackedraw">BlackedRaw</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                          Performer
+                        </label>
+                        <select
+                          value={advPerformer}
+                          onChange={(e) => {
+                            setAdvPerformer(e.target.value);
+                            setHomeVisibleCount(PAGE_BATCH_SIZE);
+                          }}
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
+                            darkMode
+                              ? 'bg-slate-900 border-slate-700 text-slate-200'
+                              : 'bg-slate-50 border-slate-200 text-slate-800'
+                          }`}
+                        >
+                          <option value="all">All Performers</option>
+                          {sortedPerformersList.map((p) => (
+                            <option key={p} value={p}>
+                              {p} ({performersMap[p].length})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                          Release Year
+                        </label>
+                        <select
+                          value={advYear}
+                          onChange={(e) => {
+                            setAdvYear(e.target.value);
+                            setHomeVisibleCount(PAGE_BATCH_SIZE);
+                          }}
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
+                            darkMode
+                              ? 'bg-slate-900 border-slate-700 text-slate-200'
+                              : 'bg-slate-50 border-slate-200 text-slate-800'
+                          }`}
+                        >
+                          <option value="all">All Years</option>
+                          <option value="2026">2026</option>
+                          <option value="2025">2025</option>
+                          <option value="2024">2024</option>
+                          <option value="2023">2023</option>
+                          <option value="2022">2022</option>
+                          <option value="older">2021 &amp; Older</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 pt-3 border-t border-slate-200/60">
+                      <div>
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                          Sort By
+                        </label>
+                        <select
+                          value={advSort}
+                          onChange={(e) => setAdvSort(e.target.value)}
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
+                            darkMode
+                              ? 'bg-slate-900 border-slate-700 text-slate-200'
+                              : 'bg-slate-50 border-slate-200 text-slate-800'
+                          }`}
+                        >
+                          <option value="date_desc">Date: Newest First</option>
+                          <option value="date_asc">Date: Oldest First</option>
+                          <option value="title_asc">Title: A to Z</option>
+                        </select>
+                      </div>
+                      <div className="flex items-end justify-end">
+                        <div className="text-xs font-medium text-slate-500 py-1.5 flex items-center gap-1.5">
+                          <Info className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                          <span>{itemsData.length} scenes</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-10">
+          {isLoadingData && currentTab !== 'live' ? (
+            <div className="flex flex-col items-center justify-center py-20 text-slate-500 gap-3">
+              <div className="w-9 h-9 border-4 border-slate-200 border-t-rose-600 rounded-full animate-spin" />
+              <p className="text-xs font-bold">Loading catalog...</p>
+            </div>
+          ) : currentTab === 'home' ? (
+            !hasActiveHomeFilter ? (
+              <>
+                {onThisDayScenes.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3
+                        className={`text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-2 ${
+                          darkMode ? 'text-white' : 'text-slate-900'
+                        }`}
+                      >
+                        <span
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                            darkMode ? 'bg-amber-500/15 text-amber-400' : 'bg-amber-100 text-amber-700'
+                          }`}
+                        >
+                          <Calendar className="w-4 h-4" />
+                        </span>
+                        <span>On This Day</span>
+                        <span className={`text-xs font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          ({onThisDayScenes.length})
+                        </span>
+                      </h3>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+                      {onThisDayScenes.map((scene) => renderSceneCard(scene, false))}
+                    </div>
+                  </div>
+                )}
+
+                {watchlistItems.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3
+                        className={`text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-2 ${
+                          darkMode ? 'text-white' : 'text-slate-900'
+                        }`}
+                      >
+                        <span className="w-2 h-5 bg-rose-600 rounded-full" />
+                        <span>Watchlist Highlights</span>
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => switchTab('watchlist')}
+                        className="text-xs text-rose-500 hover:underline font-bold"
+                      >
+                        View All ({watchlistItems.length})
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+                      {watchlistItems.slice(0, 8).map((scene) => renderSceneCard(scene, false))}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="space-y-6">
+                <div
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between border-b pb-4 gap-2 ${
+                    darkMode ? 'border-slate-800' : 'border-slate-200'
+                  }`}
                 >
-                <Check className="w-3.5 h-3.5" />
-                </button>
+                  <h3 className={`text-lg sm:text-xl font-extrabold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                    Matching Scenes{' '}
+                    <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      ({homeFilteredItems.length})
+                    </span>
+                  </h3>
+                </div>
+                {homeFilteredItems.length === 0 ? (
+                  <div
+                    className={`text-center py-20 border rounded-2xl px-4 ${
+                      darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                    }`}
+                  >
+                    <Film className="w-10 h-10 mx-auto mb-3 text-slate-400" />
+                    <p className="text-sm font-semibold">No titles match your filter criteria.</p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                      {homeFilteredItems.slice(0, homeVisibleCount).map((scene) => renderSceneCard(scene, false))}
+                    </div>
+                    {homeVisibleCount < homeFilteredItems.length && (
+                      <div className="flex justify-center pt-4">
+                        <button
+                          type="button"
+                          onClick={() => setHomeVisibleCount((c) => c + PAGE_BATCH_SIZE)}
+                          className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${
+                            darkMode
+                              ? 'bg-[#131c2e] hover:bg-slate-800 text-white border-slate-700'
+                              : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-300 shadow-2xs'
+                          }`}
+                        >
+                          <ChevronDown className="w-4 h-4 text-rose-600" />
+                          <span>Show More ({homeFilteredItems.length - homeVisibleCount} remaining)</span>
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )
+          ) : currentTab === 'live' ? (
+            <div className="space-y-6">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
+                  darkMode ? 'border-slate-800' : 'border-slate-200'
+                }`}
+              >
+                <h3
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${
+                    darkMode ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  <Radio className="w-5 h-5 text-red-600 animate-pulse" /> Live Broadcast Hub
+                </h3>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMultiStreamMode((prev) => !prev);
+                      setSoloSlotIndex(null);
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 border ${
+                      isMultiStreamMode
+                        ? 'bg-red-600 text-white border-red-600'
+                        : darkMode
+                          ? 'bg-[#131c2e] text-red-400 border-slate-800 hover:bg-slate-800'
+                          : 'bg-white text-red-700 border-red-200 hover:bg-red-50'
+                    }`}
+                  >
+                    <Grid className="w-3.5 h-3.5" />
+                    <span>{isMultiStreamMode ? 'Exit Grid' : 'Multi-Grid (M)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsTheaterMode(true)}
+                    className={`px-3.5 py-2 border rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+                      darkMode
+                        ? 'bg-[#131c2e] hover:bg-slate-800 text-slate-200 border-slate-800'
+                        : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
+                    }`}
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>Theater Mode</span>
+                  </button>
+                </div>
+              </div>
+
+              {isMultiStreamMode ? (
+                <div className="space-y-6">
+                  <div
+                    className={`border rounded-2xl p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 ${
+                      darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Grid className="w-4 h-4 text-red-600" />
+                      <span className={`text-xs font-extrabold mr-1 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                        Grid:
+                      </span>
+                      {['2', '3', '4', '6'].map((layout) => (
+                        <button
+                          key={layout}
+                          type="button"
+                          onClick={() => {
+                            setActiveMultiLayout(layout);
+                            setSoloSlotIndex(null);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border ${
+                            activeMultiLayout === layout
+                              ? 'bg-red-600 text-white border-red-600'
+                              : darkMode
+                                ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {layout} Streams
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={saveCurrentMultiPreset}
+                        className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition border border-slate-700"
+                      >
+                        <Bookmark className="w-3.5 h-3.5 text-amber-400" /> Save Preset
+                      </button>
+
+                      {savedMultiPresets.map((preset) => (
+                        <div
+                          key={preset.id}
+                          className={`flex items-center border rounded-xl overflow-hidden ${
+                            darkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => applyMultiPreset(preset)}
+                            className={`px-2.5 py-1.5 text-xs font-semibold transition ${
+                              darkMode
+                                ? 'text-slate-200 hover:bg-slate-800'
+                                : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100'
+                            }`}
+                          >
+                            {preset.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSavedMultiPresets((prev) => prev.filter((p) => p.id !== preset.id))}
+                            className="px-1.5 py-1.5 text-slate-400 hover:text-red-500 transition"
+                            title="Delete Preset"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div
+                    className={`grid gap-4 ${
+                      soloSlotIndex !== null
+                        ? 'grid-cols-1'
+                        : parseInt(activeMultiLayout, 10) === 3 || parseInt(activeMultiLayout, 10) === 6
+                          ? 'grid-cols-1 md:grid-cols-3'
+                          : 'grid-cols-1 md:grid-cols-2'
+                    }`}
+                  >
+                    {Array.from({ length: parseInt(activeMultiLayout, 10) }).map((_, slotIdx) => {
+                      if (soloSlotIndex !== null && soloSlotIndex !== slotIdx) return null;
+
+                      const assignedId = multiStreamSlots[slotIdx];
+                      const slotChannel = liveChannels.find((c) => c.id === assignedId);
+                      const reloadCount = slotReloadTokens[slotIdx] || 0;
+                      const isSoloed = soloSlotIndex === slotIdx;
+
+                      return (
+                        <div
+                          key={slotIdx}
+                          className={`border rounded-2xl p-3 sm:p-4 flex flex-col space-y-3 transition ${
+                            darkMode ? 'bg-[#131c2e]' : 'bg-white shadow-2xs'
+                          } ${
+                            isSoloed
+                              ? 'border-red-500 ring-2 ring-red-500/20'
+                              : darkMode
+                                ? 'border-slate-800'
+                                : 'border-slate-200'
+                          }`}
+                        >
+                          <div
+                            className={`flex items-center justify-between border-b pb-2.5 gap-2 flex-wrap ${
+                              darkMode ? 'border-slate-800' : 'border-slate-100'
+                            }`}
+                          >
+                            <span
+                              className={`text-xs font-extrabold flex items-center gap-1.5 truncate ${
+                                darkMode ? 'text-slate-200' : 'text-slate-800'
+                              }`}
+                            >
+                              <Tv className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                              <span>
+                                Slot #{slotIdx + 1}
+                                {slotChannel && (
+                                  <>
+                                    {' '}
+                                    &bull; <span className="text-red-500">{getChannelDisplayName(slotChannel)}</span>
+                                  </>
+                                )}
+                              </span>
+                            </span>
+
+                            <div className="flex items-center gap-1.5">
+                              {slotChannel && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => reloadMultiStreamSlot(slotIdx)}
+                                    className={`p-1.5 border rounded-lg transition ${
+                                      darkMode
+                                        ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                    title="Reload Stream"
+                                  >
+                                    <RotateCw className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSoloSlotIndex(isSoloed ? null : slotIdx)}
+                                    className={`p-1.5 border rounded-lg transition ${
+                                      isSoloed
+                                        ? 'bg-red-600 text-white border-red-600'
+                                        : darkMode
+                                          ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                    title={isSoloed ? 'Show All Slots' : 'Focus Slot'}
+                                  >
+                                    {isSoloed ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => promoteSlotToSinglePlayer(slotChannel.id)}
+                                    className={`p-1.5 border rounded-lg transition ${
+                                      darkMode
+                                        ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                    title="Open in Main Player"
+                                  >
+                                    <Maximize2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+
+                              <select
+                                value={assignedId !== undefined ? String(assignedId) : ''}
+                                onChange={(e) => assignStreamToSlot(slotIdx, e.target.value)}
+                                className={`border text-xs font-semibold px-2.5 py-1 rounded-xl focus:outline-none focus:border-red-500 ${
+                                  darkMode
+                                    ? 'bg-slate-900 border-slate-700 text-slate-200'
+                                    : 'bg-slate-50 border-slate-200 text-slate-800'
+                                }`}
+                              >
+                                <option value="">+ Choose Stream</option>
+                                {liveChannels.map((ch) => (
+                                  <option key={ch.id} value={String(ch.id)}>
+                                    {getChannelDisplayName(ch)}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div
+                            className={`relative w-full aspect-video bg-slate-900 rounded-xl overflow-hidden border flex items-center justify-center ${
+                              darkMode ? 'border-slate-800' : 'border-slate-200'
+                            }`}
+                          >
+                            {slotChannel ? (
+                              <iframe
+                                key={`${slotChannel.id}-${reloadCount}`}
+                                src={slotChannel.url}
+                                title={`${getChannelDisplayName(slotChannel)} Slot ${slotIdx + 1}`}
+                                className="w-full h-full border-0"
+                                allowFullScreen
+                                allow="autoplay; encrypted-media"
+                              />
+                            ) : (
+                              <div className="text-center space-y-2 p-4">
+                                <Tv className="w-8 h-8 text-slate-500 mx-auto" />
+                                <p className="text-xs font-medium text-slate-400">Select a stream from the dropdown</p>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+                  <div
+                    className={`lg:col-span-1 border rounded-2xl p-4 flex flex-col space-y-3 max-h-[600px] overflow-hidden ${
+                      darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
+                    }`}
+                  >
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={liveSearchQuery}
+                        onChange={(e) => setLiveSearchQuery(e.target.value)}
+                        placeholder="Search channel..."
+                        className={`w-full pl-8 pr-3 py-1.5 border rounded-xl text-xs font-semibold focus:outline-none focus:border-red-500 ${
+                          darkMode
+                            ? 'bg-slate-900 border-slate-700 text-slate-200 placeholder-slate-500'
+                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+                      {filteredLiveChannels.length === 0 ? (
+                        <p className="text-xs text-slate-400 text-center py-4">No channels found</p>
+                      ) : (
+                        filteredLiveChannels.map((ch) => {
+                          const isActive = activeLiveChannel && activeLiveChannel.id === ch.id;
+                          const isPinned = pinnedChannelIds.includes(ch.id);
+                          const isEditing = editingChannelId === ch.id;
+                          const label = getChannelDisplayName(ch);
+
+                          return (
+                            <div
+                              key={ch.id}
+                              className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-between gap-1.5 ${
+                                isActive
+                                  ? 'bg-red-600 text-white border-red-600 shadow-2xs'
+                                  : darkMode
+                                    ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-slate-800'
+                                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200/80'
+                              }`}
+                            >
+                              {isEditing ? (
+                                <div className="flex items-center gap-1 w-full">
+                                  <input
+                                    type="text"
+                                    value={editingChannelDraft}
+                                    onChange={(e) => setEditingChannelDraft(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') saveChannelRename(ch.id);
+                                      if (e.key === 'Escape') setEditingChannelId(null);
+                                    }}
+                                    autoFocus
+                                    placeholder={ch.defaultName}
+                                    className="w-full px-2 py-1 bg-white text-slate-900 rounded border border-slate-300 text-xs focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => saveChannelRename(ch.id)}
+                                    className={`p-1 ${isActive ? 'text-white' : 'text-emerald-600 hover:text-emerald-700'}`}
+                                    title="Save Name"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCurrentLiveChannelIndex(ch.id)}
+                                    className="flex items-center gap-2 truncate flex-1 text-left"
+                                  >
+                                    <Tv className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                                    <span className="truncate">{label}</span>
+                                  </button>
+
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingChannelId(ch.id);
+                                        setEditingChannelDraft(label);
+                                      }}
+                                      className={`p-1 rounded ${
+                                        isActive ? 'text-white/80 hover:text-white' : 'text-slate-400 hover:text-slate-700'
+                                      }`}
+                                      title="Rename Channel"
+                                    >
+                                      <Pencil className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => togglePinChannel(ch.id)}
+                                      className={`p-1 rounded ${
+                                        isPinned
+                                          ? isActive
+                                            ? 'text-amber-200'
+                                            : 'text-amber-500'
+                                          : isActive
+                                            ? 'text-white/70 hover:text-white'
+                                            : 'text-slate-400 hover:text-slate-700'
+                                      }`}
+                                      title={isPinned ? 'Unpin Channel' : 'Pin Channel'}
+                                    >
+                                      <Pin className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className={`lg:col-span-3 border rounded-2xl p-4 sm:p-5 flex flex-col space-y-4 ${
+                      darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
+                    }`}
+                  >
+                    {activeLiveChannel ? (
+                      <>
+                        <div
+                          className={`flex items-center justify-between border-b pb-3 gap-2 ${
+                            darkMode ? 'border-slate-800' : 'border-slate-100'
+                          }`}
+                        >
+                          <h4
+                            className={`text-sm sm:text-base font-extrabold flex items-center gap-2 truncate ${
+                              darkMode ? 'text-white' : 'text-slate-900'
+                            }`}
+                          >
+                            <Play className="w-4 h-4 text-red-600 shrink-0" />
+                            <span>
+                              Now Playing:{' '}
+                              <span className="text-red-500">{getChannelDisplayName(activeLiveChannel)}</span>
+                            </span>
+                          </h4>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => reloadMultiStreamSlot('main')}
+                              className={`text-xs font-bold flex items-center gap-1 ${
+                                darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                              title="Refresh Stream"
+                            >
+                              <RotateCw className="w-3.5 h-3.5" /> Reload
+                            </button>
+                            <a
+                              href={activeLiveChannel.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`text-xs font-bold flex items-center gap-1 ${
+                                darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" /> Source
+                            </a>
+                          </div>
+                        </div>
+                        <div
+                          className={`relative w-full aspect-video bg-slate-950 rounded-xl overflow-hidden border ${
+                            darkMode ? 'border-slate-800' : 'border-slate-200'
+                          }`}
+                        >
+                          <iframe
+                            key={`${activeLiveChannel.id}-${slotReloadTokens['main'] || 0}`}
+                            src={activeLiveChannel.url}
+                            title={getChannelDisplayName(activeLiveChannel)}
+                            className="w-full h-full border-0"
+                            allowFullScreen
+                            allow="autoplay; encrypted-media"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center py-24 text-slate-400">
+                        <Tv className="w-12 h-12 mb-3 opacity-60" />
+                        <p className="text-sm font-medium">Choose a broadcast stream to begin.</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : currentTab === 'lucky' ? (
+            <div className="space-y-6">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
+                  darkMode ? 'border-slate-800' : 'border-slate-200'
+                }`}
+              >
+                <h3
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${
+                    darkMode ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  <Dices className="w-5 h-5 text-amber-500" /> Feeling Lucky Mix
+                </h3>
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setLuckySeed((s) => s + 1)}
+                    className="flex-1 sm:flex-initial px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-xs rounded-xl shadow-2xs transition flex items-center justify-center gap-2"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" /> Shuffle Again (R)
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                {luckyScenes.map((scene) => renderSceneCard(scene, false))}
+              </div>
+            </div>
+          ) : currentTab === 'performers' ? (
+            selectedPerformerFilter && performerInsights ? (
+              <div className="space-y-6">
+                <div
+                  className={`border rounded-2xl p-4 sm:p-5 flex flex-col gap-4 ${
+                    darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <h3
+                      className={`text-base sm:text-xl font-extrabold flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 ${
+                        darkMode ? 'text-white' : 'text-slate-900'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPerformerFilter(null);
+                          setSelectedCoStarFilter(null);
+                        }}
+                        className={`${activeTheme.accentText} hover:underline text-xs sm:text-sm font-bold text-left flex items-center gap-1.5`}
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" /> Back to Cast
+                      </button>
+                      <span className="line-clamp-1">
+                        {selectedPerformerFilter}{' '}
+                        <span className={`text-xs font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          ({performerInsights.scenes.length} of {performerInsights.totalCount})
+                        </span>
+                      </span>
+                    </h3>
+
+                    {performerInsights.activeYears && (
+                      <span
+                        className={`text-xs font-bold border px-3 py-1 rounded-full self-start sm:self-auto ${
+                          darkMode
+                            ? 'bg-slate-900 border-slate-700 text-slate-200'
+                            : 'bg-slate-100 border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {performerInsights.activeYears}
+                      </span>
+                    )}
+                  </div>
+
+                  {performerInsights.topStudios.length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                        <Award className="w-3.5 h-3.5 text-rose-500" /> Studios:
+                      </span>
+                      {performerInsights.topStudios.map(([st, cnt]) => {
+                        const badge = STUDIO_ACCENTS[st] || STUDIO_ACCENTS.home;
+                        return (
+                          <span
+                            key={st}
+                            className={`text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${badge.badgeClass}`}
+                          >
+                            {st}: {cnt}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {performerInsights.frequentCoStars.length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap pt-1">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                        <Users className="w-3.5 h-3.5 text-amber-500" /> Co-Stars:
+                      </span>
+                      {selectedCoStarFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCoStarFilter(null)}
+                          className="text-xs px-2.5 py-1 rounded-full bg-rose-600 text-white font-bold flex items-center gap-1"
+                        >
+                          <span>With {selectedCoStarFilter}</span>
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                      {performerInsights.frequentCoStars.map(([coStar, count]) => {
+                        const isSelected = selectedCoStarFilter === coStar;
+                        return (
+                          <button
+                            key={coStar}
+                            type="button"
+                            onClick={() => setSelectedCoStarFilter(isSelected ? null : coStar)}
+                            className={`text-xs px-2.5 py-1 rounded-full border font-semibold transition ${
+                              isSelected
+                                ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold'
+                                : darkMode
+                                  ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {coStar} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {performerInsights.scenes.map((scene) => renderSceneCard(scene, false))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <div
+                  className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
+                    darkMode ? 'border-slate-800' : 'border-slate-200'
+                  }`}
+                >
+                  <h3
+                    className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${
+                      darkMode ? 'text-white' : 'text-slate-900'
+                    }`}
+                  >
+                    <Users className={`w-5 h-5 ${activeTheme.accentText}`} />
+                    <span>Performers</span>
+                    <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      ({directoryPerformers.length})
+                    </span>
+                  </h3>
+
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <input
+                      type="text"
+                      value={perfSearchQuery}
+                      onChange={(e) => setPerfSearchQuery(e.target.value)}
+                      placeholder="Find performer..."
+                      className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none focus:border-rose-500 w-full sm:w-44 ${
+                        darkMode
+                          ? 'bg-[#131c2e] border-slate-700 text-slate-200 placeholder-slate-500'
+                          : 'bg-white border-slate-200 text-slate-800'
+                      }`}
+                    />
+                    <select
+                      value={perfSort}
+                      onChange={(e) => setPerfSort(e.target.value)}
+                      className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${
+                        darkMode
+                          ? 'bg-[#131c2e] border-slate-700 text-slate-200'
+                          : 'bg-white border-slate-200 text-slate-800'
+                      }`}
+                    >
+                      <option value="count_desc">Most Scenes</option>
+                      <option value="count_asc">Fewest</option>
+                      <option value="az">A–Z</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4">
+                  {directoryPerformers.map((p) => (
+                    <button
+                      key={p.name}
+                      type="button"
+                      onClick={() => selectPerformer(p.name)}
+                      className={`border hover:border-rose-600/60 p-3 sm:p-4 rounded-2xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group ${
+                        darkMode
+                          ? 'bg-[#131c2e] border-slate-800 shadow-lg'
+                          : 'bg-white border-slate-200 shadow-2xs hover:shadow-md'
+                      }`}
+                    >
+                      <div
+                        className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full group-hover:bg-rose-600/20 ${activeTheme.accentText} flex items-center justify-center font-bold text-base sm:text-lg transition ${
+                          darkMode ? 'bg-slate-800' : 'bg-slate-100'
+                        }`}
+                      >
+                        {p.name.charAt(0).toUpperCase()}
+                      </div>
+                      <h4
+                        className={`text-xs font-semibold line-clamp-1 ${
+                          darkMode ? 'text-slate-200 group-hover:text-white' : 'text-slate-800 group-hover:text-slate-950'
+                        }`}
+                      >
+                        {p.name}
+                      </h4>
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                          darkMode
+                            ? 'bg-slate-900 text-slate-400 border-slate-800'
+                            : 'bg-slate-50 text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        {p.count} scenes
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )
+          ) : currentTab === 'leaderboard' ? (
+            <div className="space-y-6">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
+                  darkMode ? 'border-slate-800' : 'border-slate-200'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Trophy className="w-5 h-5 text-amber-500" />
+                  <h3 className={`text-lg sm:text-xl font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                    Ratings Leaderboard
+                  </h3>
+                  <span
+                    className={`text-xs font-medium px-2.5 py-0.5 rounded-full border ${
+                      darkMode ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {Object.keys(sceneRatings).length} rated scenes
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLeaderboardTab('scenes')}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                      leaderboardTab === 'scenes'
+                        ? 'bg-amber-500 text-slate-950 border-amber-500'
+                        : darkMode
+                          ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    Top Scenes ({leaderboardData.ratedScenes.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLeaderboardTab('performers')}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                      leaderboardTab === 'performers'
+                        ? 'bg-amber-500 text-slate-950 border-amber-500'
+                        : darkMode
+                          ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    Top Performers ({leaderboardData.topPerformers.length})
+                  </button>
+                </div>
+              </div>
+
+              {leaderboardTab === 'scenes' ? (
+                leaderboardData.ratedScenes.length === 0 ? (
+                  <div
+                    className={`text-center py-20 rounded-2xl border ${
+                      darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                    }`}
+                  >
+                    <Star className="w-10 h-10 mx-auto mb-3 text-amber-400 opacity-75" />
+                    <p className="text-sm font-semibold">No scenes rated yet</p>
+                    <p className="text-xs mt-1">Click the stars on any scene card to build your top-rated rankings.</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+                    {leaderboardData.ratedScenes.map(({ item }, index) => (
+                      <div key={item.uid} className="relative">
+                        <div className="absolute -top-2.5 -left-2.5 z-10 w-7 h-7 rounded-full bg-amber-500 text-slate-950 font-extrabold text-xs flex items-center justify-center shadow-md border-2 border-white">
+                          #{index + 1}
+                        </div>
+                        {renderSceneCard(item, false)}
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : leaderboardData.topPerformers.length === 0 ? (
+                <div
+                  className={`text-center py-20 rounded-2xl border ${
+                    darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <Trophy className="w-10 h-10 mx-auto mb-3 text-amber-400 opacity-75" />
+                  <p className="text-sm font-semibold">No performer scores yet</p>
+                  <p className="text-xs mt-1">Rate scenes to automatically rank performers by total stars and average score.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {leaderboardData.topPerformers.map((perf, idx) => (
+                    <div
+                      key={perf.name}
+                      onClick={() => selectPerformer(perf.name)}
+                      className={`p-4 rounded-2xl border cursor-pointer transition flex items-center justify-between gap-3 ${
+                        darkMode
+                          ? 'bg-[#131c2e] border-slate-800 hover:border-amber-500/60'
+                          : 'bg-white border-slate-200 hover:border-amber-400 shadow-2xs'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-9 h-9 rounded-full font-extrabold text-xs flex items-center justify-center shrink-0 ${
+                            idx === 0
+                              ? 'bg-amber-500 text-slate-950'
+                              : idx === 1
+                                ? 'bg-slate-300 text-slate-900'
+                                : idx === 2
+                                  ? 'bg-amber-700 text-white'
+                                  : darkMode
+                                    ? 'bg-slate-800 text-slate-300'
+                                    : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          #{idx + 1}
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className={`text-sm font-bold truncate ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                            {perf.name}
+                          </h4>
+                          <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                            {perf.ratedCount} rated &bull; {perf.totalScenes} total scenes
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-extrabold text-amber-500 flex items-center justify-end gap-1">
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                          <span>{perf.avgRating}/10</span>
+                        </div>
+                        <div className={`text-[11px] font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          {perf.totalPoints} pts
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : currentTab === 'watchlist' ? (
+            <div className="space-y-6">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
+                  darkMode ? 'border-slate-800' : 'border-slate-200'
+                }`}
+              >
+                <h3
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${
+                    darkMode ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  <Heart className="w-5 h-5 fill-rose-600 text-rose-600" />
+                  <span>Saved Watchlist</span>
+                  <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    ({watchlistItems.length})
+                  </span>
+                </h3>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <input
+                    ref={importFileInputRef}
+                    type="file"
+                    accept=".txt,.json"
+                    onChange={handleImportWatchlist}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => importFileInputRef.current?.click()}
+                    className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+                      darkMode
+                        ? 'bg-[#131c2e] hover:bg-slate-800 text-slate-200 border-slate-700'
+                        : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5 text-amber-500" /> Import
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportWatchlist('txt')}
+                    className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+                      darkMode
+                        ? 'bg-[#131c2e] hover:bg-slate-800 text-slate-200 border-slate-700'
+                        : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                    }`}
+                  >
+                    <Download className="w-3.5 h-3.5 text-rose-500" /> .TXT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportWatchlist('json')}
+                    className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+                      darkMode
+                        ? 'bg-[#131c2e] hover:bg-slate-800 text-slate-200 border-slate-700'
+                        : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                    }`}
+                  >
+                    <Download className="w-3.5 h-3.5 text-indigo-500" /> .JSON
+                  </button>
+                </div>
+              </div>
+
+              {watchlistItems.length === 0 ? (
+                <div
+                  className={`text-center py-20 rounded-2xl border ${
+                    darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <Heart className="w-10 h-10 mx-auto mb-3 text-rose-500 opacity-75" />
+                  <p className="text-sm font-semibold">Your Watchlist is empty</p>
+                  <p className="text-xs mt-1">Tap the heart icon on any scene card to save it here.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {watchlistItems.map((scene) => renderSceneCard(scene, false))}
+                </div>
+              )}
+            </div>
+          ) : currentTab === 'watchlater' ? (
+            <div className="space-y-6">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
+                  darkMode ? 'border-slate-800' : 'border-slate-200'
+                }`}
+              >
+                <h3
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${
+                    darkMode ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  <Clock className="w-5 h-5 text-sky-500" />
+                  <span>Watch Later Queue</span>
+                  <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    ({watchLaterItems.length})
+                  </span>
+                </h3>
+                {watchLaterItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWatchLater([]);
+                      showToast('Cleared Watch Later queue');
+                    }}
+                    className="text-xs font-bold text-rose-500 hover:underline"
+                  >
+                    Clear Queue
+                  </button>
+                )}
+              </div>
+
+              {watchLaterItems.length === 0 ? (
+                <div
+                  className={`text-center py-20 rounded-2xl border ${
+                    darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <Clock className="w-10 h-10 mx-auto mb-3 text-sky-500 opacity-75" />
+                  <p className="text-sm font-semibold">Watch Later queue is empty</p>
+                  <p className="text-xs mt-1">Click the clock icon on any scene card to queue it for later.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {watchLaterItems.map((scene) => renderSceneCard(scene, false))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
+                  darkMode ? 'border-slate-800' : 'border-slate-200'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <h3
+                    className={`text-lg sm:text-xl font-extrabold uppercase tracking-tight flex items-center gap-2 ${
+                      darkMode ? 'text-white' : 'text-slate-900'
+                    }`}
+                  >
+                    <span>{currentTab} Archive</span>
+                    <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      ({studioFilteredItems.length})
+                    </span>
+                  </h3>
+
+                  {STUDIO_IDS.includes(currentTab) && (
+                    <button
+                      type="button"
+                      onClick={() => rollStudioDice(currentTab)}
+                      className={`p-2 rounded-xl border transition shadow-2xs ${
+                        activeStudioDiceScenes.length > 0
+                          ? 'bg-amber-400 text-slate-950 border-amber-500 hover:bg-amber-500'
+                          : darkMode
+                            ? 'bg-[#131c2e] text-amber-400 border-slate-700 hover:bg-slate-800'
+                            : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                      }`}
+                      title={`Roll random ${currentTab.toUpperCase()} scenes`}
+                      aria-label={`Roll random ${currentTab} scenes`}
+                    >
+                      <Dices className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+                  <input
+                    type="text"
+                    value={studioSearchQuery}
+                    onChange={(e) => {
+                      setStudioSearchQuery(e.target.value);
+                      setStudioVisibleCount(PAGE_BATCH_SIZE);
+                    }}
+                    placeholder={`Filter ${currentTab}...`}
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none focus:border-rose-500 flex-1 sm:w-44 ${
+                      darkMode
+                        ? 'bg-[#131c2e] border-slate-700 text-slate-200 placeholder-slate-500'
+                        : 'bg-white border-slate-200 text-slate-800'
+                    }`}
+                  />
+                  <select
+                    value={studioSort}
+                    onChange={(e) => setStudioSort(e.target.value)}
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${
+                      darkMode
+                        ? 'bg-[#131c2e] border-slate-700 text-slate-200'
+                        : 'bg-white border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    <option value="date_desc">Newest First</option>
+                    <option value="date_asc">Oldest First</option>
+                    <option value="title_asc">Title A–Z</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Highlighted Random Dice Picks Spotlight Area */}
+              {activeStudioDiceScenes.length > 0 && (
+                <section
+                  aria-label={`${currentTab.toUpperCase()} Dice Picks`}
+                  className={`rounded-3xl p-4 sm:p-6 border-2 space-y-4 transition ${
+                    darkMode
+                      ? 'bg-gradient-to-br from-amber-500/12 via-[#151f36] to-[#111827] border-amber-400/50 shadow-xl shadow-amber-500/5'
+                      : 'bg-gradient-to-br from-amber-50 via-amber-50/60 to-white border-amber-300 shadow-md'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-8 h-8 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center shadow-2xs">
+                        <Dices className="w-4 h-4" />
+                      </span>
+                      <div>
+                        <h4
+                          className={`text-sm sm:text-base font-extrabold uppercase tracking-wide flex items-center gap-2 ${
+                            darkMode ? 'text-amber-300' : 'text-amber-900'
+                          }`}
+                        >
+                          <span>{currentTab} Dice Spotlight</span>
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-500 border border-amber-400/40">
+                            {activeStudioDiceScenes.length} picked
+                          </span>
+                        </h4>
+                        <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-amber-800/80'}`}>
+                          Randomly selected scenes to watch from {currentTab.toUpperCase()}.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-start sm:self-auto">
+                      <button
+                        type="button"
+                        onClick={() => rollStudioDice(currentTab)}
+                        className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 transition shadow-2xs"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" /> Re-Roll
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => clearStudioDice(currentTab)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1 transition ${
+                          darkMode
+                            ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-300 border-slate-700'
+                            : 'bg-white hover:bg-amber-100/60 text-amber-900 border-amber-200'
+                        }`}
+                      >
+                        <X className="w-3.5 h-3.5" /> Dismiss
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {activeStudioDiceScenes.map((scene) => renderSceneCard(scene, true))}
+                  </div>
+                </section>
+              )}
+
+              {studioFilteredItems.length === 0 ? (
+                <div
+                  className={`text-center py-20 rounded-2xl border ${
+                    darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <Film className="w-10 h-10 mx-auto mb-3 text-slate-400" />
+                  <p className="text-sm font-semibold">No scenes found in this studio filter.</p>
                 </div>
               ) : (
                 <>
-                <button
-                type="button"
-                onClick={() => setCurrentLiveChannelIndex(ch.id)}
-                className="flex items-center gap-2 truncate flex-1 text-left"
-                >
-                <Tv className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                <span className="truncate">{label}</span>
-                </button>
-
-                <div className="flex items-center gap-1 shrink-0">
-                <button
-                type="button"
-                onClick={() => {
-                  setEditingChannelId(ch.id);
-                  setEditingChannelDraft(label);
-                }}
-                className={`p-1 rounded ${isActive ? 'text-white/80 hover:text-white' : 'text-slate-400 hover:text-slate-700'}`}
-                title="Rename Channel"
-                >
-                <Pencil className="w-3 h-3" />
-                </button>
-                <button
-                type="button"
-                onClick={() => togglePinChannel(ch.id)}
-                className={`p-1 rounded ${
-                  isPinned
-                  ? isActive
-                  ? 'text-amber-200'
-                  : 'text-amber-500'
-                  : isActive
-                  ? 'text-white/70 hover:text-white'
-                  : 'text-slate-400 hover:text-slate-700'
-                }`}
-                title={isPinned ? 'Unpin Channel' : 'Pin Channel'}
-                >
-                <Pin className="w-3 h-3" />
-                </button>
-                </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                    {studioFilteredItems.slice(0, studioVisibleCount).map((scene) => renderSceneCard(scene, false))}
+                  </div>
+                  {studioVisibleCount < studioFilteredItems.length && (
+                    <div className="flex justify-center pt-4">
+                      <button
+                        type="button"
+                        onClick={() => setStudioVisibleCount((c) => c + PAGE_BATCH_SIZE)}
+                        className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${
+                          darkMode
+                            ? 'bg-[#131c2e] hover:bg-slate-800 text-white border-slate-700'
+                            : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-300 shadow-2xs'
+                        }`}
+                      >
+                        <ChevronDown className="w-4 h-4 text-rose-600" />
+                        <span>Show More ({studioFilteredItems.length - studioVisibleCount} remaining)</span>
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
-              </div>
-            );
-          })
-        )}
-        </div>
-        </div>
-
-        <div className={`lg:col-span-3 border rounded-2xl p-4 sm:p-5 flex flex-col space-y-4 ${
-          darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
-        }`}>
-        {activeLiveChannel ? (
-          <>
-          <div className={`flex items-center justify-between border-b pb-3 gap-2 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
-          <h4 className={`text-sm sm:text-base font-extrabold flex items-center gap-2 truncate ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-          <Play className="w-4 h-4 text-red-600 shrink-0" />
-          <span>
-          Now Playing:{' '}
-          <span className="text-red-500">{getChannelDisplayName(activeLiveChannel)}</span>
-          </span>
-          </h4>
-          <div className="flex items-center gap-3 shrink-0">
-          <button
-          type="button"
-          onClick={() => reloadMultiStreamSlot('main')}
-          className={`text-xs font-bold flex items-center gap-1 ${
-            darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-          }`}
-          title="Refresh Stream"
-          >
-          <RotateCw className="w-3.5 h-3.5" /> Reload
-          </button>
-          <a
-          href={activeLiveChannel.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={`text-xs font-bold flex items-center gap-1 ${
-            darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-          }`}
-          >
-          <ExternalLink className="w-3.5 h-3.5" /> Source
-          </a>
-          </div>
-          </div>
-          <div className={`relative w-full aspect-video bg-slate-950 rounded-xl overflow-hidden border ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-          <iframe
-          key={`${activeLiveChannel.id}-${slotReloadTokens['main'] || 0}`}
-          src={activeLiveChannel.url}
-          title={getChannelDisplayName(activeLiveChannel)}
-          className="w-full h-full border-0"
-          allowFullScreen
-          allow="autoplay; encrypted-media"
-          />
-          </div>
-          </>
-        ) : (
-          <div className="flex flex-col items-center justify-center py-24 text-slate-400">
-          <Tv className="w-12 h-12 mb-3 opacity-60" />
-          <p className="text-sm font-medium">Choose a broadcast stream to begin.</p>
-          </div>
-        )}
-        </div>
-        </div>
-      )}
-      </div>
-    ) : currentTab === 'lucky' ? (
-      <div className="space-y-6">
-      <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-      <h3 className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-      <Dices className="w-5 h-5 text-amber-500" /> Feeling Lucky Mix
-      </h3>
-      <div className="flex items-center gap-2 w-full sm:w-auto">
-      <button
-      type="button"
-      onClick={() => setHideWatched(prev => !prev)}
-      className={`px-3.5 py-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5 ${
-        hideWatched
-        ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-        : darkMode
-        ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:bg-slate-800'
-        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-      }`}
-      >
-      {hideWatched ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-      <span>{hideWatched ? 'Unseen Only' : 'All'}</span>
-      </button>
-      <button
-      type="button"
-      onClick={() => setLuckySeed(s => s + 1)}
-      className="flex-1 sm:flex-initial px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-xs rounded-xl shadow-2xs transition flex items-center justify-center gap-2"
-      >
-      <Shuffle className="w-3.5 h-3.5" /> Shuffle Again (R)
-      </button>
-      </div>
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-      {luckyScenes.map(renderSceneCard)}
-      </div>
-      </div>
-    ) : currentTab === 'performers' ? (
-      selectedPerformerFilter && performerInsights ? (
-        <div className="space-y-6">
-        <div className={`border rounded-2xl p-4 sm:p-5 flex flex-col gap-4 ${
-          darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
-        }`}>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h3 className={`text-base sm:text-xl font-extrabold flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-        <button
-        type="button"
-        onClick={() => {
-          setSelectedPerformerFilter(null);
-          setSelectedCoStarFilter(null);
-        }}
-        className={`${activeTheme.accentText} hover:underline text-xs sm:text-sm font-bold text-left flex items-center gap-1.5`}
-        >
-        <ArrowLeft className="w-3.5 h-3.5" /> Back to Cast
-        </button>
-        <span className="line-clamp-1">
-        {selectedPerformerFilter}{' '}
-        <span className={`text-xs font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-        ({performerInsights.scenes.length} of {performerInsights.totalCount})
-        </span>
-        </span>
-        </h3>
-
-        {performerInsights.activeYears && (
-          <span className={`text-xs font-bold border px-3 py-1 rounded-full self-start sm:self-auto ${
-            darkMode ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-slate-100 border-slate-200 text-slate-700'
-          }`}>
-          {performerInsights.activeYears}
-          </span>
-        )}
-        </div>
-
-        {performerInsights.topStudios.length > 0 && (
-          <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-          <Award className="w-3.5 h-3.5 text-rose-500" /> Studios:
-          </span>
-          {performerInsights.topStudios.map(([st, cnt]) => {
-            const badge = STUDIO_ACCENTS[st] || STUDIO_ACCENTS.home;
-            return (
-              <span
-              key={st}
-              className={`text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${badge.badgeClass}`}
-              >
-              {st}: {cnt}
-              </span>
-            );
-          })}
-          </div>
-        )}
-
-        {performerInsights.frequentCoStars.length > 0 && (
-          <div className="flex items-center gap-2 flex-wrap pt-1">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-          <Users className="w-3.5 h-3.5 text-amber-500" /> Co-Stars:
-          </span>
-          {selectedCoStarFilter && (
-            <button
-            type="button"
-            onClick={() => setSelectedCoStarFilter(null)}
-            className="text-xs px-2.5 py-1 rounded-full bg-rose-600 text-white font-bold flex items-center gap-1"
-            >
-            <span>With {selectedCoStarFilter}</span>
-            <X className="w-3 h-3" />
-            </button>
+            </div>
           )}
-          {performerInsights.frequentCoStars.map(([coStar, count]) => {
-            const isSelected = selectedCoStarFilter === coStar;
-            return (
-              <button
-              key={coStar}
-              type="button"
-              onClick={() => setSelectedCoStarFilter(isSelected ? null : coStar)}
-              className={`text-xs px-2.5 py-1 rounded-full border font-semibold transition ${
-                isSelected
-                ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold'
-                : darkMode
-                ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-              }`}
-              >
-              {coStar} ({count})
-              </button>
-            );
-          })}
-          </div>
-        )}
         </div>
+      </main>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-        {performerInsights.scenes.map(renderSceneCard)}
-        </div>
-        </div>
-      ) : (
-        <div className="space-y-6">
-        <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-        <h3 className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-        <Users className={`w-5 h-5 ${activeTheme.accentText}`} />
-        <span>Performers</span>
-        <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-        ({directoryPerformers.length})
-        </span>
-        </h3>
-
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-        <input
-        type="text"
-        value={perfSearchQuery}
-        onChange={(e) => setPerfSearchQuery(e.target.value)}
-        placeholder="Find performer..."
-        className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none focus:border-rose-500 w-full sm:w-44 ${
-          darkMode
-          ? 'bg-[#131c2e] border-slate-700 text-slate-200 placeholder-slate-500'
-          : 'bg-white border-slate-200 text-slate-800'
-        }`}
-        />
-        <select
-        value={perfSort}
-        onChange={(e) => setPerfSort(e.target.value)}
-        className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${
-          darkMode
-          ? 'bg-[#131c2e] border-slate-700 text-slate-200'
-          : 'bg-white border-slate-200 text-slate-800'
-        }`}
-        >
-        <option value="count_desc">Most Scenes</option>
-        <option value="count_asc">Fewest</option>
-        <option value="az">A–Z</option>
-        </select>
-        </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4">
-        {directoryPerformers.map(p => (
-          <button
-          key={p.name}
-          type="button"
-          onClick={() => selectPerformer(p.name)}
-          className={`border hover:border-rose-600/60 p-3 sm:p-4 rounded-2xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group ${
-            darkMode ? 'bg-[#131c2e] border-slate-800 shadow-lg' : 'bg-white border-slate-200 shadow-2xs hover:shadow-md'
-          }`}
-          >
-          <div
-          className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full group-hover:bg-rose-600/20 ${activeTheme.accentText} flex items-center justify-center font-bold text-base sm:text-lg transition ${
-            darkMode ? 'bg-slate-800' : 'bg-slate-100'
-          }`}
-          >
-          {p.name.charAt(0).toUpperCase()}
-          </div>
-          <h4 className={`text-xs font-semibold line-clamp-1 ${darkMode ? 'text-slate-200 group-hover:text-white' : 'text-slate-800 group-hover:text-slate-950'}`}>
-          {p.name}
-          </h4>
-          <span className={`text-[10px] px-2 py-0.5 rounded-full border ${
-            darkMode ? 'bg-slate-900 text-slate-400 border-slate-800' : 'bg-slate-50 text-slate-600 border-slate-200'
-          }`}>
-          {p.count} scenes
-          </span>
-          </button>
-        ))}
-        </div>
-        </div>
-      )
-    ) : currentTab === 'leaderboard' ? (
-      <div className="space-y-6">
-      <div
-      className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
-        darkMode ? 'border-slate-800' : 'border-slate-200'
-      }`}
-      >
-      <div className="flex items-center gap-2.5">
-      <Trophy className="w-5 h-5 text-amber-500" />
-      <h3 className={`text-lg sm:text-xl font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-      Ratings Leaderboard
-      </h3>
-      <span className={`text-xs font-medium px-2.5 py-0.5 rounded-full border ${
-        darkMode ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-white border-slate-200 text-slate-600'
-      }`}>
-      {Object.keys(sceneRatings).length} rated scenes
-      </span>
-      </div>
-
-      <div className="flex items-center gap-2">
-      <button
-      type="button"
-      onClick={() => setLeaderboardTab('scenes')}
-      className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
-        leaderboardTab === 'scenes'
-        ? 'bg-amber-500 text-slate-950 border-amber-500'
-        : darkMode
-        ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-      }`}
-      >
-      Top Scenes ({leaderboardData.ratedScenes.length})
-      </button>
-      <button
-      type="button"
-      onClick={() => setLeaderboardTab('performers')}
-      className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
-        leaderboardTab === 'performers'
-        ? 'bg-amber-500 text-slate-950 border-amber-500'
-        : darkMode
-        ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-      }`}
-      >
-      Top Performers ({leaderboardData.topPerformers.length})
-      </button>
-      </div>
-      </div>
-
-      {leaderboardTab === 'scenes' ? (
-        leaderboardData.ratedScenes.length === 0 ? (
-          <div className={`text-center py-20 rounded-2xl border ${
-            darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
-          }`}>
-          <Star className="w-10 h-10 mx-auto mb-3 text-amber-400 opacity-75" />
-          <p className="text-sm font-semibold">No scenes rated yet</p>
-          <p className="text-xs mt-1">Click the stars on any scene card to build your top-rated rankings.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
-          {leaderboardData.ratedScenes.map(({ item }, index) => (
-            <div key={item.uid} className="relative">
-            <div className="absolute -top-2.5 -left-2.5 z-10 w-7 h-7 rounded-full bg-amber-500 text-slate-950 font-extrabold text-xs flex items-center justify-center shadow-md border-2 border-white">
-            #{index + 1}
-            </div>
-            {renderSceneCard(item)}
-            </div>
-          ))}
-          </div>
-        )
-      ) : leaderboardData.topPerformers.length === 0 ? (
-        <div className={`text-center py-20 rounded-2xl border ${
-          darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
-        }`}>
-        <Trophy className="w-10 h-10 mx-auto mb-3 text-amber-400 opacity-75" />
-        <p className="text-sm font-semibold">No performer scores yet</p>
-        <p className="text-xs mt-1">Rate scenes to automatically rank performers by total stars and average score.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {leaderboardData.topPerformers.map((perf, idx) => (
-          <div
-          key={perf.name}
-          onClick={() => selectPerformer(perf.name)}
-          className={`p-4 rounded-2xl border cursor-pointer transition flex items-center justify-between gap-3 ${
-            darkMode
-            ? 'bg-[#131c2e] border-slate-800 hover:border-amber-500/60'
-            : 'bg-white border-slate-200 hover:border-amber-400 shadow-2xs'
-          }`}
-          >
-          <div className="flex items-center gap-3 min-w-0">
-          <div
-          className={`w-9 h-9 rounded-full font-extrabold text-xs flex items-center justify-center shrink-0 ${
-            idx === 0
-            ? 'bg-amber-500 text-slate-950'
-            : idx === 1
-            ? 'bg-slate-300 text-slate-900'
-            : idx === 2
-            ? 'bg-amber-700 text-white'
-            : darkMode
-            ? 'bg-slate-800 text-slate-300'
-            : 'bg-slate-100 text-slate-700'
-          }`}
-          >
-          #{idx + 1}
-          </div>
-          <div className="min-w-0">
-          <h4 className={`text-sm font-bold truncate ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-          {perf.name}
-          </h4>
-          <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-          {perf.ratedCount} rated &bull; {perf.totalScenes} total scenes
-          </p>
-          </div>
-          </div>
-          <div className="text-right shrink-0">
-          <div className="text-sm font-extrabold text-amber-500 flex items-center justify-end gap-1">
-          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-          <span>{perf.avgRating}</span>
-          </div>
-          <div className={`text-[11px] font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-          {perf.totalPoints} pts
-          </div>
-          </div>
-          </div>
-        ))}
-        </div>
-      )}
-      </div>
-    ) : currentTab === 'watchlist' ? (
-      <div className="space-y-6">
-      <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-      <h3 className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-      <Heart className="w-5 h-5 fill-rose-600 text-rose-600" />
-      <span>Saved Watchlist</span>
-      <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-      ({watchlistItems.length})
-      </span>
-      </h3>
-
-      <div className="flex items-center gap-2 flex-wrap">
-      <input
-      ref={importFileInputRef}
-      type="file"
-      accept=".txt,.json"
-      onChange={handleImportWatchlist}
-      className="hidden"
-      />
-      <button
-      type="button"
-      onClick={() => importFileInputRef.current?.click()}
-      className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
-        darkMode
-        ? 'bg-[#131c2e] hover:bg-slate-800 text-slate-200 border-slate-700'
-        : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
-      }`}
-      >
-      <Upload className="w-3.5 h-3.5 text-amber-500" /> Import
-      </button>
-      <button
-      type="button"
-      onClick={() => exportWatchlist('txt')}
-      className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
-        darkMode
-        ? 'bg-[#131c2e] hover:bg-slate-800 text-slate-200 border-slate-700'
-        : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
-      }`}
-      >
-      <Download className="w-3.5 h-3.5 text-rose-500" /> .TXT
-      </button>
-      <button
-      type="button"
-      onClick={() => exportWatchlist('json')}
-      className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
-        darkMode
-        ? 'bg-[#131c2e] hover:bg-slate-800 text-slate-200 border-slate-700'
-        : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
-      }`}
-      >
-      <Download className="w-3.5 h-3.5 text-indigo-500" /> .JSON
-      </button>
-      </div>
-      </div>
-
-      {watchlistItems.length === 0 ? (
-        <div className={`text-center py-20 rounded-2xl border ${
-          darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
-        }`}>
-        <Heart className="w-10 h-10 mx-auto mb-3 text-rose-500 opacity-75" />
-        <p className="text-sm font-semibold">Your Watchlist is empty</p>
-        <p className="text-xs mt-1">Tap the heart icon on any scene card to save it here.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-        {watchlistItems.map(renderSceneCard)}
-        </div>
-      )}
-      </div>
-    ) : currentTab === 'watchlater' ? (
-      <div className="space-y-6">
-      <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-      <h3 className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-      <Clock className="w-5 h-5 text-sky-500" />
-      <span>Watch Later Queue</span>
-      <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-      ({watchLaterItems.length})
-      </span>
-      </h3>
-      {watchLaterItems.length > 0 && (
-        <button
-        type="button"
-        onClick={() => {
-          setWatchLater([]);
-          showToast('Cleared Watch Later queue');
-        }}
-        className="text-xs font-bold text-rose-500 hover:underline"
-        >
-        Clear Queue
-        </button>
-      )}
-      </div>
-
-      {watchLaterItems.length === 0 ? (
-        <div className={`text-center py-20 rounded-2xl border ${
-          darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
-        }`}>
-        <Clock className="w-10 h-10 mx-auto mb-3 text-sky-500 opacity-75" />
-        <p className="text-sm font-semibold">Watch Later queue is empty</p>
-        <p className="text-xs mt-1">Click the clock icon on any scene card to queue it for later.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-        {watchLaterItems.map(renderSceneCard)}
-        </div>
-      )}
-      </div>
-    ) : (
-      <div className="space-y-6">
-      <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-      <h3 className={`text-lg sm:text-xl font-extrabold uppercase tracking-tight flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-      <span>{currentTab} Archive</span>
-      <span className={`text-xs sm:text-sm font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-      ({studioFilteredItems.length})
-      </span>
-      </h3>
-
-      <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
-      <input
-      type="text"
-      value={studioSearchQuery}
-      onChange={(e) => {
-        setStudioSearchQuery(e.target.value);
-        setStudioVisibleCount(PAGE_BATCH_SIZE);
-      }}
-      placeholder={`Filter ${currentTab}...`}
-      className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none focus:border-rose-500 flex-1 sm:w-44 ${
-        darkMode
-        ? 'bg-[#131c2e] border-slate-700 text-slate-200 placeholder-slate-500'
-        : 'bg-white border-slate-200 text-slate-800'
-      }`}
-      />
-      <select
-      value={studioSort}
-      onChange={(e) => setStudioSort(e.target.value)}
-      className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${
-        darkMode
-        ? 'bg-[#131c2e] border-slate-700 text-slate-200'
-        : 'bg-white border-slate-200 text-slate-800'
-      }`}
-      >
-      <option value="date_desc">Newest First</option>
-      <option value="date_asc">Oldest First</option>
-      <option value="title_asc">Title A–Z</option>
-      </select>
-      <button
-      type="button"
-      onClick={() => setHideWatched(prev => !prev)}
-      className={`px-3 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
-        hideWatched
-        ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-        : darkMode
-        ? 'bg-[#131c2e] text-slate-300 border-slate-700 hover:bg-slate-800'
-        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-      }`}
-      >
-      {hideWatched ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-      <span>{hideWatched ? 'Hiding Seen' : 'Hide Seen'}</span>
-      </button>
-      </div>
-      </div>
-
-      {studioFilteredItems.length === 0 ? (
-        <div className={`text-center py-20 rounded-2xl border ${
-          darkMode ? 'bg-[#131c2e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
-        }`}>
-        <Film className="w-10 h-10 mx-auto mb-3 text-slate-400" />
-        <p className="text-sm font-semibold">No scenes found in this studio filter.</p>
-        </div>
-      ) : (
-        <>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-        {studioFilteredItems.slice(0, studioVisibleCount).map(renderSceneCard)}
-        </div>
-        {studioVisibleCount < studioFilteredItems.length && (
-          <div className="flex justify-center pt-4">
-          <button
-          type="button"
-          onClick={() => setStudioVisibleCount(c => c + PAGE_BATCH_SIZE)}
-          className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${
-            darkMode
-            ? 'bg-[#131c2e] hover:bg-slate-800 text-white border-slate-700'
-            : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-300 shadow-2xs'
-          }`}
-          >
-          <ChevronDown className="w-4 h-4 text-rose-600" />
-          <span>Show More ({studioFilteredItems.length - studioVisibleCount} remaining)</span>
-          </button>
-          </div>
-        )}
-        </>
-      )}
-      </div>
-    )}
-    </div>
-    </main>
-
-    {/* Cloud Sync & Portable Backup Modal */}
-    {syncModalOpen && (
-      <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
-      onClick={() => setSyncModalOpen(false)}
-      >
-      <div
-      className={`border rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl ${
-        darkMode ? 'bg-[#131c2e] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-      }`}
-      onClick={(e) => e.stopPropagation()}
-      >
-      <div className={`flex items-center justify-between border-b pb-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
-      <h3 className="text-base font-extrabold flex items-center gap-2">
-      <Cloud className="w-4 h-4 text-rose-500" />
-      <span>Cross-Device Sync &amp; Backup (No GitHub / No Limits)</span>
-      </h3>
-      <button
-      type="button"
-      onClick={() => setSyncModalOpen(false)}
-      className="text-slate-400 hover:text-slate-200"
-      >
-      <X className="w-4 h-4" />
-      </button>
-      </div>
-
-      {/* Option 1: Live Cloud Room via ntfy.sh (Zero Account / Unlimited) */}
-      <div className={`p-4 rounded-2xl border space-y-3 ${darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-      <div className="flex items-center justify-between gap-2">
-      <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-500">
-      Option 1 &bull; Live Cloud Room (ntfy.sh Relay)
-      </span>
-      <button
-      type="button"
-      onClick={() => {
-        const fresh = generateRandomSyncKey();
-        setSyncRoomDraft(fresh);
-        setSyncRoomKey(fresh);
-        pushStateToCloud(undefined, true);
-      }}
-      className="text-[11px] font-bold text-rose-500 hover:underline"
-      >
-      + Generate Private Room
-      </button>
-      </div>
-      <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-      Free &amp; unlimited with zero signup. Use the same secret Room Key on any device to auto-sync Watchlist, Watch Later, Ratings &amp; Seen history.
-      </p>
-
-      <div className="flex items-center gap-2">
-      <input
-      type="text"
-      value={syncRoomDraft}
-      onChange={(e) => setSyncRoomDraft(sanitizeSyncKey(e.target.value))}
-      placeholder="Enter or generate a secret room key..."
-      className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
-        darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
-      }`}
-      />
-      <button
-      type="button"
-      onClick={() => {
-        const clean = sanitizeSyncKey(syncRoomDraft);
-        setSyncRoomKey(clean);
-        if (clean) {
-          pullStateFromCloud(true, clean);
-        } else {
-          setCloudSyncStatus('local');
-          showToast('Disconnected Cloud Room');
-        }
-      }}
-      className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition shrink-0"
-      >
-      Connect
-      </button>
-      </div>
-
-      {syncRoomKey && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-        <button
-        type="button"
-        onClick={() => {
-          const shareUrl = `${window.location.origin}${window.location.pathname}?sync=${encodeURIComponent(syncRoomKey)}`;
-          copyTextWithFallback(shareUrl, 'roomLink', 'Copied Magic Sync URL!');
-        }}
-        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition ${
-          darkMode ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-        }`}
-        >
-        {copiedFlag === 'roomLink' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Link2 className="w-3.5 h-3.5 text-sky-500" />}
-        <span>Copy Magic URL</span>
-        </button>
-
-        <div className="flex items-center gap-1.5">
-        <button
-        type="button"
-        onClick={() => pullStateFromCloud(true)}
-        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition ${
-          darkMode ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-        }`}
-        >
-        <RefreshCw className="w-3 h-3" /> Pull
-        </button>
-        <button
-        type="button"
-        onClick={() => pushStateToCloud(undefined, true)}
-        className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
-        >
-        Push Now
-        </button>
-        </div>
-        </div>
-      )}
-
-      {lastSyncError && (
-        <p className="text-rose-500 text-[11px] font-semibold break-words">{lastSyncError}</p>
-      )}
-      </div>
-
-      {/* Option 2: Instant Portable Sync Code / Stateless URL */}
-      <div className={`p-4 rounded-2xl border space-y-3 ${darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-      <span className="text-xs font-extrabold uppercase tracking-wider text-sky-500 block">
-      Option 2 &bull; Instant Compressed Sync Code (100% Serverless)
-      </span>
-      <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-      Copy your compressed snapshot code or URL hash and paste it on another device—works offline with zero third-party servers.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-      <button
-      type="button"
-      onClick={() => copyTextWithFallback(compactCodeOutput, 'syncCode', 'Copied compressed Sync Code!')}
-      disabled={!compactCodeOutput}
-      className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
-        darkMode ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-      }`}
-      >
-      {copiedFlag === 'syncCode' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-sky-500" />}
-      <span>Copy Sync Code</span>
-      </button>
-      <button
-      type="button"
-      onClick={() => {
-        const hashUrl = `${window.location.origin}${window.location.pathname}#vxn=${encodeURIComponent(compactCodeOutput)}`;
-        copyTextWithFallback(hashUrl, 'hashLink', 'Copied Serverless Snapshot URL!');
-      }}
-      disabled={!compactCodeOutput}
-      className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
-        darkMode ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-      }`}
-      >
-      {copiedFlag === 'hashLink' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Link2 className="w-3.5 h-3.5 text-indigo-500" />}
-      <span>Copy Snapshot URL</span>
-      </button>
-      </div>
-
-      <div className="flex items-center gap-2 pt-1">
-      <input
-      type="text"
-      value={compactCodeInput}
-      onChange={(e) => setCompactCodeInput(e.target.value)}
-      placeholder="Paste VXN1:... sync code here to restore..."
-      className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-sky-500 ${
-        darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
-      }`}
-      />
-      <button
-      type="button"
-      onClick={async () => {
-        try {
-          const decoded = await decodeCompactSyncCode(compactCodeInput);
-          if (applyParsedSyncState(decoded)) {
-            setCompactCodeInput('');
-            showToast('Applied Sync Code!');
-          }
-        } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Invalid Sync Code');
-        }
-      }}
-      className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-sky-600 hover:bg-sky-700 text-white transition shrink-0"
-      >
-      Apply
-      </button>
-      </div>
-      </div>
-
-      {/* Option 3: Full JSON Backup File */}
-      <div className="flex items-center justify-between gap-2 pt-1">
-      <input
-      ref={fullBackupInputRef}
-      type="file"
-      accept=".json"
-      onChange={handleImportFullBackup}
-      className="hidden"
-      />
-      <button
-      type="button"
-      onClick={() => fullBackupInputRef.current?.click()}
-      className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
-        darkMode ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
-      }`}
-      >
-      <Upload className="w-3.5 h-3.5 text-amber-500" /> Restore .JSON File
-      </button>
-      <button
-      type="button"
-      onClick={exportFullBackupJson}
-      className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
-        darkMode ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
-      }`}
-      >
-      <Download className="w-3.5 h-3.5 text-rose-500" /> Export Full .JSON
-      </button>
-      </div>
-      </div>
-      </div>
-    )}
-
-    {/* Similar Scenes Modal */}
-    {similarModalItem && (
-      <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
-      onClick={() => setSimilarModalItem(null)}
-      >
-      <div
-      className={`border rounded-3xl max-w-4xl w-full max-h-[85vh] overflow-y-auto p-6 space-y-5 shadow-2xl ${
-        darkMode ? 'bg-[#131c2e] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-      }`}
-      onClick={(e) => e.stopPropagation()}
-      >
-      <div className={`flex items-start justify-between border-b pb-4 gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
-      <div>
-      <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-500">
-      Related Titles
-      </span>
-      <h3 className={`text-lg font-extrabold mt-0.5 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-      Similar to {similarModalItem.sceneTitle}
-      </h3>
-      </div>
-      <button
-      type="button"
-      onClick={() => setSimilarModalItem(null)}
-      className={`p-2 rounded-xl transition ${
-        darkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-      }`}
-      >
-      <X className="w-4 h-4" />
-      </button>
-      </div>
-
-      {similarScenes.length === 0 ? (
-        <p className="text-xs font-semibold text-slate-400 py-10 text-center">No closely related scenes found.</p>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {similarScenes.map(renderSceneCard)}
-        </div>
-      )}
-      </div>
-      </div>
-    )}
-
-    {/* Keyboard Shortcuts Guide Modal */}
-    {shortcutsModalOpen && (
-      <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
-      onClick={() => setShortcutsModalOpen(false)}
-      >
-      <div
-      className={`border rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl ${
-        darkMode ? 'bg-[#131c2e] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-      }`}
-      onClick={(e) => e.stopPropagation()}
-      >
-      <div className={`flex items-center justify-between border-b pb-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
-      <h3 className={`text-base font-extrabold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-      <Keyboard className="w-4 h-4 text-rose-600" /> Shortcuts
-      </h3>
-      <button
-      type="button"
-      onClick={() => setShortcutsModalOpen(false)}
-      className="text-slate-400 hover:text-slate-200"
-      >
-      <X className="w-4 h-4" />
-      </button>
-      </div>
-
-      <div className="space-y-2 text-xs">
-      {[
-        { label: 'Focus Search', key: '/' },
-        { label: 'Switch Views (Home, Live, Lucky, Cast, Watchlist)', key: '1 - 5' },
-                            { label: 'Shuffle Lucky Mix', key: 'R' },
-                            { label: 'Toggle Multi-Grid (Live TV)', key: 'M' },
-                            { label: 'Close Modal / Exit Theater', key: 'Esc' },
-                            { label: 'Toggle Shortcuts', key: '?' }
-      ].map(item => (
+      {/* Cloud Sync & Portable Backup Modal */}
+      {syncModalOpen && (
         <div
-        key={item.label}
-        className={`flex items-center justify-between border px-3 py-2 rounded-xl ${
-          darkMode ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200/80'
-        }`}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
+          onClick={() => setSyncModalOpen(false)}
         >
-        <span className={`font-semibold ${darkMode ? 'text-slate-200' : 'text-slate-700'}`}>{item.label}</span>
-        <kbd className={`border px-2 py-0.5 rounded-md font-mono text-[11px] font-bold shadow-2xs ${
-          darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
-        }`}>
-        {item.key}
-        </kbd>
-        </div>
-      ))}
-      </div>
-      </div>
-      </div>
-    )}
-
-    {/* Fullscreen Theater Mode Overlay */}
-    {isTheaterMode && (
-      <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col justify-between">
-      <div className={`absolute top-4 right-4 z-50 flex items-center gap-3 backdrop-blur border px-4 py-2 rounded-2xl shadow-xl ${
-        darkMode ? 'bg-slate-900/95 border-slate-700 text-white' : 'bg-white/95 border-slate-200 text-slate-900'
-      }`}>
-      <span className={`text-xs font-extrabold truncate max-w-xs ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-      {activeLiveChannel ? getChannelDisplayName(activeLiveChannel) : 'Stream'}
-      </span>
-      <button
-      type="button"
-      onClick={() => setIsTheaterMode(false)}
-      className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl transition flex items-center gap-1.5"
-      >
-      <X className="w-3.5 h-3.5" /> Exit Theater
-      </button>
-      </div>
-
-      <div className="w-full h-full flex-grow relative bg-black">
-      {activeLiveChannel && (
-        <iframe
-        src={activeLiveChannel.url}
-        title={getChannelDisplayName(activeLiveChannel)}
-        className="w-full h-full border-0"
-        allowFullScreen
-        allow="autoplay; encrypted-media"
-        />
-      )}
-      </div>
-
-      <div className={`backdrop-blur-md border-t p-3 z-40 ${
-        darkMode ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'
-      }`}>
-      <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-      <span className="text-xs font-extrabold text-red-500 flex items-center gap-1.5 shrink-0">
-      <Radio className="w-3.5 h-3.5 animate-pulse" /> Channels:
-      </span>
-      <div className="flex items-center gap-2 overflow-x-auto py-1 w-full">
-      {filteredLiveChannels.map(ch => {
-        const isActive = activeLiveChannel && activeLiveChannel.id === ch.id;
-        return (
-          <button
-          key={ch.id}
-          type="button"
-          onClick={() => setCurrentLiveChannelIndex(ch.id)}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition border flex items-center gap-1.5 ${
-            isActive
-            ? 'bg-red-600 text-white border-red-600 shadow-2xs'
-            : darkMode
-            ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
-            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-          }`}
+          <div
+            className={`border rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl ${
+              darkMode ? 'bg-[#131c2e] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+            onClick={(e) => e.stopPropagation()}
           >
-          <Tv className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-          <span>{getChannelDisplayName(ch)}</span>
-          </button>
-        );
-      })}
-      </div>
-      </div>
-      </div>
-      </div>
-    )}
+            <div className={`flex items-center justify-between border-b pb-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+              <h3 className="text-base font-extrabold flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-rose-500" />
+                <span>Cross-Device Sync &amp; Backup (No GitHub / No Limits)</span>
+              </h3>
+              <button type="button" onClick={() => setSyncModalOpen(false)} className="text-slate-400 hover:text-slate-200">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-    {/* Toast Notification */}
-    {toastMessage && (
-      <div className="fixed bottom-5 right-4 left-4 sm:left-auto sm:right-6 z-50 px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 border bg-slate-900 text-white border-slate-700">
-      <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-      <span className="text-xs sm:text-sm font-bold">{toastMessage}</span>
-      </div>
-    )}
+            {/* Option 1: Live Cloud Room via ntfy.sh */}
+            <div
+              className={`p-4 rounded-2xl border space-y-3 ${
+                darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-500">
+                  Option 1 &bull; Live Cloud Room (ntfy.sh Relay)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fresh = generateRandomSyncKey();
+                    setSyncRoomDraft(fresh);
+                    setSyncRoomKey(fresh);
+                    pushStateToCloud(undefined, true);
+                  }}
+                  className="text-[11px] font-bold text-rose-500 hover:underline"
+                >
+                  + Generate Private Room
+                </button>
+              </div>
+              <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                Default public token is <span className="font-mono font-semibold">{DEFAULT_PUBLIC_SYNC_TOKEN}</span>. Paste
+                any custom token to switch rooms and continue from there.
+              </p>
 
-    {/* Theme-Aware Footer */}
-    <footer className={`border-t py-6 text-center text-xs font-semibold px-4 flex flex-col sm:flex-row items-center justify-center gap-2 ${
-      darkMode ? 'border-slate-800 bg-[#0b0f19] text-slate-400' : 'border-slate-200 bg-white text-slate-500'
-    }`}>
-    <span>VXN Cinema</span>
-    <span className="hidden sm:inline">&bull;</span>
-    <button
-    type="button"
-    onClick={() => setSyncModalOpen(true)}
-    className="underline decoration-dotted underline-offset-4 hover:opacity-80"
-    >
-    Sync:{' '}
-    <strong className={cloudSyncStatus === 'synced' ? 'text-emerald-500' : 'text-amber-500'}>
-    {cloudSyncStatus === 'synced'
-      ? `Live Room Connected (${syncRoomKey})`
-      : cloudSyncStatus === 'syncing'
-      ? 'Syncing...'
-  : 'Local Only (Click for Free Cross-Device Sync)'}
-  </strong>
-  </button>
-  </footer>
-  </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={syncRoomDraft}
+                  onChange={(e) => setSyncRoomDraft(sanitizeSyncKey(e.target.value))}
+                  placeholder="Enter or generate a secret room key..."
+                  className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
+                    darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = sanitizeSyncKey(syncRoomDraft) || DEFAULT_PUBLIC_SYNC_TOKEN;
+                    setSyncRoomDraft(clean);
+                    setSyncRoomKey(clean);
+                    pullStateFromCloud(true, clean);
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition shrink-0"
+                >
+                  Connect
+                </button>
+              </div>
+
+              {syncRoomKey && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shareUrl = `${window.location.origin}${window.location.pathname}?sync=${encodeURIComponent(syncRoomKey)}`;
+                      copyTextWithFallback(shareUrl, 'roomLink', 'Copied Magic Sync URL!');
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition ${
+                      darkMode
+                        ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+                        : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    {copiedFlag === 'roomLink' ? (
+                      <CheckCheck className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Link2 className="w-3.5 h-3.5 text-sky-500" />
+                    )}
+                    <span>Copy Magic URL</span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => pullStateFromCloud(true)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition ${
+                        darkMode
+                          ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+                          : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                      }`}
+                    >
+                      <RefreshCw className="w-3 h-3" /> Pull
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => pushStateToCloud(undefined, true)}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
+                    >
+                      Push Now
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {lastSyncError && <p className="text-rose-500 text-[11px] font-semibold break-words">{lastSyncError}</p>}
+            </div>
+
+            {/* Option 2: Instant Portable Sync Code / Stateless URL */}
+            <div
+              className={`p-4 rounded-2xl border space-y-3 ${
+                darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <span className="text-xs font-extrabold uppercase tracking-wider text-sky-500 block">
+                Option 2 &bull; Instant Compressed Sync Code (100% Serverless)
+              </span>
+              <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                Copy your compressed snapshot code or URL hash and paste it on another device—works offline with zero
+                third-party servers.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyTextWithFallback(compactCodeOutput, 'syncCode', 'Copied compressed Sync Code!')}
+                  disabled={!compactCodeOutput}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
+                    darkMode
+                      ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+                      : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  {copiedFlag === 'syncCode' ? (
+                    <CheckCheck className="w-3.5 h-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-sky-500" />
+                  )}
+                  <span>Copy Sync Code</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const hashUrl = `${window.location.origin}${window.location.pathname}#vxn=${encodeURIComponent(compactCodeOutput)}`;
+                    copyTextWithFallback(hashUrl, 'hashLink', 'Copied Serverless Snapshot URL!');
+                  }}
+                  disabled={!compactCodeOutput}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
+                    darkMode
+                      ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+                      : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  {copiedFlag === 'hashLink' ? (
+                    <CheckCheck className="w-3.5 h-3.5 text-emerald-500" />
+                  ) : (
+                    <Link2 className="w-3.5 h-3.5 text-indigo-500" />
+                  )}
+                  <span>Copy Snapshot URL</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={compactCodeInput}
+                  onChange={(e) => setCompactCodeInput(e.target.value)}
+                  placeholder="Paste VXN1:... sync code here to restore..."
+                  className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-sky-500 ${
+                    darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const decoded = await decodeCompactSyncCode(compactCodeInput);
+                      if (applyParsedSyncState(decoded)) {
+                        setCompactCodeInput('');
+                        showToast('Applied Sync Code!');
+                      }
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Invalid Sync Code');
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-sky-600 hover:bg-sky-700 text-white transition shrink-0"
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+
+            {/* Option 3: Full JSON Backup File */}
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <input
+                ref={fullBackupInputRef}
+                type="file"
+                accept=".json"
+                onChange={handleImportFullBackup}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fullBackupInputRef.current?.click()}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
+                  darkMode
+                    ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                    : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5 text-amber-500" /> Restore .JSON File
+              </button>
+              <button
+                type="button"
+                onClick={exportFullBackupJson}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
+                  darkMode
+                    ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                    : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5 text-rose-500" /> Export Full .JSON
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Keyboard Shortcuts Guide Modal */}
+      {shortcutsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
+          onClick={() => setShortcutsModalOpen(false)}
+        >
+          <div
+            className={`border rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl ${
+              darkMode ? 'bg-[#131c2e] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={`flex items-center justify-between border-b pb-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+              <h3 className={`text-base font-extrabold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                <Keyboard className="w-4 h-4 text-rose-600" /> Shortcuts
+              </h3>
+              <button type="button" onClick={() => setShortcutsModalOpen(false)} className="text-slate-400 hover:text-slate-200">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              {[
+                { label: 'Focus Search', key: '/' },
+                { label: 'Switch Views (Home, Live, Lucky, Cast, Watchlist)', key: '1 - 5' },
+                { label: 'Shuffle Lucky Mix', key: 'R' },
+                { label: 'Toggle Multi-Grid (Live TV)', key: 'M' },
+                { label: 'Close Modal / Exit Theater', key: 'Esc' },
+                { label: 'Toggle Shortcuts', key: '?' }
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className={`flex items-center justify-between border px-3 py-2 rounded-xl ${
+                    darkMode ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200/80'
+                  }`}
+                >
+                  <span className={`font-semibold ${darkMode ? 'text-slate-200' : 'text-slate-700'}`}>{item.label}</span>
+                  <kbd
+                    className={`border px-2 py-0.5 rounded-md font-mono text-[11px] font-bold shadow-2xs ${
+                      darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    {item.key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Theater Mode Overlay */}
+      {isTheaterMode && (
+        <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col justify-between">
+          <div
+            className={`absolute top-4 right-4 z-50 flex items-center gap-3 backdrop-blur border px-4 py-2 rounded-2xl shadow-xl ${
+              darkMode ? 'bg-slate-900/95 border-slate-700 text-white' : 'bg-white/95 border-slate-200 text-slate-900'
+            }`}
+          >
+            <span className={`text-xs font-extrabold truncate max-w-xs ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+              {activeLiveChannel ? getChannelDisplayName(activeLiveChannel) : 'Stream'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsTheaterMode(false)}
+              className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl transition flex items-center gap-1.5"
+            >
+              <X className="w-3.5 h-3.5" /> Exit Theater
+            </button>
+          </div>
+
+          <div className="w-full h-full flex-grow relative bg-black">
+            {activeLiveChannel && (
+              <iframe
+                src={activeLiveChannel.url}
+                title={getChannelDisplayName(activeLiveChannel)}
+                className="w-full h-full border-0"
+                allowFullScreen
+                allow="autoplay; encrypted-media"
+              />
+            )}
+          </div>
+
+          <div
+            className={`backdrop-blur-md border-t p-3 z-40 ${
+              darkMode ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'
+            }`}
+          >
+            <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+              <span className="text-xs font-extrabold text-red-500 flex items-center gap-1.5 shrink-0">
+                <Radio className="w-3.5 h-3.5 animate-pulse" /> Channels:
+              </span>
+              <div className="flex items-center gap-2 overflow-x-auto py-1 w-full">
+                {filteredLiveChannels.map((ch) => {
+                  const isActive = activeLiveChannel && activeLiveChannel.id === ch.id;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => setCurrentLiveChannelIndex(ch.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition border flex items-center gap-1.5 ${
+                        isActive
+                          ? 'bg-red-600 text-white border-red-600 shadow-2xs'
+                          : darkMode
+                            ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Tv className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                      <span>{getChannelDisplayName(ch)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed bottom-5 right-4 left-4 sm:left-auto sm:right-6 z-50 px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 border bg-slate-900 text-white border-slate-700">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+          <span className="text-xs sm:text-sm font-bold">{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Theme-Aware Footer */}
+      <footer
+        className={`border-t py-6 px-4 text-xs font-semibold ${
+          darkMode ? 'border-slate-800 bg-[#0b0f19] text-slate-400' : 'border-slate-200 bg-white text-slate-500'
+        }`}
+      >
+        <div className="max-w-7xl mx-auto flex flex-col items-center justify-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <span>VXN Cinema</span>
+            <span>&bull;</span>
+            <span>
+              Mode:{' '}
+              <strong
+                className={
+                  syncRoomKey === DOVE_SYNC_TOKEN
+                    ? 'text-emerald-500'
+                    : syncRoomKey === DEFAULT_PUBLIC_SYNC_TOKEN
+                      ? 'text-sky-500'
+                      : syncRoomKey
+                        ? 'text-amber-500'
+                        : 'text-slate-400'
+                }
+              >
+                {syncRoomKey === DOVE_SYNC_TOKEN
+                  ? 'Dove Token Mode'
+                  : syncRoomKey === DEFAULT_PUBLIC_SYNC_TOKEN
+                    ? 'Public Token Mode'
+                    : syncRoomKey
+                      ? 'Custom Token Mode'
+                      : 'Local Mode'}
+              </strong>
+            </span>
+            <span>&bull;</span>
+            <button
+              type="button"
+              onClick={toggleDoveAndPublicToken}
+              className={`p-1.5 rounded-lg transition border ${
+                syncRoomKey === DOVE_SYNC_TOKEN
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : darkMode
+                    ? 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border-slate-700'
+                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+              }`}
+              title={syncRoomKey === DOVE_SYNC_TOKEN ? 'Switch to Public Token' : 'Switch to Private Token'}
+              aria-label={syncRoomKey === DOVE_SYNC_TOKEN ? 'Switch to Public Token' : 'Switch to Private Token'}
+            >
+              <Feather className="w-3.5 h-3.5" />
+            </button>
+            <span>&bull;</span>
+            <button
+              type="button"
+              onClick={() => setSyncModalOpen(true)}
+              className="underline decoration-dotted underline-offset-4 hover:opacity-80"
+            >
+              Sync:{' '}
+              <strong className={cloudSyncStatus === 'synced' ? 'text-emerald-500' : 'text-amber-500'}>
+                {cloudSyncStatus === 'synced'
+                  ? `Live (${syncRoomKey})`
+                  : cloudSyncStatus === 'syncing'
+                    ? 'Syncing...'
+                    : `Room (${syncRoomKey || DEFAULT_PUBLIC_SYNC_TOKEN})`}
+              </strong>
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
   );
 }
 
+/**
+ * Error boundary protecting the application from unexpected rendering errors.
+ */
 class CinemaErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -3233,14 +3575,14 @@ class CinemaErrorBoundary extends React.Component {
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col items-center justify-center p-6 text-center gap-4">
-        <p className="text-sm font-semibold text-slate-300">Unable to display VXN Cinema right now.</p>
-        <button
-        type="button"
-        onClick={() => this.setState({ hasError: false })}
-        className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold"
-        >
-        Reload View
-        </button>
+          <p className="text-sm font-semibold text-slate-300">Unable to display VXN Cinema right now.</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false })}
+            className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold"
+          >
+            Reload View
+          </button>
         </div>
       );
     }
@@ -3251,7 +3593,7 @@ class CinemaErrorBoundary extends React.Component {
 export default function App() {
   return (
     <CinemaErrorBoundary>
-    <CinemaApp />
+      <CinemaApp />
     </CinemaErrorBoundary>
   );
 }
