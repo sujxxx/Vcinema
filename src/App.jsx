@@ -257,7 +257,7 @@ function matchesPowerSearch(item, parsedQuery, ratingScore) {
   }
 
   if (parsedQuery.freeTerms.length > 0) {
-    const fullText = `${item.filename} ${item.link}`.toLowerCase();
+    const fullText = `${item.filename} ${item.link} ${item.galleryLink || ''}`.toLowerCase();
     if (!parsedQuery.freeTerms.every((t) => fullText.includes(t))) {
       return false;
     }
@@ -497,6 +497,7 @@ function buildGalleryUrl(item) {
 
 /**
  * Parses the raw catalog text into scene records and a performer-to-scenes lookup map.
+ * Prioritizes pairing a same-line Pixhost URL with a Filester/other link on the same line.
  */
 function parseCatalogText(rawText) {
   const lines = String(rawText || '')
@@ -513,11 +514,22 @@ function parseCatalogText(rawText) {
     let textPart = line;
 
     if (urlMatches && urlMatches.length > 0) {
-      link = urlMatches[0];
-      const explicitGallery = urlMatches.find((u) => /gallery|photos|pics|thumbs/i.test(u));
-      if (explicitGallery && explicitGallery !== link) {
-        galleryLink = explicitGallery;
+      const pixhostUrl = urlMatches.find((u) => /pixhost\./i.test(u));
+      const filesterUrl = urlMatches.find((u) => /filester|filecrypt/i.test(u));
+      const nonPixhostUrl = urlMatches.find((u) => !/pixhost\./i.test(u));
+
+      if (pixhostUrl && (filesterUrl || nonPixhostUrl)) {
+        link = filesterUrl || nonPixhostUrl;
+        galleryLink = pixhostUrl;
+      } else {
+        link = urlMatches[0];
+        const explicitGallery =
+          pixhostUrl || urlMatches.find((u) => /gallery|photos|pics|thumbs/i.test(u));
+        if (explicitGallery && explicitGallery !== link) {
+          galleryLink = explicitGallery;
+        }
       }
+
       for (const u of urlMatches) {
         textPart = textPart.replace(u, '');
       }
@@ -581,8 +593,8 @@ function parseCatalogText(rawText) {
       }
 
       const itemObj = {
-        uid: `${parsedItems.length}-${link || filename}`,
-        id: link || filename,
+        uid: `${parsedItems.length}-${link || galleryLink || filename}`,
+        id: link || galleryLink || filename,
         filename,
         sceneTitle,
         link,
@@ -871,8 +883,8 @@ function CinemaApp() {
         const msg = isAbort
           ? 'Sync request timed out — keeping local state'
           : err instanceof Error
-          ? err.message
-          : 'Cloud sync failed';
+            ? err.message
+            : 'Cloud sync failed';
         setLastSyncError(msg);
         setCloudSyncStatus('local');
         if (isManual) showToast(msg);
@@ -944,8 +956,8 @@ function CinemaApp() {
         const msg = isAbort
           ? 'Cloud pull timed out — opened cleanly in local mode'
           : err instanceof Error
-          ? err.message
-          : 'Pull failed';
+            ? err.message
+            : 'Pull failed';
         setLastSyncError(msg);
         setCloudSyncStatus('local');
         if (isManual) showToast(msg);
@@ -1434,8 +1446,8 @@ function CinemaApp() {
       ? 'text-emerald-400 hover:text-emerald-300'
       : 'text-emerald-700 hover:text-emerald-800'
     : darkMode
-    ? 'text-rose-400/90 hover:text-rose-300'
-    : 'text-rose-600 hover:text-rose-700';
+      ? 'text-rose-400/90 hover:text-rose-300'
+      : 'text-rose-600 hover:text-rose-700';
   const brandInputFocus = isPrivateTokenActive
     ? 'focus:ring-emerald-500/20 focus:border-emerald-500'
     : 'focus:ring-rose-500/20 focus:border-rose-500';
@@ -1753,8 +1765,8 @@ function CinemaApp() {
               ? 'bg-gradient-to-b from-[#1a243b] to-[#131c2e] border-amber-400/60 shadow-lg shadow-amber-500/10 hover:border-amber-400'
               : 'bg-gradient-to-b from-amber-50/90 to-white border-amber-300 shadow-sm hover:border-amber-400'
             : darkMode
-            ? 'bg-[#131c2e] border-slate-800/80 shadow-lg hover:border-slate-600'
-            : 'bg-white border-slate-200 shadow-sm hover:shadow-md hover:border-slate-300'
+              ? 'bg-[#131c2e] border-slate-800/80 shadow-lg hover:border-slate-600'
+              : 'bg-white border-slate-200 shadow-sm hover:shadow-md hover:border-slate-300'
         }`}
       >
         <div className="p-4 sm:p-5 space-y-2.5 sm:space-y-3">
@@ -1780,8 +1792,8 @@ function CinemaApp() {
                   isWatchLater
                     ? 'text-sky-500'
                     : darkMode
-                    ? 'text-slate-400 hover:text-sky-400'
-                    : 'text-slate-500 hover:text-sky-600'
+                      ? 'text-slate-400 hover:text-sky-400'
+                      : 'text-slate-500 hover:text-sky-600'
                 }`}
                 title={isWatchLater ? 'Remove from Watch Later' : 'Save for Watch Later'}
               >
@@ -1853,12 +1865,12 @@ function CinemaApp() {
                       isSelected
                         ? 'bg-amber-400 text-slate-950 shadow-2xs scale-105 ring-1 ring-amber-300'
                         : isFilled
-                        ? darkMode
-                          ? 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35'
-                          : 'bg-amber-100 text-amber-800 hover:bg-amber-200/80'
-                        : darkMode
-                        ? 'bg-slate-800/90 text-slate-400 hover:bg-slate-700 hover:text-amber-300'
-                        : 'bg-slate-100 text-slate-500 hover:bg-amber-50 hover:text-amber-700'
+                          ? darkMode
+                            ? 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35'
+                            : 'bg-amber-100 text-amber-800 hover:bg-amber-200/80'
+                          : darkMode
+                            ? 'bg-slate-800/90 text-slate-400 hover:bg-slate-700 hover:text-amber-300'
+                            : 'bg-slate-100 text-slate-500 hover:bg-amber-50 hover:text-amber-700'
                     }`}
                     title={`Rate ${scoreVal} out of 10`}
                     aria-pressed={isSelected}
@@ -1873,8 +1885,8 @@ function CinemaApp() {
                 currentRating > 0
                   ? 'bg-amber-400/15 text-amber-500 border border-amber-400/30'
                   : darkMode
-                  ? 'text-slate-500'
-                  : 'text-slate-400'
+                    ? 'text-slate-500'
+                    : 'text-slate-400'
               }`}
             >
               {currentRating > 0 ? `${currentRating}/10` : '—/10'}
@@ -1978,8 +1990,8 @@ function CinemaApp() {
                       isActive
                         ? `${brandPrimaryBg} text-white shadow-2xs`
                         : darkMode
-                        ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
                     {tab.icon}
@@ -2009,8 +2021,8 @@ function CinemaApp() {
                 currentTab === 'watchlater'
                   ? 'bg-sky-600 text-white'
                   : darkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                  : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
+                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                    : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
               }`}
               title="Watch Later"
             >
@@ -2025,8 +2037,8 @@ function CinemaApp() {
                 currentTab === 'watchlist'
                   ? `${brandPrimaryBg} text-white`
                   : darkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                  : `${brandPrimaryBg} ${brandPrimaryHoverBg} text-white`
+                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                    : `${brandPrimaryBg} ${brandPrimaryHoverBg} text-white`
               }`}
               title="Watchlist"
             >
@@ -2080,8 +2092,8 @@ function CinemaApp() {
                   currentTab === tab.id
                     ? `${brandPrimaryBg} text-white`
                     : darkMode
-                    ? 'hover:bg-slate-800/60'
-                    : 'hover:bg-slate-100'
+                      ? 'hover:bg-slate-800/60'
+                      : 'hover:bg-slate-100'
                 }`}
               >
                 {tab.icon}
@@ -2140,8 +2152,8 @@ function CinemaApp() {
                         advancedOpen
                           ? `${brandPrimaryBg} text-white`
                           : darkMode
-                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                          : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+                            ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                            : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
                       }`}
                       title="Toggle Advanced Filters"
                     >
@@ -2236,8 +2248,8 @@ function CinemaApp() {
                               advYear === 'all'
                                 ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
                                 : darkMode
-                                ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
-                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                             }`}
                           >
                             All Eras &bull; {itemsData.length}
@@ -2257,8 +2269,8 @@ function CinemaApp() {
                                   isSelected
                                     ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
                                     : darkMode
-                                    ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
-                                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                      ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                                 }`}
                               >
                                 {year} &bull; {count}
@@ -2279,8 +2291,8 @@ function CinemaApp() {
                                 advMonth === 'all'
                                   ? 'bg-amber-400 text-slate-950 border-amber-400'
                                   : darkMode
-                                  ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
-                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                    ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                               }`}
                             >
                               All {advYear}
@@ -2299,8 +2311,8 @@ function CinemaApp() {
                                     isSelected
                                       ? 'bg-amber-400 text-slate-950 border-amber-400'
                                       : darkMode
-                                      ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
-                                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                        ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                                   }`}
                                 >
                                   {label} &bull; {count}
@@ -2572,8 +2584,8 @@ function CinemaApp() {
                       isMultiStreamMode
                         ? 'bg-red-600 text-white border-red-600'
                         : darkMode
-                        ? 'bg-[#131c2e] text-red-400 border-slate-800 hover:bg-slate-800'
-                        : 'bg-white text-red-700 border-red-200 hover:bg-red-50'
+                          ? 'bg-[#131c2e] text-red-400 border-slate-800 hover:bg-slate-800'
+                          : 'bg-white text-red-700 border-red-200 hover:bg-red-50'
                     }`}
                   >
                     <Grid className="w-3.5 h-3.5" />
@@ -2622,8 +2634,8 @@ function CinemaApp() {
                             activeMultiLayout === layout
                               ? 'bg-red-600 text-white border-red-600'
                               : darkMode
-                              ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                           }`}
                         >
                           {layout} Streams
@@ -2676,8 +2688,8 @@ function CinemaApp() {
                       soloSlotIndex !== null
                         ? 'grid-cols-1'
                         : parseInt(activeMultiLayout, 10) === 3 || parseInt(activeMultiLayout, 10) === 6
-                        ? 'grid-cols-1 md:grid-cols-3'
-                        : 'grid-cols-1 md:grid-cols-2'
+                          ? 'grid-cols-1 md:grid-cols-3'
+                          : 'grid-cols-1 md:grid-cols-2'
                     }`}
                   >
                     {Array.from({ length: parseInt(activeMultiLayout, 10) }).map((_, slotIdx) => {
@@ -2697,8 +2709,8 @@ function CinemaApp() {
                             isSoloed
                               ? 'border-red-500 ring-2 ring-red-500/20'
                               : darkMode
-                              ? 'border-slate-800'
-                              : 'border-slate-200'
+                                ? 'border-slate-800'
+                                : 'border-slate-200'
                           }`}
                         >
                           <div
@@ -2746,8 +2758,8 @@ function CinemaApp() {
                                       isSoloed
                                         ? 'bg-red-600 text-white border-red-600'
                                         : darkMode
-                                        ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
-                                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                          ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                                     }`}
                                     title={isSoloed ? 'Show All Slots' : 'Focus Slot'}
                                   >
@@ -2858,8 +2870,8 @@ function CinemaApp() {
                                 isActive
                                   ? 'bg-red-600 text-white border-red-600 shadow-2xs'
                                   : darkMode
-                                  ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-slate-800'
-                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200/80'
+                                    ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-slate-800'
+                                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200/80'
                               }`}
                             >
                               {isEditing ? (
@@ -2927,8 +2939,8 @@ function CinemaApp() {
                                             ? 'text-amber-200'
                                             : 'text-amber-500'
                                           : isActive
-                                          ? 'text-white/70 hover:text-white'
-                                          : 'text-slate-400 hover:text-slate-700'
+                                            ? 'text-white/70 hover:text-white'
+                                            : 'text-slate-400 hover:text-slate-700'
                                       }`}
                                       title={isPinned ? 'Unpin Channel' : 'Pin Channel'}
                                     >
@@ -3141,8 +3153,8 @@ function CinemaApp() {
                               isSelected
                                 ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold'
                                 : darkMode
-                                ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
-                                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                  ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                             }`}
                           >
                             {coStar} ({count})
@@ -3285,8 +3297,8 @@ function CinemaApp() {
                       leaderboardTab === 'scenes'
                         ? 'bg-amber-500 text-slate-950 border-amber-500'
                         : darkMode
-                        ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
                     Top Scenes ({leaderboardData.ratedScenes.length})
@@ -3298,8 +3310,8 @@ function CinemaApp() {
                       leaderboardTab === 'performers'
                         ? 'bg-amber-500 text-slate-950 border-amber-500'
                         : darkMode
-                        ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
                     Top Performers ({leaderboardData.topPerformers.length})
@@ -3366,12 +3378,12 @@ function CinemaApp() {
                             idx === 0
                               ? 'bg-amber-500 text-slate-950'
                               : idx === 1
-                              ? 'bg-slate-300 text-slate-900'
-                              : idx === 2
-                              ? 'bg-amber-700 text-white'
-                              : darkMode
-                              ? 'bg-slate-800 text-slate-300'
-                              : 'bg-slate-100 text-slate-700'
+                                ? 'bg-slate-300 text-slate-900'
+                                : idx === 2
+                                  ? 'bg-amber-700 text-white'
+                                  : darkMode
+                                    ? 'bg-slate-800 text-slate-300'
+                                    : 'bg-slate-100 text-slate-700'
                           }`}
                         >
                           #{idx + 1}
@@ -3581,8 +3593,8 @@ function CinemaApp() {
                         activeStudioDiceScenes.length > 0
                           ? 'bg-amber-400 text-slate-950 border-amber-500 hover:bg-amber-500'
                           : darkMode
-                          ? 'bg-[#131c2e] text-amber-400 border-slate-700 hover:bg-slate-800'
-                          : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                            ? 'bg-[#131c2e] text-amber-400 border-slate-700 hover:bg-slate-800'
+                            : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
                       }`}
                       title={`Roll random ${currentTab.toUpperCase()} scenes`}
                       aria-label={`Roll random ${currentTab} scenes`}
@@ -3638,8 +3650,8 @@ function CinemaApp() {
                         studioYearFilter === 'all'
                           ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
                           : darkMode
-                          ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                            ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
                       All Years
@@ -3659,8 +3671,8 @@ function CinemaApp() {
                             isSelected
                               ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
                               : darkMode
-                              ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                           }`}
                         >
                           {year} &bull; {count}
@@ -3681,8 +3693,8 @@ function CinemaApp() {
                           studioMonthFilter === 'all'
                             ? 'bg-amber-400 text-slate-950 border-amber-400'
                             : darkMode
-                            ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                              ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
                         All {studioYearFilter}
@@ -3701,8 +3713,8 @@ function CinemaApp() {
                               isSelected
                                 ? 'bg-amber-400 text-slate-950 border-amber-400'
                                 : darkMode
-                                ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
-                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                  ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                             }`}
                           >
                             {label} &bull; {count}
@@ -4202,8 +4214,8 @@ function CinemaApp() {
                         isActive
                           ? 'bg-red-600 text-white border-red-600 shadow-2xs'
                           : darkMode
-                          ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
                       <Tv className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-400'}`} />
@@ -4244,8 +4256,8 @@ function CinemaApp() {
                   ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40'
                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
                 : darkMode
-                ? 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-slate-700'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                  ? 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-slate-700'
+                  : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
             }`}
             aria-label="Switch sync token"
           >
