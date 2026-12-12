@@ -45,7 +45,9 @@ import {
   CheckCheck,
   Images,
   Sparkles,
-  Feather
+  Feather,
+  Lock,
+  Unlock
 } from 'lucide-react';
 
 // --- Global Configuration ---
@@ -57,6 +59,7 @@ const NTFY_SYNC_BASE = 'https://ntfy.sh';
 const STUDIO_IDS = ['vixen', 'tushy', 'tushyraw', 'blacked', 'blackedraw'];
 const DEFAULT_PUBLIC_SYNC_TOKEN = 'tk_c2ovhx3d12xggpvtrerglygk7ba2t';
 const DOVE_SYNC_TOKEN = 'tk_2bb3fbj3zs9rc0ifav8yn99kjeot1';
+const PUBLIC_UNLOCK_PASSCODE = '300486';
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const CLOUD_FETCH_TIMEOUT_MS = 4000;
 
@@ -669,6 +672,11 @@ function CinemaApp() {
     return resolvedKey;
   });
 
+  // Public token removal lock state (unlocked only when password 300486 is entered).
+  const [isPublicListsUnlocked, setIsPublicListsUnlocked] = useState(false);
+  const [footerDotOpen, setFooterDotOpen] = useState(false);
+  const [footerPasscodeInput, setFooterPasscodeInput] = useState('');
+
   const [syncRoomDraft, setSyncRoomDraft] = useState(() => syncRoomKey);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [compactCodeOutput, setCompactCodeOutput] = useState('');
@@ -751,6 +759,9 @@ function CinemaApp() {
   const hasHydratedCloudRef = useRef(false);
   const lastPushedSnapshotRef = useRef('');
   const initialMountHandledRef = useRef(false);
+
+  const isPublicTokenMode = syncRoomKey === DEFAULT_PUBLIC_SYNC_TOKEN;
+  const isPublicRemovalLocked = isPublicTokenMode && !isPublicListsUnlocked;
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
@@ -883,8 +894,8 @@ function CinemaApp() {
         const msg = isAbort
           ? 'Sync request timed out — keeping local state'
           : err instanceof Error
-            ? err.message
-            : 'Cloud sync failed';
+          ? err.message
+          : 'Cloud sync failed';
         setLastSyncError(msg);
         setCloudSyncStatus('local');
         if (isManual) showToast(msg);
@@ -956,8 +967,8 @@ function CinemaApp() {
         const msg = isAbort
           ? 'Cloud pull timed out — opened cleanly in local mode'
           : err instanceof Error
-            ? err.message
-            : 'Pull failed';
+          ? err.message
+          : 'Pull failed';
         setLastSyncError(msg);
         setCloudSyncStatus('local');
         if (isManual) showToast(msg);
@@ -976,8 +987,25 @@ function CinemaApp() {
     const nextToken = sanitizeSyncKey(isUsingDove ? DEFAULT_PUBLIC_SYNC_TOKEN : DOVE_SYNC_TOKEN);
     setSyncRoomDraft(nextToken);
     setSyncRoomKey(nextToken);
+    setIsPublicListsUnlocked(false);
+    setFooterDotOpen(false);
+    setFooterPasscodeInput('');
     pullStateFromCloud(false, nextToken);
   }, [syncRoomKey, pullStateFromCloud]);
+
+  // Handles passcode verification in the footer faint dot trigger for public token removal unlock.
+  const handleFooterPasscodeChange = useCallback(
+    (rawVal) => {
+      setFooterPasscodeInput(rawVal);
+      if (rawVal.trim() === PUBLIC_UNLOCK_PASSCODE) {
+        setIsPublicListsUnlocked(true);
+        setFooterDotOpen(false);
+        setFooterPasscodeInput('');
+        showToast('Watchlist & Watch Later removal unlocked');
+      }
+    },
+    [showToast]
+  );
 
   // Initial non-blocking hydration: supports #vxn= hash snapshots on load and pulls default sync room.
   useEffect(() => {
@@ -1174,25 +1202,41 @@ function CinemaApp() {
   const toggleFavorite = useCallback(
     (link) => {
       if (!link) return;
+      const exists = favorites.includes(link);
+      if (exists && isPublicRemovalLocked) {
+        showToast('Watchlist removal is locked in public mode');
+        return;
+      }
       setFavorites((prev) => {
-        const exists = prev.includes(link);
-        showToast(exists ? 'Removed from Watchlist' : 'Added to Watchlist');
-        return exists ? prev.filter((l) => l !== link) : [link, ...prev];
+        const currentlyExists = prev.includes(link);
+        if (currentlyExists && isPublicRemovalLocked) {
+          return prev;
+        }
+        showToast(currentlyExists ? 'Removed from Watchlist' : 'Added to Watchlist');
+        return currentlyExists ? prev.filter((l) => l !== link) : [link, ...prev];
       });
     },
-    [showToast]
+    [favorites, isPublicRemovalLocked, showToast]
   );
 
   const toggleWatchLater = useCallback(
     (link) => {
       if (!link) return;
+      const exists = watchLater.includes(link);
+      if (exists && isPublicRemovalLocked) {
+        showToast('Watch Later removal is locked in public mode');
+        return;
+      }
       setWatchLater((prev) => {
-        const exists = prev.includes(link);
-        showToast(exists ? 'Removed from Watch Later' : 'Added to Watch Later');
-        return exists ? prev.filter((l) => l !== link) : [link, ...prev];
+        const currentlyExists = prev.includes(link);
+        if (currentlyExists && isPublicRemovalLocked) {
+          return prev;
+        }
+        showToast(currentlyExists ? 'Removed from Watch Later' : 'Added to Watch Later');
+        return currentlyExists ? prev.filter((l) => l !== link) : [link, ...prev];
       });
     },
-    [showToast]
+    [watchLater, isPublicRemovalLocked, showToast]
   );
 
   const rateScene = useCallback(
@@ -1392,6 +1436,7 @@ function CinemaApp() {
       if (e.key === 'Escape') {
         if (shortcutsModalOpen) setShortcutsModalOpen(false);
         else if (syncModalOpen) setSyncModalOpen(false);
+        else if (footerDotOpen) setFooterDotOpen(false);
         else if (isTheaterMode) setIsTheaterMode(false);
         return;
       }
@@ -1429,7 +1474,7 @@ function CinemaApp() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [shortcutsModalOpen, syncModalOpen, isTheaterMode, currentTab, switchTab]);
+  }, [shortcutsModalOpen, syncModalOpen, footerDotOpen, isTheaterMode, currentTab, switchTab]);
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
   const isPrivateTokenActive = syncRoomKey === DOVE_SYNC_TOKEN;
@@ -1446,8 +1491,8 @@ function CinemaApp() {
       ? 'text-emerald-400 hover:text-emerald-300'
       : 'text-emerald-700 hover:text-emerald-800'
     : darkMode
-      ? 'text-rose-400/90 hover:text-rose-300'
-      : 'text-rose-600 hover:text-rose-700';
+    ? 'text-rose-400/90 hover:text-rose-300'
+    : 'text-rose-600 hover:text-rose-700';
   const brandInputFocus = isPrivateTokenActive
     ? 'focus:ring-emerald-500/20 focus:border-emerald-500'
     : 'focus:ring-rose-500/20 focus:border-rose-500';
@@ -1753,6 +1798,8 @@ function CinemaApp() {
     const currentRating = sceneRatings[ratingKey] || 0;
     const isFav = favorites.includes(item.link);
     const isWatchLater = watchLater.includes(item.link);
+    const isWatchLaterLocked = isWatchLater && isPublicRemovalLocked;
+    const isFavLocked = isFav && isPublicRemovalLocked;
     const badgeInfo = STUDIO_ACCENTS[item.studio] || STUDIO_ACCENTS.home;
     const galleryHref = item.galleryLink || buildGalleryUrl(item);
 
@@ -1765,8 +1812,8 @@ function CinemaApp() {
               ? 'bg-gradient-to-b from-[#1a243b] to-[#131c2e] border-amber-400/60 shadow-lg shadow-amber-500/10 hover:border-amber-400'
               : 'bg-gradient-to-b from-amber-50/90 to-white border-amber-300 shadow-sm hover:border-amber-400'
             : darkMode
-              ? 'bg-[#131c2e] border-slate-800/80 shadow-lg hover:border-slate-600'
-              : 'bg-white border-slate-200 shadow-sm hover:shadow-md hover:border-slate-300'
+            ? 'bg-[#131c2e] border-slate-800/80 shadow-lg hover:border-slate-600'
+            : 'bg-white border-slate-200 shadow-sm hover:shadow-md hover:border-slate-300'
         }`}
       >
         <div className="p-4 sm:p-5 space-y-2.5 sm:space-y-3">
@@ -1788,26 +1835,48 @@ function CinemaApp() {
               <button
                 type="button"
                 onClick={() => toggleWatchLater(item.link)}
-                className={`transition p-1 ${
-                  isWatchLater
+                aria-disabled={isWatchLaterLocked}
+                className={`transition p-1 relative flex items-center gap-0.5 ${
+                  isWatchLaterLocked
+                    ? 'text-sky-500/80 cursor-not-allowed opacity-85'
+                    : isWatchLater
                     ? 'text-sky-500'
                     : darkMode
-                      ? 'text-slate-400 hover:text-sky-400'
-                      : 'text-slate-500 hover:text-sky-600'
+                    ? 'text-slate-400 hover:text-sky-400'
+                    : 'text-slate-500 hover:text-sky-600'
                 }`}
-                title={isWatchLater ? 'Remove from Watch Later' : 'Save for Watch Later'}
+                title={
+                  isWatchLaterLocked
+                    ? 'Locked in Watch Later (public mode)'
+                    : isWatchLater
+                    ? 'Remove from Watch Later'
+                    : 'Save for Watch Later'
+                }
               >
                 <Clock className={`w-4 h-4 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
+                {isWatchLaterLocked && <Lock className="w-2.5 h-2.5 text-amber-500" />}
               </button>
               <button
                 type="button"
                 onClick={() => toggleFavorite(item.link)}
-                className={`transition p-1 ${
-                  darkMode ? 'text-slate-400 hover:text-rose-500' : 'text-slate-500 hover:text-rose-600'
+                aria-disabled={isFavLocked}
+                className={`transition p-1 relative flex items-center gap-0.5 ${
+                  isFavLocked
+                    ? 'text-rose-500/80 cursor-not-allowed opacity-85'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-rose-500'
+                    : 'text-slate-500 hover:text-rose-600'
                 }`}
-                title={isFav ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                title={
+                  isFavLocked
+                    ? 'Locked in Watchlist (public mode)'
+                    : isFav
+                    ? 'Remove from Watchlist'
+                    : 'Add to Watchlist'
+                }
               >
                 <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
+                {isFavLocked && <Lock className="w-2.5 h-2.5 text-amber-500" />}
               </button>
             </div>
           </div>
@@ -1865,12 +1934,12 @@ function CinemaApp() {
                       isSelected
                         ? 'bg-amber-400 text-slate-950 shadow-2xs scale-105 ring-1 ring-amber-300'
                         : isFilled
-                          ? darkMode
-                            ? 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35'
-                            : 'bg-amber-100 text-amber-800 hover:bg-amber-200/80'
-                          : darkMode
-                            ? 'bg-slate-800/90 text-slate-400 hover:bg-slate-700 hover:text-amber-300'
-                            : 'bg-slate-100 text-slate-500 hover:bg-amber-50 hover:text-amber-700'
+                        ? darkMode
+                          ? 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35'
+                          : 'bg-amber-100 text-amber-800 hover:bg-amber-200/80'
+                        : darkMode
+                        ? 'bg-slate-800/90 text-slate-400 hover:bg-slate-700 hover:text-amber-300'
+                        : 'bg-slate-100 text-slate-500 hover:bg-amber-50 hover:text-amber-700'
                     }`}
                     title={`Rate ${scoreVal} out of 10`}
                     aria-pressed={isSelected}
@@ -1885,8 +1954,8 @@ function CinemaApp() {
                 currentRating > 0
                   ? 'bg-amber-400/15 text-amber-500 border border-amber-400/30'
                   : darkMode
-                    ? 'text-slate-500'
-                    : 'text-slate-400'
+                  ? 'text-slate-500'
+                  : 'text-slate-400'
               }`}
             >
               {currentRating > 0 ? `${currentRating}/10` : '—/10'}
@@ -1990,8 +2059,8 @@ function CinemaApp() {
                       isActive
                         ? `${brandPrimaryBg} text-white shadow-2xs`
                         : darkMode
-                          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
                     {tab.icon}
@@ -2021,8 +2090,8 @@ function CinemaApp() {
                 currentTab === 'watchlater'
                   ? 'bg-sky-600 text-white'
                   : darkMode
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                    : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                  : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
               }`}
               title="Watch Later"
             >
@@ -2037,8 +2106,8 @@ function CinemaApp() {
                 currentTab === 'watchlist'
                   ? `${brandPrimaryBg} text-white`
                   : darkMode
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                    : `${brandPrimaryBg} ${brandPrimaryHoverBg} text-white`
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                  : `${brandPrimaryBg} ${brandPrimaryHoverBg} text-white`
               }`}
               title="Watchlist"
             >
@@ -2092,8 +2161,8 @@ function CinemaApp() {
                   currentTab === tab.id
                     ? `${brandPrimaryBg} text-white`
                     : darkMode
-                      ? 'hover:bg-slate-800/60'
-                      : 'hover:bg-slate-100'
+                    ? 'hover:bg-slate-800/60'
+                    : 'hover:bg-slate-100'
                 }`}
               >
                 {tab.icon}
@@ -2152,8 +2221,8 @@ function CinemaApp() {
                         advancedOpen
                           ? `${brandPrimaryBg} text-white`
                           : darkMode
-                            ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                            : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                          : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
                       }`}
                       title="Toggle Advanced Filters"
                     >
@@ -2248,8 +2317,8 @@ function CinemaApp() {
                               advYear === 'all'
                                 ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
                                 : darkMode
-                                  ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
-                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                             }`}
                           >
                             All Eras &bull; {itemsData.length}
@@ -2269,8 +2338,8 @@ function CinemaApp() {
                                   isSelected
                                     ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
                                     : darkMode
-                                      ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
-                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                    ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                                 }`}
                               >
                                 {year} &bull; {count}
@@ -2291,8 +2360,8 @@ function CinemaApp() {
                                 advMonth === 'all'
                                   ? 'bg-amber-400 text-slate-950 border-amber-400'
                                   : darkMode
-                                    ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
-                                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                  ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                               }`}
                             >
                               All {advYear}
@@ -2311,8 +2380,8 @@ function CinemaApp() {
                                     isSelected
                                       ? 'bg-amber-400 text-slate-950 border-amber-400'
                                       : darkMode
-                                        ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
-                                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                      ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                                   }`}
                                 >
                                   {label} &bull; {count}
@@ -2584,8 +2653,8 @@ function CinemaApp() {
                       isMultiStreamMode
                         ? 'bg-red-600 text-white border-red-600'
                         : darkMode
-                          ? 'bg-[#131c2e] text-red-400 border-slate-800 hover:bg-slate-800'
-                          : 'bg-white text-red-700 border-red-200 hover:bg-red-50'
+                        ? 'bg-[#131c2e] text-red-400 border-slate-800 hover:bg-slate-800'
+                        : 'bg-white text-red-700 border-red-200 hover:bg-red-50'
                     }`}
                   >
                     <Grid className="w-3.5 h-3.5" />
@@ -2634,8 +2703,8 @@ function CinemaApp() {
                             activeMultiLayout === layout
                               ? 'bg-red-600 text-white border-red-600'
                               : darkMode
-                                ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                           }`}
                         >
                           {layout} Streams
@@ -2688,8 +2757,8 @@ function CinemaApp() {
                       soloSlotIndex !== null
                         ? 'grid-cols-1'
                         : parseInt(activeMultiLayout, 10) === 3 || parseInt(activeMultiLayout, 10) === 6
-                          ? 'grid-cols-1 md:grid-cols-3'
-                          : 'grid-cols-1 md:grid-cols-2'
+                        ? 'grid-cols-1 md:grid-cols-3'
+                        : 'grid-cols-1 md:grid-cols-2'
                     }`}
                   >
                     {Array.from({ length: parseInt(activeMultiLayout, 10) }).map((_, slotIdx) => {
@@ -2709,8 +2778,8 @@ function CinemaApp() {
                             isSoloed
                               ? 'border-red-500 ring-2 ring-red-500/20'
                               : darkMode
-                                ? 'border-slate-800'
-                                : 'border-slate-200'
+                              ? 'border-slate-800'
+                              : 'border-slate-200'
                           }`}
                         >
                           <div
@@ -2758,8 +2827,8 @@ function CinemaApp() {
                                       isSoloed
                                         ? 'bg-red-600 text-white border-red-600'
                                         : darkMode
-                                          ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
-                                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                        ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                                     }`}
                                     title={isSoloed ? 'Show All Slots' : 'Focus Slot'}
                                   >
@@ -2870,8 +2939,8 @@ function CinemaApp() {
                                 isActive
                                   ? 'bg-red-600 text-white border-red-600 shadow-2xs'
                                   : darkMode
-                                    ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-slate-800'
-                                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200/80'
+                                  ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-slate-800'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200/80'
                               }`}
                             >
                               {isEditing ? (
@@ -2939,8 +3008,8 @@ function CinemaApp() {
                                             ? 'text-amber-200'
                                             : 'text-amber-500'
                                           : isActive
-                                            ? 'text-white/70 hover:text-white'
-                                            : 'text-slate-400 hover:text-slate-700'
+                                          ? 'text-white/70 hover:text-white'
+                                          : 'text-slate-400 hover:text-slate-700'
                                       }`}
                                       title={isPinned ? 'Unpin Channel' : 'Pin Channel'}
                                     >
@@ -3153,8 +3222,8 @@ function CinemaApp() {
                               isSelected
                                 ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold'
                                 : darkMode
-                                  ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
-                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+                                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                             }`}
                           >
                             {coStar} ({count})
@@ -3297,8 +3366,8 @@ function CinemaApp() {
                       leaderboardTab === 'scenes'
                         ? 'bg-amber-500 text-slate-950 border-amber-500'
                         : darkMode
-                          ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
                     Top Scenes ({leaderboardData.ratedScenes.length})
@@ -3310,8 +3379,8 @@ function CinemaApp() {
                       leaderboardTab === 'performers'
                         ? 'bg-amber-500 text-slate-950 border-amber-500'
                         : darkMode
-                          ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
                     Top Performers ({leaderboardData.topPerformers.length})
@@ -3378,12 +3447,12 @@ function CinemaApp() {
                             idx === 0
                               ? 'bg-amber-500 text-slate-950'
                               : idx === 1
-                                ? 'bg-slate-300 text-slate-900'
-                                : idx === 2
-                                  ? 'bg-amber-700 text-white'
-                                  : darkMode
-                                    ? 'bg-slate-800 text-slate-300'
-                                    : 'bg-slate-100 text-slate-700'
+                              ? 'bg-slate-300 text-slate-900'
+                              : idx === 2
+                              ? 'bg-amber-700 text-white'
+                              : darkMode
+                              ? 'bg-slate-800 text-slate-300'
+                              : 'bg-slate-100 text-slate-700'
                           }`}
                         >
                           #{idx + 1}
@@ -3515,31 +3584,67 @@ function CinemaApp() {
                   darkMode ? 'border-slate-800' : 'border-slate-200'
                 }`}
               >
-                <h3
-                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${
-                    darkMode ? 'text-white' : 'text-slate-900'
-                  }`}
-                >
-                  <Clock className="w-5 h-5 text-sky-500" />
-                  <span>Watch Later Queue</span>
-                  <span
-                    className={`text-xs sm:text-sm font-semibold ${
-                      darkMode ? 'text-slate-400' : 'text-slate-500'
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h3
+                    className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${
+                      darkMode ? 'text-white' : 'text-slate-900'
                     }`}
                   >
-                    ({watchLaterItems.length})
-                  </span>
-                </h3>
+                    <Clock className="w-5 h-5 text-sky-500" />
+                    <span>Watch Later Queue</span>
+                    <span
+                      className={`text-xs sm:text-sm font-semibold ${
+                        darkMode ? 'text-slate-400' : 'text-slate-500'
+                      }`}
+                    >
+                      ({watchLaterItems.length})
+                    </span>
+                  </h3>
+                  {isPublicTokenMode && (
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1 ${
+                        isPublicRemovalLocked
+                          ? darkMode
+                            ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                          : darkMode
+                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      }`}
+                    >
+                      {isPublicRemovalLocked ? (
+                        <>
+                          <Lock className="w-3 h-3" /> Removal Locked
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="w-3 h-3" /> Removal Unlocked
+                        </>
+                      )}
+                    </span>
+                  )}
+                </div>
+
                 {watchLaterItems.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
+                      if (isPublicRemovalLocked) {
+                        showToast('Watch Later removal is locked in public mode');
+                        return;
+                      }
                       setWatchLater([]);
                       showToast('Cleared Watch Later queue');
                     }}
-                    className="text-xs font-bold text-rose-500 hover:underline"
+                    aria-disabled={isPublicRemovalLocked}
+                    className={`text-xs font-bold flex items-center gap-1 ${
+                      isPublicRemovalLocked
+                        ? 'text-slate-400 cursor-not-allowed'
+                        : 'text-rose-500 hover:underline'
+                    }`}
                   >
-                    Clear Queue
+                    {isPublicRemovalLocked && <Lock className="w-3 h-3 text-amber-500" />}
+                    <span>Clear Queue</span>
                   </button>
                 )}
               </div>
@@ -3593,8 +3698,8 @@ function CinemaApp() {
                         activeStudioDiceScenes.length > 0
                           ? 'bg-amber-400 text-slate-950 border-amber-500 hover:bg-amber-500'
                           : darkMode
-                            ? 'bg-[#131c2e] text-amber-400 border-slate-700 hover:bg-slate-800'
-                            : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                          ? 'bg-[#131c2e] text-amber-400 border-slate-700 hover:bg-slate-800'
+                          : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
                       }`}
                       title={`Roll random ${currentTab.toUpperCase()} scenes`}
                       aria-label={`Roll random ${currentTab} scenes`}
@@ -3650,8 +3755,8 @@ function CinemaApp() {
                         studioYearFilter === 'all'
                           ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
                           : darkMode
-                            ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
                       All Years
@@ -3671,8 +3776,8 @@ function CinemaApp() {
                             isSelected
                               ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
                               : darkMode
-                                ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                           }`}
                         >
                           {year} &bull; {count}
@@ -3693,8 +3798,8 @@ function CinemaApp() {
                           studioMonthFilter === 'all'
                             ? 'bg-amber-400 text-slate-950 border-amber-400'
                             : darkMode
-                              ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
-                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
                         All {studioYearFilter}
@@ -3713,8 +3818,8 @@ function CinemaApp() {
                               isSelected
                                 ? 'bg-amber-400 text-slate-950 border-amber-400'
                                 : darkMode
-                                  ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
-                                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                             }`}
                           >
                             {label} &bull; {count}
@@ -4214,8 +4319,8 @@ function CinemaApp() {
                         isActive
                           ? 'bg-red-600 text-white border-red-600 shadow-2xs'
                           : darkMode
-                            ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
                       <Tv className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-400'}`} />
@@ -4256,8 +4361,8 @@ function CinemaApp() {
                   ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40'
                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
                 : darkMode
-                  ? 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-slate-700'
-                  : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                ? 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-slate-700'
+                : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
             }`}
             aria-label="Switch sync token"
           >
@@ -4273,6 +4378,65 @@ function CinemaApp() {
             <span>VXN Gallery</span>
             <ExternalLink className="w-3 h-3 opacity-85" />
           </a>
+
+          {/* Subtle Fainting Dot Unlock Trigger (Public Token Mode Only) */}
+          {isPublicTokenMode && (
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isPublicListsUnlocked) {
+                    setIsPublicListsUnlocked(false);
+                    setFooterDotOpen(false);
+                    showToast('Watchlist & Watch Later removal re-locked');
+                  } else {
+                    setFooterDotOpen((prev) => !prev);
+                  }
+                }}
+                className="p-1.5 rounded-full group focus:outline-none"
+                aria-label="Admin dot"
+              >
+                <span
+                  className={`block w-1.5 h-1.5 rounded-full transition-all duration-500 ${
+                    isPublicListsUnlocked
+                      ? 'bg-emerald-500/60 scale-125'
+                      : darkMode
+                      ? 'bg-slate-700/45 group-hover:bg-slate-500/70 animate-pulse'
+                      : 'bg-slate-300/60 group-hover:bg-slate-400/80 animate-pulse'
+                  }`}
+                />
+              </button>
+
+              {footerDotOpen && !isPublicListsUnlocked && (
+                <input
+                  type="password"
+                  value={footerPasscodeInput}
+                  onChange={(e) => handleFooterPasscodeChange(e.target.value)}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData?.getData('text') || '';
+                    if (pasted) {
+                      e.preventDefault();
+                      handleFooterPasscodeChange(pasted);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setFooterDotOpen(false);
+                      setFooterPasscodeInput('');
+                    }
+                  }}
+                  autoFocus
+                  placeholder="••••••"
+                  aria-label="Passcode"
+                  className={`w-20 px-2 py-0.5 rounded-md border text-[11px] font-mono tracking-widest focus:outline-none ${
+                    darkMode
+                      ? 'bg-slate-900/90 border-slate-700/80 text-slate-200 placeholder-slate-600'
+                      : 'bg-slate-50 border-slate-200 text-slate-800 placeholder-slate-400'
+                  }`}
+                />
+              )}
+            </div>
+          )}
         </div>
       </footer>
     </div>
