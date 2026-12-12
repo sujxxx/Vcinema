@@ -58,6 +58,116 @@ const NTFY_SYNC_BASE = 'https://ntfy.sh';
 const STUDIO_IDS = ['vixen', 'tushy', 'tushyraw', 'blacked', 'blackedraw'];
 const DEFAULT_PUBLIC_SYNC_TOKEN = 'tk_c2ovhx3d12xggpvtrerglygk7ba2t';
 const DOVE_SYNC_TOKEN = 'tk_2bb3fbj3zs9rc0ifav8yn99kjeot1';
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Parses power-user search tokens (-studio:, studio:, rating:>8, unrated:true, solo:true, -performer:)
+ * alongside free-text keywords.
+ */
+function parsePowerSearchQuery(rawQuery) {
+  const tokens = String(rawQuery || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const parsed = {
+    includeStudios: [],
+    excludeStudios: [],
+    includePerformers: [],
+    excludePerformers: [],
+    ratingFilter: null,
+    unratedOnly: false,
+    ratedOnly: false,
+    soloOnly: false,
+    collabOnly: false,
+    freeTerms: []
+  };
+
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+
+    if (lower.startsWith('-studio:')) {
+      const val = lower.slice(8).trim();
+      if (val) parsed.excludeStudios.push(val);
+    } else if (lower.startsWith('studio:')) {
+      const val = lower.slice(7).trim();
+      if (val) parsed.includeStudios.push(val);
+    } else if (lower.startsWith('-performer:') || lower.startsWith('-cast:')) {
+      const val = lower.replace(/^-(performer|cast):/, '').replace(/_/g, ' ').trim();
+      if (val) parsed.excludePerformers.push(val);
+    } else if (lower.startsWith('performer:') || lower.startsWith('cast:')) {
+      const val = lower.replace(/^(performer|cast):/, '').replace(/_/g, ' ').trim();
+      if (val) parsed.includePerformers.push(val);
+    } else if (lower === 'unrated:true' || lower === 'unrated:1') {
+      parsed.unratedOnly = true;
+    } else if (lower === 'unrated:false' || lower === 'rated:true') {
+      parsed.ratedOnly = true;
+    } else if (lower === 'solo:true' || lower === 'solo:1') {
+      parsed.soloOnly = true;
+    } else if (lower === 'solo:false') {
+      parsed.collabOnly = true;
+    } else if (lower.startsWith('rating:')) {
+      const expr = lower.slice(7).trim();
+      const match = expr.match(/^(>=|<=|>|<|=)?(\d+(?:\.\d+)?)$/);
+      if (match) {
+        parsed.ratingFilter = {
+          op: match[1] || '=',
+          val: parseFloat(match[2])
+        };
+      } else {
+        parsed.freeTerms.push(lower);
+      }
+    } else {
+      parsed.freeTerms.push(lower);
+    }
+  }
+
+  return parsed;
+}
+
+/**
+ * Evaluates a parsed power-search query against a scene item and its numeric rating.
+ */
+function matchesPowerSearch(item, parsedQuery, ratingScore) {
+  if (parsedQuery.includeStudios.length > 0 && !parsedQuery.includeStudios.includes(item.studio)) {
+    return false;
+  }
+  if (parsedQuery.excludeStudios.includes(item.studio)) {
+    return false;
+  }
+
+  const lowerPerfs = item.performers.map((p) => p.toLowerCase());
+  for (const incPerf of parsedQuery.includePerformers) {
+    if (!lowerPerfs.some((p) => p.includes(incPerf))) return false;
+  }
+  for (const excPerf of parsedQuery.excludePerformers) {
+    if (lowerPerfs.some((p) => p.includes(excPerf))) return false;
+  }
+
+  if (parsedQuery.unratedOnly && ratingScore > 0) return false;
+  if (parsedQuery.ratedOnly && ratingScore <= 0) return false;
+  if (parsedQuery.soloOnly && item.performers.length !== 1) return false;
+  if (parsedQuery.collabOnly && item.performers.length <= 1) return false;
+
+  if (parsedQuery.ratingFilter) {
+    if (ratingScore <= 0) return false;
+    const { op, val } = parsedQuery.ratingFilter;
+    if (op === '>' && !(ratingScore > val)) return false;
+    if (op === '>=' && !(ratingScore >= val)) return false;
+    if (op === '<' && !(ratingScore < val)) return false;
+    if (op === '<=' && !(ratingScore <= val)) return false;
+    if (op === '=' && !(ratingScore === val)) return false;
+  }
+
+  if (parsedQuery.freeTerms.length > 0) {
+    const fullText = `${item.filename} ${item.link}`.toLowerCase();
+    if (!parsedQuery.freeTerms.every((t) => fullText.includes(t))) {
+      return false;
+    }
+  }
+
+  return true;
+}
 
 /**
  * Sanitizes room keys so only URL-safe identifier characters remain.
@@ -500,12 +610,15 @@ function CinemaApp() {
   const [advStudio, setAdvStudio] = useState('all');
   const [advPerformer, setAdvPerformer] = useState('all');
   const [advYear, setAdvYear] = useState('all');
+  const [advMonth, setAdvMonth] = useState('all');
   const [advSort, setAdvSort] = useState('date_desc');
 
   const [homeVisibleCount, setHomeVisibleCount] = useState(PAGE_BATCH_SIZE);
   const [studioVisibleCount, setStudioVisibleCount] = useState(PAGE_BATCH_SIZE);
 
   const [studioSearchQuery, setStudioSearchQuery] = useState('');
+  const [studioYearFilter, setStudioYearFilter] = useState('all');
+  const [studioMonthFilter, setStudioMonthFilter] = useState('all');
   const [studioSort, setStudioSort] = useState('date_desc');
   const [perfSearchQuery, setPerfSearchQuery] = useState('');
   const [perfSort, setPerfSort] = useState('count_desc');
@@ -908,6 +1021,8 @@ function CinemaApp() {
     setMobileMenuOpen(false);
     setSelectedPerformerFilter(null);
     setSelectedCoStarFilter(null);
+    setStudioYearFilter('all');
+    setStudioMonthFilter('all');
     setStudioVisibleCount(PAGE_BATCH_SIZE);
   }, []);
 
@@ -996,6 +1111,7 @@ function CinemaApp() {
     setAdvStudio('all');
     setAdvPerformer('all');
     setAdvYear('all');
+    setAdvMonth('all');
     setAdvSort('date_desc');
     setSearchInput('');
     setDebouncedSearch('');
@@ -1178,10 +1294,61 @@ function CinemaApp() {
   }, [shortcutsModalOpen, syncModalOpen, isTheaterMode, currentTab, switchTab]);
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
+  const isPrivateMode = syncRoomKey === DOVE_SYNC_TOKEN;
+  const brandPrimaryBg = isPrivateMode ? 'bg-teal-600' : 'bg-rose-600';
+  const brandPrimaryHoverBg = isPrivateMode ? 'hover:bg-teal-700' : 'hover:bg-rose-700';
+  const brandPrimaryText = isPrivateMode ? 'text-teal-600' : 'text-rose-600';
+  const brandPrimaryHoverText = isPrivateMode ? 'hover:text-teal-500' : 'hover:text-rose-500';
+  const brandAccentText = isPrivateMode
+    ? darkMode
+      ? 'text-teal-400'
+      : 'text-teal-600'
+    : darkMode
+      ? 'text-rose-400/90 hover:text-rose-300'
+      : 'text-rose-600 hover:text-rose-700';
+  const brandInputFocus = isPrivateMode
+    ? 'focus:ring-teal-500/20 focus:border-teal-500'
+    : 'focus:ring-rose-500/20 focus:border-rose-500';
+  const brandBorderFocus = isPrivateMode ? 'focus:border-teal-500' : 'focus:border-rose-500';
+  const brandSelectionClass = isPrivateMode
+    ? 'selection:bg-teal-600 selection:text-white'
+    : activeTheme.selection;
 
   const sortedPerformersList = useMemo(() => {
     return Object.keys(performersMap).sort();
   }, [performersMap]);
+
+  const parsedHomeSearch = useMemo(() => parsePowerSearchQuery(debouncedSearch), [debouncedSearch]);
+
+  const homeTimelineStats = useMemo(() => {
+    const yearCounts = {};
+    const monthCounts = {};
+
+    itemsData.forEach((item) => {
+      const yr = item.dateStr.substring(0, 4);
+      if (yr && yr !== '2000') {
+        yearCounts[yr] = (yearCounts[yr] || 0) + 1;
+        if (advYear !== 'all' && advYear !== 'older' && yr === advYear) {
+          const mo = item.dateStr.substring(5, 7);
+          if (mo) monthCounts[mo] = (monthCounts[mo] || 0) + 1;
+        }
+      }
+    });
+
+    const years = Object.entries(yearCounts)
+      .sort((a, b) => Number(b[0]) - Number(a[0]))
+      .map(([year, count]) => ({ year, count }));
+
+    const months = Object.entries(monthCounts)
+      .sort((a, b) => Number(a[0]) - Number(b[0]))
+      .map(([month, count]) => ({
+        month,
+        label: MONTH_NAMES[Math.max(0, Math.min(11, parseInt(month, 10) - 1))] || month,
+        count
+      }));
+
+    return { years, months };
+  }, [itemsData, advYear]);
 
   const onThisDayScenes = useMemo(() => {
     if (itemsData.length === 0) return [];
@@ -1205,15 +1372,17 @@ function CinemaApp() {
           return false;
         }
       }
+      if (advMonth !== 'all' && advYear !== 'all' && advYear !== 'older') {
+        if (item.dateStr.substring(5, 7) !== advMonth) return false;
+      }
       if (debouncedSearch.length > 0) {
-        const fullText = `${item.filename} ${item.link}`.toLowerCase();
-        const terms = debouncedSearch.split(/\s+/);
-        return terms.every((t) => fullText.includes(t));
+        const ratingScore = sceneRatings[item.link || item.id] || 0;
+        if (!matchesPowerSearch(item, parsedHomeSearch, ratingScore)) return false;
       }
       return true;
     });
     return sortItemsList(filtered, advSort);
-  }, [itemsData, advStudio, advPerformer, advYear, debouncedSearch, advSort]);
+  }, [itemsData, advStudio, advPerformer, advYear, advMonth, debouncedSearch, parsedHomeSearch, sceneRatings, advSort]);
 
   const watchlistItems = useMemo(() => {
     return itemsData.filter((i) => favorites.includes(i.link));
@@ -1228,17 +1397,55 @@ function CinemaApp() {
     return getRandomSubarray(itemsData, 16);
   }, [itemsData, luckySeed]);
 
+  const studioTimelineStats = useMemo(() => {
+    if (!STUDIO_IDS.includes(currentTab)) return { years: [], months: [] };
+    const yearCounts = {};
+    const monthCounts = {};
+
+    itemsData.forEach((item) => {
+      if (item.studio !== currentTab) return;
+      const yr = item.dateStr.substring(0, 4);
+      if (yr && yr !== '2000') {
+        yearCounts[yr] = (yearCounts[yr] || 0) + 1;
+        if (studioYearFilter !== 'all' && yr === studioYearFilter) {
+          const mo = item.dateStr.substring(5, 7);
+          if (mo) monthCounts[mo] = (monthCounts[mo] || 0) + 1;
+        }
+      }
+    });
+
+    const years = Object.entries(yearCounts)
+      .sort((a, b) => Number(b[0]) - Number(a[0]))
+      .map(([year, count]) => ({ year, count }));
+
+    const months = Object.entries(monthCounts)
+      .sort((a, b) => Number(a[0]) - Number(b[0]))
+      .map(([month, count]) => ({
+        month,
+        label: MONTH_NAMES[Math.max(0, Math.min(11, parseInt(month, 10) - 1))] || month,
+        count
+      }));
+
+    return { years, months };
+  }, [itemsData, currentTab, studioYearFilter]);
+
   const studioFilteredItems = useMemo(() => {
     let workingList = itemsData.filter((i) => i.studio === currentTab);
+    if (studioYearFilter !== 'all') {
+      workingList = workingList.filter((item) => item.dateStr.substring(0, 4) === studioYearFilter);
+      if (studioMonthFilter !== 'all') {
+        workingList = workingList.filter((item) => item.dateStr.substring(5, 7) === studioMonthFilter);
+      }
+    }
     if (studioSearchQuery.trim().length > 0) {
-      const q = studioSearchQuery.toLowerCase().trim();
+      const parsedStudioQuery = parsePowerSearchQuery(studioSearchQuery);
       workingList = workingList.filter((item) => {
-        const fullText = `${item.sceneTitle} ${item.performers.join(' ')}`.toLowerCase();
-        return fullText.includes(q);
+        const ratingScore = sceneRatings[item.link || item.id] || 0;
+        return matchesPowerSearch(item, parsedStudioQuery, ratingScore);
       });
     }
     return sortItemsList(workingList, studioSort);
-  }, [itemsData, currentTab, studioSearchQuery, studioSort]);
+  }, [itemsData, currentTab, studioYearFilter, studioMonthFilter, studioSearchQuery, sceneRatings, studioSort]);
 
   const activeStudioDiceScenes = useMemo(() => {
     if (!STUDIO_IDS.includes(currentTab)) return [];
@@ -1440,9 +1647,9 @@ function CinemaApp() {
 
           <div className="space-y-1 pt-0.5">
             <h4
-              className={`text-xs sm:text-sm font-bold group-hover:text-rose-500 transition line-clamp-2 leading-snug ${
-                darkMode ? 'text-white' : 'text-slate-900'
-              }`}
+              className={`text-xs sm:text-sm font-bold transition line-clamp-2 leading-snug ${
+                isPrivateMode ? 'group-hover:text-teal-500' : 'group-hover:text-rose-500'
+              } ${darkMode ? 'text-white' : 'text-slate-900'}`}
               title={item.sceneTitle}
             >
               {item.sceneTitle}
@@ -1456,9 +1663,7 @@ function CinemaApp() {
                       {idx > 0 && ', '}
                       <span
                         onClick={() => selectPerformer(perf)}
-                        className={`hover:underline cursor-pointer transition ${
-                          darkMode ? 'text-rose-400/90 hover:text-rose-300' : 'text-rose-600 hover:text-rose-700'
-                        }`}
+                        className={`hover:underline cursor-pointer transition ${brandAccentText}`}
                       >
                         {perf}
                       </span>
@@ -1563,18 +1768,28 @@ function CinemaApp() {
   ];
 
   const hasActiveHomeFilter =
-    debouncedSearch.length > 0 || advStudio !== 'all' || advPerformer !== 'all' || advYear !== 'all';
+    debouncedSearch.length > 0 ||
+    advStudio !== 'all' ||
+    advPerformer !== 'all' ||
+    advYear !== 'all' ||
+    advMonth !== 'all';
 
   return (
     <div
       className={`min-h-screen flex flex-col justify-between ${
         darkMode ? 'bg-[#0b0f19] text-slate-100' : 'bg-[#f8fafc] text-slate-900'
-      } ${activeTheme.selection} transition-colors duration-300`}
+      } ${brandSelectionClass} transition-colors duration-300`}
     >
       {/* Compact Single-Row Top Bar */}
       <header
         className={`sticky top-0 z-50 backdrop-blur-md border-b transition-all duration-300 ${
-          darkMode ? 'bg-[#0b0f19]/90 border-slate-800/60' : 'bg-white/90 border-slate-200/80 shadow-2xs'
+          isPrivateMode
+            ? darkMode
+              ? 'bg-[#0b1318]/90 border-teal-800/50'
+              : 'bg-teal-50/70 border-teal-200/80 shadow-2xs'
+            : darkMode
+              ? 'bg-[#0b0f19]/90 border-slate-800/60'
+              : 'bg-white/90 border-slate-200/80 shadow-2xs'
         }`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
@@ -1582,7 +1797,7 @@ function CinemaApp() {
             <button
               type="button"
               onClick={() => switchTab('home')}
-              className="text-base sm:text-lg font-extrabold tracking-tight text-rose-600 flex items-center gap-1.5 shrink-0"
+              className={`text-base sm:text-lg font-extrabold tracking-tight ${brandPrimaryText} flex items-center gap-1.5 shrink-0`}
             >
               <Clapperboard className="w-5 h-5" />
               <span>VXN</span>
@@ -1598,7 +1813,7 @@ function CinemaApp() {
                     onClick={() => switchTab(tab.id)}
                     className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 whitespace-nowrap ${
                       isActive
-                        ? 'bg-rose-600 text-white shadow-2xs'
+                        ? `${brandPrimaryBg} text-white shadow-2xs`
                         : darkMode
                           ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
                           : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -1645,10 +1860,10 @@ function CinemaApp() {
               onClick={() => switchTab('watchlist')}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
                 currentTab === 'watchlist'
-                  ? 'bg-rose-600 text-white'
+                  ? `${brandPrimaryBg} text-white`
                   : darkMode
                     ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                    : 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : `${brandPrimaryBg} ${brandPrimaryHoverBg} text-white`
               }`}
               title="Watchlist"
             >
@@ -1698,7 +1913,7 @@ function CinemaApp() {
                 onClick={() => switchTab(tab.id)}
                 className={`py-2 px-3 rounded-xl text-left flex items-center gap-2 ${
                   currentTab === tab.id
-                    ? 'bg-rose-600 text-white'
+                    ? `${brandPrimaryBg} text-white`
                     : darkMode
                       ? 'hover:bg-slate-800/60'
                       : 'hover:bg-slate-100'
@@ -1716,13 +1931,25 @@ function CinemaApp() {
       <main className="flex-grow pb-20">
         <section
           className={`relative border-b pt-9 pb-9 px-4 sm:px-6 overflow-hidden ${
-            darkMode ? 'bg-[#0b0f19] border-slate-800/70' : 'bg-white border-slate-200/80'
+            isPrivateMode
+              ? darkMode
+                ? 'bg-gradient-to-b from-teal-950/35 to-[#0b0f19] border-teal-800/50'
+                : 'bg-gradient-to-b from-teal-50/80 to-white border-teal-200/70'
+              : darkMode
+                ? 'bg-[#0b0f19] border-slate-800/70'
+                : 'bg-white border-slate-200/80'
           }`}
         >
           <div className="max-w-4xl mx-auto text-center space-y-5">
             <div className="space-y-2">
               <div
-                className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold tracking-wide uppercase border ${activeTheme.badgeClass}`}
+                className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold tracking-wide uppercase border ${
+                  isPrivateMode
+                    ? darkMode
+                      ? 'bg-teal-500/15 text-teal-300 border-teal-500/30'
+                      : 'bg-teal-50 text-teal-800 border-teal-200'
+                    : activeTheme.badgeClass
+                }`}
               >
                 <span>{activeTheme.heroText}</span>
               </div>
@@ -1746,7 +1973,7 @@ function CinemaApp() {
                       value={searchInput}
                       onChange={(e) => setSearchInput(e.target.value)}
                       placeholder="Search by performer, studio, title, or date... (Press /)"
-                      className={`w-full pl-11 pr-24 py-3.5 rounded-2xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition shadow-2xs border ${
+                      className={`w-full pl-11 pr-24 py-3.5 rounded-2xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${brandInputFocus} transition shadow-2xs border ${
                         darkMode
                           ? 'bg-[#131c2e] border-slate-700/80 text-white placeholder-slate-400'
                           : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
@@ -1758,7 +1985,7 @@ function CinemaApp() {
                       onClick={() => setAdvancedOpen((prev) => !prev)}
                       className={`absolute right-3 p-2 rounded-xl transition flex items-center gap-1 text-xs font-bold ${
                         advancedOpen
-                          ? 'bg-rose-600 text-white'
+                          ? `${brandPrimaryBg} text-white`
                           : darkMode
                             ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
                             : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
@@ -1777,7 +2004,7 @@ function CinemaApp() {
                           setDebouncedSearch('');
                           setHomeVisibleCount(PAGE_BATCH_SIZE);
                         }}
-                        className="absolute right-20 sm:right-24 text-slate-400 hover:text-rose-500 transition"
+                        className={`absolute right-20 sm:right-24 text-slate-400 ${brandPrimaryHoverText} transition`}
                         title="Clear Search"
                       >
                         <XCircle className="w-4 h-4" />
@@ -1798,16 +2025,139 @@ function CinemaApp() {
                           darkMode ? 'text-slate-300' : 'text-slate-700'
                         }`}
                       >
-                        <SlidersHorizontal className="w-3.5 h-3.5 text-rose-500" /> Granular Search &amp; Filters
+                        <SlidersHorizontal className={`w-3.5 h-3.5 ${brandPrimaryText}`} /> Granular Search &amp; Filters
                       </span>
                       <button
                         type="button"
                         onClick={resetAdvancedFilters}
-                        className="text-xs text-rose-500 hover:underline font-semibold"
+                        className={`text-xs ${brandPrimaryText} hover:underline font-semibold`}
                       >
                         Reset All
                       </button>
                     </div>
+
+                    {/* Power-Search Syntax Quick-Insert Chips */}
+                    <div className="space-y-1.5">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        Power Search Operators
+                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                        {['rating:>8', 'unrated:true', 'solo:true', '-studio:blacked'].map((syntaxChip) => (
+                          <button
+                            key={syntaxChip}
+                            type="button"
+                            onClick={() => {
+                              setSearchInput((prev) => {
+                                const trimmed = prev.trim();
+                                if (trimmed.includes(syntaxChip)) return trimmed;
+                                return trimmed ? `${trimmed} ${syntaxChip}` : syntaxChip;
+                              });
+                            }}
+                            className={`px-2.5 py-1 rounded-lg font-mono border transition ${
+                              darkMode
+                                ? 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white hover:border-slate-500'
+                                : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                            }`}
+                          >
+                            {syntaxChip}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Interactive Home Year & Month Timeline Scrubber */}
+                    {homeTimelineStats.years.length > 0 && (
+                      <div className="space-y-2">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                          Timeline Scrubber
+                        </span>
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdvYear('all');
+                              setAdvMonth('all');
+                              setHomeVisibleCount(PAGE_BATCH_SIZE);
+                            }}
+                            className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                              advYear === 'all'
+                                ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
+                                : darkMode
+                                  ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            All Eras &bull; {itemsData.length}
+                          </button>
+                          {homeTimelineStats.years.map(({ year, count }) => {
+                            const isSelected = advYear === year;
+                            return (
+                              <button
+                                key={year}
+                                type="button"
+                                onClick={() => {
+                                  setAdvYear(isSelected ? 'all' : year);
+                                  setAdvMonth('all');
+                                  setHomeVisibleCount(PAGE_BATCH_SIZE);
+                                }}
+                                className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                                  isSelected
+                                    ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
+                                    : darkMode
+                                      ? 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                }`}
+                              >
+                                {year} &bull; {count}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {advYear !== 'all' && advYear !== 'older' && homeTimelineStats.months.length > 0 && (
+                          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdvMonth('all');
+                                setHomeVisibleCount(PAGE_BATCH_SIZE);
+                              }}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border transition ${
+                                advMonth === 'all'
+                                  ? 'bg-amber-400 text-slate-950 border-amber-400'
+                                  : darkMode
+                                    ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              All {advYear}
+                            </button>
+                            {homeTimelineStats.months.map(({ month, label, count }) => {
+                              const isSelected = advMonth === month;
+                              return (
+                                <button
+                                  key={month}
+                                  type="button"
+                                  onClick={() => {
+                                    setAdvMonth(isSelected ? 'all' : month);
+                                    setHomeVisibleCount(PAGE_BATCH_SIZE);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border transition ${
+                                    isSelected
+                                      ? 'bg-amber-400 text-slate-950 border-amber-400'
+                                      : darkMode
+                                        ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {label} &bull; {count}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                       <div>
@@ -1820,7 +2170,7 @@ function CinemaApp() {
                             setAdvStudio(e.target.value);
                             setHomeVisibleCount(PAGE_BATCH_SIZE);
                           }}
-                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none ${brandBorderFocus} ${
                             darkMode
                               ? 'bg-slate-900 border-slate-700 text-slate-200'
                               : 'bg-slate-50 border-slate-200 text-slate-800'
@@ -1845,7 +2195,7 @@ function CinemaApp() {
                             setAdvPerformer(e.target.value);
                             setHomeVisibleCount(PAGE_BATCH_SIZE);
                           }}
-                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none ${brandBorderFocus} ${
                             darkMode
                               ? 'bg-slate-900 border-slate-700 text-slate-200'
                               : 'bg-slate-50 border-slate-200 text-slate-800'
@@ -1868,9 +2218,10 @@ function CinemaApp() {
                           value={advYear}
                           onChange={(e) => {
                             setAdvYear(e.target.value);
+                            setAdvMonth('all');
                             setHomeVisibleCount(PAGE_BATCH_SIZE);
                           }}
-                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none ${brandBorderFocus} ${
                             darkMode
                               ? 'bg-slate-900 border-slate-700 text-slate-200'
                               : 'bg-slate-50 border-slate-200 text-slate-800'
@@ -1895,7 +2246,7 @@ function CinemaApp() {
                         <select
                           value={advSort}
                           onChange={(e) => setAdvSort(e.target.value)}
-                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:border-rose-500 ${
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none ${brandBorderFocus} ${
                             darkMode
                               ? 'bg-slate-900 border-slate-700 text-slate-200'
                               : 'bg-slate-50 border-slate-200 text-slate-800'
@@ -1908,7 +2259,7 @@ function CinemaApp() {
                       </div>
                       <div className="flex items-end justify-end">
                         <div className="text-xs font-medium text-slate-500 py-1.5 flex items-center gap-1.5">
-                          <Info className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                          <Info className={`w-3.5 h-3.5 ${brandPrimaryText} shrink-0`} />
                           <span>{itemsData.length} scenes</span>
                         </div>
                       </div>
@@ -1923,7 +2274,11 @@ function CinemaApp() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-10">
           {isLoadingData && currentTab !== 'live' ? (
             <div className="flex flex-col items-center justify-center py-20 text-slate-500 gap-3">
-              <div className="w-9 h-9 border-4 border-slate-200 border-t-rose-600 rounded-full animate-spin" />
+              <div
+                className={`w-9 h-9 border-4 border-slate-200 ${
+                  isPrivateMode ? 'border-t-teal-600' : 'border-t-rose-600'
+                } rounded-full animate-spin`}
+              />
               <p className="text-xs font-bold">Loading catalog...</p>
             </div>
           ) : currentTab === 'home' ? (
@@ -1964,13 +2319,13 @@ function CinemaApp() {
                           darkMode ? 'text-white' : 'text-slate-900'
                         }`}
                       >
-                        <span className="w-2 h-5 bg-rose-600 rounded-full" />
+                        <span className={`w-2 h-5 ${brandPrimaryBg} rounded-full`} />
                         <span>Watchlist Highlights</span>
                       </h3>
                       <button
                         type="button"
                         onClick={() => switchTab('watchlist')}
-                        className="text-xs text-rose-500 hover:underline font-bold"
+                        className={`text-xs ${brandPrimaryText} hover:underline font-bold`}
                       >
                         View All ({watchlistItems.length})
                       </button>
@@ -2020,7 +2375,7 @@ function CinemaApp() {
                               : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-300 shadow-2xs'
                           }`}
                         >
-                          <ChevronDown className="w-4 h-4 text-rose-600" />
+                          <ChevronDown className={`w-4 h-4 ${brandPrimaryText}`} />
                           <span>Show More ({homeFilteredItems.length - homeVisibleCount} remaining)</span>
                         </button>
                       </div>
@@ -3007,8 +3362,8 @@ function CinemaApp() {
                       setStudioSearchQuery(e.target.value);
                       setStudioVisibleCount(PAGE_BATCH_SIZE);
                     }}
-                    placeholder={`Filter ${currentTab}...`}
-                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none focus:border-rose-500 flex-1 sm:w-44 ${
+                    placeholder={`Filter ${currentTab} (or rating:>8, solo:true)...`}
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${brandBorderFocus} flex-1 sm:w-56 ${
                       darkMode
                         ? 'bg-[#131c2e] border-slate-700 text-slate-200 placeholder-slate-500'
                         : 'bg-white border-slate-200 text-slate-800'
@@ -3029,6 +3384,97 @@ function CinemaApp() {
                   </select>
                 </div>
               </div>
+
+              {/* Interactive Studio Year & Month Timeline Scrubber */}
+              {studioTimelineStats.years.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudioYearFilter('all');
+                        setStudioMonthFilter('all');
+                        setStudioVisibleCount(PAGE_BATCH_SIZE);
+                      }}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                        studioYearFilter === 'all'
+                          ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
+                          : darkMode
+                            ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      All Years
+                    </button>
+                    {studioTimelineStats.years.map(({ year, count }) => {
+                      const isSelected = studioYearFilter === year;
+                      return (
+                        <button
+                          key={year}
+                          type="button"
+                          onClick={() => {
+                            setStudioYearFilter(isSelected ? 'all' : year);
+                            setStudioMonthFilter('all');
+                            setStudioVisibleCount(PAGE_BATCH_SIZE);
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                            isSelected
+                              ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
+                              : darkMode
+                                ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {year} &bull; {count}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {studioYearFilter !== 'all' && studioTimelineStats.months.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioMonthFilter('all');
+                          setStudioVisibleCount(PAGE_BATCH_SIZE);
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border transition ${
+                          studioMonthFilter === 'all'
+                            ? 'bg-amber-400 text-slate-950 border-amber-400'
+                            : darkMode
+                              ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        All {studioYearFilter}
+                      </button>
+                      {studioTimelineStats.months.map(({ month, label, count }) => {
+                        const isSelected = studioMonthFilter === month;
+                        return (
+                          <button
+                            key={month}
+                            type="button"
+                            onClick={() => {
+                              setStudioMonthFilter(isSelected ? 'all' : month);
+                              setStudioVisibleCount(PAGE_BATCH_SIZE);
+                            }}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border transition ${
+                              isSelected
+                                ? 'bg-amber-400 text-slate-950 border-amber-400'
+                                : darkMode
+                                  ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {label} &bull; {count}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Highlighted Random Dice Picks Spotlight Area */}
               {activeStudioDiceScenes.length > 0 && (
@@ -3115,7 +3561,7 @@ function CinemaApp() {
                             : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-300 shadow-2xs'
                         }`}
                       >
-                        <ChevronDown className="w-4 h-4 text-rose-600" />
+                        <ChevronDown className={`w-4 h-4 ${brandPrimaryText}`} />
                         <span>Show More ({studioFilteredItems.length - studioVisibleCount} remaining)</span>
                       </button>
                     </div>
@@ -3498,7 +3944,13 @@ function CinemaApp() {
       {/* Theme-Aware Footer */}
       <footer
         className={`border-t py-6 px-4 text-xs font-semibold ${
-          darkMode ? 'border-slate-800 bg-[#0b0f19] text-slate-400' : 'border-slate-200 bg-white text-slate-500'
+          isPrivateMode
+            ? darkMode
+              ? 'border-teal-800/50 bg-[#0b1318] text-teal-300'
+              : 'border-teal-200/80 bg-teal-50/60 text-teal-900'
+            : darkMode
+              ? 'border-slate-800 bg-[#0b0f19] text-slate-400'
+              : 'border-slate-200 bg-white text-slate-500'
         }`}
       >
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-3">
@@ -3507,14 +3959,14 @@ function CinemaApp() {
             type="button"
             onClick={toggleDoveAndPublicToken}
             className={`p-1.5 rounded-lg transition border ${
-              syncRoomKey === DOVE_SYNC_TOKEN
-                ? 'bg-emerald-600 text-white border-emerald-600'
+              isPrivateMode
+                ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
                 : darkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border-slate-700'
-                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                  ? 'bg-slate-800 hover:bg-slate-700 text-teal-300 border-slate-700'
+                  : 'bg-teal-50 hover:bg-teal-100 text-teal-700 border-teal-200'
             }`}
-            title={syncRoomKey === DOVE_SYNC_TOKEN ? 'Switch to Public Token' : 'Switch to Private Token'}
-            aria-label={syncRoomKey === DOVE_SYNC_TOKEN ? 'Switch to Public Token' : 'Switch to Private Token'}
+            title={isPrivateMode ? 'Switch to Public Token' : 'Switch to Private Token'}
+            aria-label={isPrivateMode ? 'Switch to Public Token' : 'Switch to Private Token'}
           >
             <Feather className="w-3.5 h-3.5" />
           </button>
