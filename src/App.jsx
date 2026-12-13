@@ -45,9 +45,7 @@ import {
   CheckCheck,
   Images,
   Sparkles,
-  Feather,
-  Lock,
-  Unlock
+  Feather
 } from 'lucide-react';
 
 // --- Global Configuration ---
@@ -621,9 +619,21 @@ function parseCatalogText(rawText) {
 
 /**
  * Sorts a list of scene items according to the requested sort mode.
+ * When `orderedLinks` is provided (for Watchlist / Watch Later), `recent_added` preserves
+ * the user's insertion order (most recently added first).
  */
-function sortItemsList(list, sortOrder) {
+function sortItemsList(list, sortOrder, orderedLinks = null) {
   return [...list].sort((a, b) => {
+    if (sortOrder === 'recent_added' && Array.isArray(orderedLinks)) {
+      const idxA = orderedLinks.indexOf(a.link);
+      const idxB = orderedLinks.indexOf(b.link);
+      return (idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA) - (idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB);
+    }
+    if (sortOrder === 'oldest_added' && Array.isArray(orderedLinks)) {
+      const idxA = orderedLinks.indexOf(a.link);
+      const idxB = orderedLinks.indexOf(b.link);
+      return (idxB === -1 ? -1 : idxB) - (idxA === -1 ? -1 : idxA);
+    }
     if (sortOrder === 'date_desc') {
       return new Date(b.dateStr) - new Date(a.dateStr);
     }
@@ -632,6 +642,9 @@ function sortItemsList(list, sortOrder) {
     }
     if (sortOrder === 'title_asc') {
       return a.sceneTitle.localeCompare(b.sceneTitle);
+    }
+    if (sortOrder === 'title_desc') {
+      return b.sceneTitle.localeCompare(a.sceneTitle);
     }
     return 0;
   });
@@ -685,6 +698,7 @@ function CinemaApp() {
 
   const [sceneRatings, setSceneRatings] = useState(() => safeGetJsonStorage('vxn_scene_ratings', {}));
   const [leaderboardTab, setLeaderboardTab] = useState('scenes');
+  const [leaderboardSort, setLeaderboardSort] = useState('score_desc');
 
   const [itemsData, setItemsData] = useState([]);
   const [performersMap, setPerformersMap] = useState({});
@@ -697,18 +711,23 @@ function CinemaApp() {
   const [selectedCoStarFilter, setSelectedCoStarFilter] = useState(null);
 
   const [favorites, setFavorites] = useState(() => safeGetJsonStorage('vxn_favorites', []));
+  const [watchlistSort, setWatchlistSort] = useState('recent_added');
 
   const [watchLater, setWatchLater] = useState(() => {
     const saved = safeGetStorage('vxn_watch_later', null);
     if (saved === null) return DEFAULT_SEED_WATCH_LATER;
     return safeGetJsonStorage('vxn_watch_later', DEFAULT_SEED_WATCH_LATER);
   });
+  const [watchLaterSort, setWatchLaterSort] = useState('recent_added');
 
   // Per-studio dice spotlight state: stores { rollId, uids } for each studio.
   const [studioDicePicks, setStudioDicePicks] = useState({});
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [quickSearchQuery, setQuickSearchQuery] = useState('');
+  const [quickSearchExpanded, setQuickSearchExpanded] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [advStudio, setAdvStudio] = useState('all');
   const [advPerformer, setAdvPerformer] = useState('all');
@@ -754,6 +773,8 @@ function CinemaApp() {
   const [cloudSyncStatus, setCloudSyncStatus] = useState('local');
   const [lastSyncError, setLastSyncError] = useState('');
   const searchInputRef = useRef(null);
+  const topBarSearchContainerRef = useRef(null);
+  const topBarSearchInputRef = useRef(null);
   const importFileInputRef = useRef(null);
   const fullBackupInputRef = useRef(null);
   const hasHydratedCloudRef = useRef(false);
@@ -767,19 +788,42 @@ function CinemaApp() {
     setToastMessage(msg);
   }, []);
 
+  // Close top-bar quick search dropdown and collapse input on outside click.
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (
+        topBarSearchContainerRef.current &&
+        !topBarSearchContainerRef.current.contains(e.target)
+      ) {
+        setQuickSearchOpen(false);
+        if (!quickSearchQuery.trim()) {
+          setQuickSearchExpanded(false);
+        }
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [quickSearchQuery]);
+
   useEffect(() => {
     if (!toastMessage) return;
     const timer = setTimeout(() => setToastMessage(null), 2600);
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
+  // Close top-bar quick search dropdown on outside click.
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(searchInput.toLowerCase().trim());
-      setHomeVisibleCount(PAGE_BATCH_SIZE);
-    }, 120);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
+    const handleOutsideClick = (e) => {
+      if (
+        topBarSearchContainerRef.current &&
+        !topBarSearchContainerRef.current.contains(e.target)
+      ) {
+        setQuickSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   useEffect(() => {
     safeSetStorage('vxn_dark_mode', String(darkMode));
@@ -1185,11 +1229,19 @@ function CinemaApp() {
   const switchTab = useCallback((tabId) => {
     setCurrentTab(tabId);
     setMobileMenuOpen(false);
+    setQuickSearchOpen(false);
+    setQuickSearchExpanded(false);
     setSelectedPerformerFilter(null);
     setSelectedCoStarFilter(null);
     setStudioYearFilter('all');
     setStudioMonthFilter('all');
     setStudioVisibleCount(PAGE_BATCH_SIZE);
+  }, []);
+
+  // Handles quick search dropdown updates from the top bar without leaving the active tab.
+  const handleQuickTopBarSearch = useCallback((rawVal) => {
+    setQuickSearchQuery(rawVal);
+    setQuickSearchOpen(rawVal.trim().length > 0);
   }, []);
 
   const selectPerformer = useCallback((perfName) => {
@@ -1434,7 +1486,10 @@ function CinemaApp() {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (shortcutsModalOpen) setShortcutsModalOpen(false);
+        if (quickSearchOpen || quickSearchExpanded) {
+          setQuickSearchOpen(false);
+          setQuickSearchExpanded(false);
+        } else if (shortcutsModalOpen) setShortcutsModalOpen(false);
         else if (syncModalOpen) setSyncModalOpen(false);
         else if (footerDotOpen) setFooterDotOpen(false);
         else if (isTheaterMode) setIsTheaterMode(false);
@@ -1446,10 +1501,15 @@ function CinemaApp() {
 
       if (e.key === '/') {
         e.preventDefault();
-        if (currentTab !== 'home') {
-          switchTab('home');
+        if (currentTab === 'home') {
+          searchInputRef.current?.focus();
+        } else {
+          setQuickSearchExpanded(true);
+          setTimeout(() => {
+            topBarSearchInputRef.current?.focus();
+            if (quickSearchQuery.trim().length > 0) setQuickSearchOpen(true);
+          }, 20);
         }
-        setTimeout(() => searchInputRef.current?.focus(), 40);
       } else if (e.key === '?') {
         e.preventDefault();
         setShortcutsModalOpen((prev) => !prev);
@@ -1474,7 +1534,17 @@ function CinemaApp() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [shortcutsModalOpen, syncModalOpen, footerDotOpen, isTheaterMode, currentTab, switchTab]);
+  }, [
+    quickSearchOpen,
+    quickSearchExpanded,
+    quickSearchQuery,
+    shortcutsModalOpen,
+    syncModalOpen,
+    footerDotOpen,
+    isTheaterMode,
+    currentTab,
+    switchTab
+  ]);
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
   const isPrivateTokenActive = syncRoomKey === DOVE_SYNC_TOKEN;
@@ -1588,13 +1658,27 @@ function CinemaApp() {
     advSort
   ]);
 
+  // Top 5 quick-search dropdown results when searching from secondary menus.
+  const quickSearchResults = useMemo(() => {
+    const trimmed = quickSearchQuery.trim();
+    if (!trimmed) return [];
+    const parsedQuick = parsePowerSearchQuery(trimmed);
+    const matches = itemsData.filter((item) => {
+      const ratingScore = sceneRatings[item.link || item.id] || 0;
+      return matchesPowerSearch(item, parsedQuick, ratingScore);
+    });
+    return sortItemsList(matches, 'date_desc').slice(0, 5);
+  }, [itemsData, quickSearchQuery, sceneRatings]);
+
   const watchlistItems = useMemo(() => {
-    return itemsData.filter((i) => favorites.includes(i.link));
-  }, [itemsData, favorites]);
+    const matched = itemsData.filter((i) => favorites.includes(i.link));
+    return sortItemsList(matched, watchlistSort, favorites);
+  }, [itemsData, favorites, watchlistSort]);
 
   const watchLaterItems = useMemo(() => {
-    return itemsData.filter((i) => watchLater.includes(i.link));
-  }, [itemsData, watchLater]);
+    const matched = itemsData.filter((i) => watchLater.includes(i.link));
+    return sortItemsList(matched, watchLaterSort, watchLater);
+  }, [itemsData, watchLater, watchLaterSort]);
 
   const luckyScenes = useMemo(() => {
     void luckySeed;
@@ -1748,14 +1832,25 @@ function CinemaApp() {
   const activeLiveChannel = liveChannels[currentLiveChannelIndex] || liveChannels[0] || null;
 
   const leaderboardData = useMemo(() => {
+    const ratingKeysOrder = Object.keys(sceneRatings);
     const ratedScenes = itemsData
       .map((item) => {
         const ratingKey = item.link || item.id;
         const rating = sceneRatings[ratingKey] || 0;
-        return { item, rating };
+        const ratedOrderIdx = ratingKeysOrder.indexOf(ratingKey);
+        return { item, rating, ratedOrderIdx };
       })
       .filter((entry) => entry.rating > 0)
       .sort((a, b) => {
+        if (leaderboardSort === 'recent_added') {
+          return b.ratedOrderIdx - a.ratedOrderIdx;
+        }
+        if (leaderboardSort === 'title_asc') {
+          return a.item.sceneTitle.localeCompare(b.item.sceneTitle);
+        }
+        if (leaderboardSort === 'date_desc') {
+          return new Date(b.item.dateStr) - new Date(a.item.dateStr);
+        }
         if (b.rating !== a.rating) return b.rating - a.rating;
         return new Date(b.item.dateStr) - new Date(a.item.dateStr);
       });
@@ -1764,6 +1859,7 @@ function CinemaApp() {
     itemsData.forEach((item) => {
       const ratingKey = item.link || item.id;
       const rating = sceneRatings[ratingKey] || 0;
+      const ratedOrderIdx = ratingKeysOrder.indexOf(ratingKey);
       if (rating > 0) {
         item.performers.forEach((perf) => {
           if (!performerStats[perf]) {
@@ -1771,11 +1867,15 @@ function CinemaApp() {
               name: perf,
               totalPoints: 0,
               ratedCount: 0,
-              totalScenes: (performersMap[perf] || []).length
+              totalScenes: (performersMap[perf] || []).length,
+              latestRatedIdx: -1
             };
           }
           performerStats[perf].totalPoints += rating;
           performerStats[perf].ratedCount += 1;
+          if (ratedOrderIdx > performerStats[perf].latestRatedIdx) {
+            performerStats[perf].latestRatedIdx = ratedOrderIdx;
+          }
         });
       }
     });
@@ -1786,12 +1886,18 @@ function CinemaApp() {
         avgRating: Number((p.totalPoints / p.ratedCount).toFixed(2))
       }))
       .sort((a, b) => {
+        if (leaderboardSort === 'recent_added') {
+          return b.latestRatedIdx - a.latestRatedIdx;
+        }
+        if (leaderboardSort === 'title_asc') {
+          return a.name.localeCompare(b.name);
+        }
         if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
         return b.avgRating - a.avgRating;
       });
 
     return { ratedScenes, topPerformers };
-  }, [itemsData, sceneRatings, performersMap]);
+  }, [itemsData, sceneRatings, performersMap, leaderboardSort]);
 
   const renderSceneCard = (item, isSpotlight = false) => {
     const ratingKey = item.link || item.id;
@@ -1854,7 +1960,6 @@ function CinemaApp() {
                 }
               >
                 <Clock className={`w-4 h-4 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
-                {isWatchLaterLocked && <Lock className="w-2.5 h-2.5 text-amber-500" />}
               </button>
               <button
                 type="button"
@@ -1876,7 +1981,6 @@ function CinemaApp() {
                 }
               >
                 <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
-                {isFavLocked && <Lock className="w-2.5 h-2.5 text-amber-500" />}
               </button>
             </div>
           </div>
@@ -1973,10 +2077,10 @@ function CinemaApp() {
                 ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
                 : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
             }`}
-            title="Open Scene"
+            title="Watch Scene"
           >
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-            <span>Open</span>
+            <Play className="w-3.5 h-3.5 shrink-0" />
+            <span>Watch Scene</span>
           </a>
 
           <a
@@ -2055,7 +2159,7 @@ function CinemaApp() {
                     key={tab.id}
                     type="button"
                     onClick={() => switchTab(tab.id)}
-                    className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 whitespace-nowrap ${
+                    className={`px-2 py-1.5 rounded-lg transition flex items-center gap-1 whitespace-nowrap ${
                       isActive
                         ? `${brandPrimaryBg} text-white shadow-2xs`
                         : darkMode
@@ -2072,6 +2176,150 @@ function CinemaApp() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {/* Collapsible Icon-First Quick Search when viewing other menus */}
+            {currentTab !== 'home' && (
+              <div ref={topBarSearchContainerRef} className="relative flex items-center">
+                {!quickSearchExpanded ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickSearchExpanded(true);
+                      setTimeout(() => {
+                        topBarSearchInputRef.current?.focus();
+                        if (quickSearchQuery.trim().length > 0) setQuickSearchOpen(true);
+                      }, 20);
+                    }}
+                    className={`p-1.5 rounded-lg border transition ${
+                      darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700 hover:text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
+                    title="Quick Search (Press /)"
+                    aria-label="Open quick catalog search"
+                  >
+                    <Search className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <div className="relative flex items-center">
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 text-slate-400 pointer-events-none" />
+                    <input
+                      ref={topBarSearchInputRef}
+                      type="text"
+                      value={quickSearchQuery}
+                      onFocus={() => {
+                        if (quickSearchQuery.trim().length > 0) setQuickSearchOpen(true);
+                      }}
+                      onChange={(e) => handleQuickTopBarSearch(e.target.value)}
+                      placeholder="Quick search..."
+                      aria-label="Quick global catalog search"
+                      className={`w-36 sm:w-48 pl-7 pr-6 py-1.5 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 ${brandInputFocus} transition-all duration-200 border ${
+                        darkMode
+                          ? 'bg-[#131c2e] border-slate-700/80 text-white placeholder-slate-400'
+                          : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickSearchQuery('');
+                        setQuickSearchOpen(false);
+                        setQuickSearchExpanded(false);
+                      }}
+                      className={`absolute right-1.5 text-slate-400 ${brandPrimaryHoverText} transition`}
+                      title="Close Quick Search"
+                      aria-label="Close quick catalog search"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {quickSearchOpen && quickSearchQuery.trim().length > 0 && (
+                  <div
+                    className={`absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-2xl border shadow-2xl overflow-hidden z-50 ${
+                      darkMode
+                        ? 'bg-[#131c2e] border-slate-700/90 text-slate-100'
+                        : 'bg-white border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    {quickSearchResults.length === 0 ? (
+                      <div className="px-4 py-5 text-center text-xs text-slate-400 font-medium">
+                        No matching scenes found.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-200/60 dark:divide-slate-800">
+                        {quickSearchResults.map((item) => {
+                          const galleryHref = item.galleryLink || buildGalleryUrl(item);
+                          return (
+                            <div
+                              key={item.uid}
+                              className={`px-3 py-2.5 flex items-center justify-between gap-2.5 transition ${
+                                darkMode ? 'hover:bg-slate-800/70' : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p
+                                  className={`text-xs font-bold truncate ${
+                                    darkMode ? 'text-white' : 'text-slate-900'
+                                  }`}
+                                  title={item.sceneTitle}
+                                >
+                                  {item.sceneTitle}
+                                </p>
+                                <p
+                                  className={`text-[10px] truncate mt-0.5 ${
+                                    darkMode ? 'text-slate-400' : 'text-slate-500'
+                                  }`}
+                                >
+                                  <span className="uppercase font-bold">{item.studio}</span> &bull;{' '}
+                                  {item.performers.length > 0
+                                    ? item.performers.join(', ')
+                                    : item.dateStr}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <a
+                                  href={item.link || '#'}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => setQuickSearchOpen(false)}
+                                  className={`p-1.5 rounded-lg border transition ${
+                                    darkMode
+                                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
+                                  }`}
+                                  title="Watch Scene"
+                                  aria-label="Watch Scene"
+                                >
+                                  <Play className="w-3.5 h-3.5" />
+                                </a>
+                                <a
+                                  href={galleryHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => setQuickSearchOpen(false)}
+                                  className={`p-1.5 rounded-lg border transition ${
+                                    darkMode
+                                      ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
+                                      : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                                  }`}
+                                  title="Open Gallery"
+                                  aria-label="Open Gallery"
+                                >
+                                  <Images className="w-3.5 h-3.5" />
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <a
               href="https://vxngallery.vercel.app/"
               target="_blank"
@@ -2080,7 +2328,7 @@ function CinemaApp() {
               title="Open VXN Gallery"
             >
               <Images className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">VXN Gallery</span>
+              <span className="hidden xl:inline">VXN Gallery</span>
             </a>
 
             <button
@@ -2205,7 +2453,12 @@ function CinemaApp() {
                       ref={searchInputRef}
                       type="text"
                       value={searchInput}
-                      onChange={(e) => setSearchInput(e.target.value)}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setSearchInput(nextVal);
+                        setDebouncedSearch(nextVal.toLowerCase().trim());
+                        setHomeVisibleCount(PAGE_BATCH_SIZE);
+                      }}
                       placeholder="Search by performer, studio, title, or date... (Press /)"
                       className={`w-full pl-11 pr-24 py-3.5 rounded-2xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${brandInputFocus} transition shadow-2xs border ${
                         darkMode
@@ -2283,8 +2536,14 @@ function CinemaApp() {
                             onClick={() => {
                               setSearchInput((prev) => {
                                 const trimmed = prev.trim();
-                                if (trimmed.includes(syntaxChip)) return trimmed;
-                                return trimmed ? `${trimmed} ${syntaxChip}` : syntaxChip;
+                                const updated = trimmed.includes(syntaxChip)
+                                  ? trimmed
+                                  : trimmed
+                                  ? `${trimmed} ${syntaxChip}`
+                                  : syntaxChip;
+                                setDebouncedSearch(updated.toLowerCase().trim());
+                                setHomeVisibleCount(PAGE_BATCH_SIZE);
+                                return updated;
                               });
                             }}
                             className={`px-2.5 py-1 rounded-lg font-mono border transition ${
@@ -3358,7 +3617,23 @@ function CinemaApp() {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <select
+                    value={leaderboardSort}
+                    onChange={(e) => setLeaderboardSort(e.target.value)}
+                    aria-label="Sort Leaderboard"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${brandBorderFocus} ${
+                      darkMode
+                        ? 'bg-[#131c2e] border-slate-700 text-slate-200'
+                        : 'bg-white border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    <option value="score_desc">Highest Score</option>
+                    <option value="recent_added">Recently Added</option>
+                    <option value="title_asc">Alphabetical (A–Z)</option>
+                    {leaderboardTab === 'scenes' && <option value="date_desc">Release Date: Newest</option>}
+                  </select>
+
                   <button
                     type="button"
                     onClick={() => setLeaderboardTab('scenes')}
@@ -3516,6 +3791,23 @@ function CinemaApp() {
                 </h3>
 
                 <div className="flex items-center gap-2 flex-wrap">
+                  <select
+                    value={watchlistSort}
+                    onChange={(e) => setWatchlistSort(e.target.value)}
+                    aria-label="Sort Watchlist"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${brandBorderFocus} ${
+                      darkMode
+                        ? 'bg-[#131c2e] border-slate-700 text-slate-200'
+                        : 'bg-white border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    <option value="recent_added">Recently Added</option>
+                    <option value="title_asc">Alphabetical (A–Z)</option>
+                    <option value="title_desc">Alphabetical (Z–A)</option>
+                    <option value="date_desc">Release Date: Newest</option>
+                    <option value="date_asc">Release Date: Oldest</option>
+                  </select>
+
                   <input
                     ref={importFileInputRef}
                     type="file"
@@ -3600,53 +3892,52 @@ function CinemaApp() {
                       ({watchLaterItems.length})
                     </span>
                   </h3>
-                  {isPublicTokenMode && (
-                    <span
-                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1 ${
-                        isPublicRemovalLocked
-                          ? darkMode
-                            ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                            : 'bg-amber-50 text-amber-800 border-amber-200'
-                          : darkMode
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      }`}
-                    >
-                      {isPublicRemovalLocked ? (
-                        <>
-                          <Lock className="w-3 h-3" /> Removal Locked
-                        </>
-                      ) : (
-                        <>
-                          <Unlock className="w-3 h-3" /> Removal Unlocked
-                        </>
-                      )}
-                    </span>
-                  )}
                 </div>
 
-                {watchLaterItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isPublicRemovalLocked) {
-                        showToast('Watch Later removal is locked in public mode');
-                        return;
-                      }
-                      setWatchLater([]);
-                      showToast('Cleared Watch Later queue');
-                    }}
-                    aria-disabled={isPublicRemovalLocked}
-                    className={`text-xs font-bold flex items-center gap-1 ${
-                      isPublicRemovalLocked
-                        ? 'text-slate-400 cursor-not-allowed'
-                        : 'text-rose-500 hover:underline'
+                <div className="flex items-center gap-2 flex-wrap">
+                  <select
+                    value={watchLaterSort}
+                    onChange={(e) => setWatchLaterSort(e.target.value)}
+                    aria-label="Sort Watch Later Queue"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${brandBorderFocus} ${
+                      darkMode
+                        ? 'bg-[#131c2e] border-slate-700 text-slate-200'
+                        : 'bg-white border-slate-200 text-slate-800'
                     }`}
                   >
-                    {isPublicRemovalLocked && <Lock className="w-3 h-3 text-amber-500" />}
-                    <span>Clear Queue</span>
-                  </button>
-                )}
+                    <option value="recent_added">Recently Added</option>
+                    <option value="title_asc">Alphabetical (A–Z)</option>
+                    <option value="title_desc">Alphabetical (Z–A)</option>
+                    <option value="date_desc">Release Date: Newest</option>
+                    <option value="date_asc">Release Date: Oldest</option>
+                  </select>
+
+                  {watchLaterItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isPublicRemovalLocked) {
+                          showToast('Watch Later removal is locked in public mode');
+                          return;
+                        }
+                        setWatchLater([]);
+                        showToast('Cleared Watch Later queue');
+                      }}
+                      aria-disabled={isPublicRemovalLocked}
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1 transition ${
+                        isPublicRemovalLocked
+                          ? darkMode
+                            ? 'bg-[#131c2e] border-slate-800 text-slate-500 cursor-not-allowed'
+                            : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
+                          : darkMode
+                          ? 'bg-[#131c2e] border-slate-700 text-rose-400 hover:bg-slate-800'
+                          : 'bg-white border-slate-200 text-rose-600 hover:bg-rose-50'
+                      }`}
+                    >
+                      <span>Clear Queue</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {watchLaterItems.length === 0 ? (
@@ -4352,22 +4643,24 @@ function CinemaApp() {
       >
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-3">
           <span>VXN Cinema</span>
-          <button
-            type="button"
-            onClick={toggleSyncToken}
-            className={`p-1.5 rounded-lg border transition ${
-              isPrivateTokenActive
-                ? darkMode
-                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40'
-                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
-                : darkMode
-                ? 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-slate-700'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
-            }`}
-            aria-label="Switch sync token"
-          >
-            <Feather className="w-3.5 h-3.5" />
-          </button>
+          {(!isPublicTokenMode || isPublicListsUnlocked) && (
+            <button
+              type="button"
+              onClick={toggleSyncToken}
+              className={`p-1.5 rounded-lg border transition ${
+                isPrivateTokenActive
+                  ? darkMode
+                    ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40'
+                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
+                  : darkMode
+                  ? 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-slate-700'
+                  : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+              aria-label="Switch sync token"
+            >
+              <Feather className="w-3.5 h-3.5" />
+            </button>
+          )}
           <a
             href="https://vxngallery.vercel.app/"
             target="_blank"
