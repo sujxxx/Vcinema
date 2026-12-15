@@ -49,17 +49,26 @@ import {
 } from 'lucide-react';
 
 // --- Global Configuration ---
-// Source catalog URL, fallback embed streams, and sync room keys.
+// Source catalog URL, fallback embed streams, and Supabase sync configuration.
 const GITHUB_RAW_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
 const EMBED_TXT_URL = 'embed.txt';
 const DEFAULT_SEED_WATCH_LATER = [];
-const NTFY_SYNC_BASE = 'https://ntfy.sh';
 const STUDIO_IDS = ['vixen', 'tushy', 'tushyraw', 'blacked', 'blackedraw'];
-const DEFAULT_PUBLIC_SYNC_TOKEN = 'tk_c2ovhx3d12xggpvtrerglygk7ba2t';
-const DOVE_SYNC_TOKEN = 'tk_2bb3fbj3zs9rc0ifav8yn99kjeot1';
+
+// Replace these with your Supabase project URL and anon/publishable key.
+const SUPABASE_URL = 'https://ajowrdejoazvureoqcfb.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_secret_VeiW_wdYZi2zAgLDGAGKzw_sOHFLnJI';
+const SUPABASE_TABLE = 'bookmarks_sync';
+
+// Two distinct profile IDs in `bookmarks_sync`:
+// 1. Public profile ID: shared bookmarks/state for users.
+// 2. Private profile ID: your personal bookmarks/state (use a unique/hard-to-guess string).
+const PUBLIC_PROFILE_ID = 'public';
+const PRIVATE_PROFILE_ID = 'vxn_vault_839204_k9m2';
+
 const PUBLIC_UNLOCK_PASSCODE = '300486';
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const CLOUD_FETCH_TIMEOUT_MS = 4000;
+const CLOUD_FETCH_TIMEOUT_MS = 5000;
 
 // In-memory storage fallback used when localStorage is blocked or throws in incognito.
 const memoryStorageFallback = new Map();
@@ -116,7 +125,7 @@ function safeGetUrlSyncParam() {
       return '';
     }
     const params = new URLSearchParams(window.location.search);
-    return sanitizeSyncKey(params.get('sync') || '');
+    return sanitizeSyncKey(params.get('sync') || params.get('profile') || '');
   } catch {
     return '';
   }
@@ -156,6 +165,45 @@ function safeGetAppBaseUrl() {
     // Fallback if location is restricted.
   }
   return '';
+}
+
+/**
+ * Sanitizes sync keys / profile IDs so only URL-safe identifier characters remain.
+ */
+function sanitizeSyncKey(raw) {
+  return String(raw || '')
+  .trim()
+  .replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+/**
+ * Checks whether Supabase URL and anon key have been configured.
+ */
+function isSupabaseConfigured() {
+  const cleanUrl = String(SUPABASE_URL || '').trim();
+  const cleanKey = String(SUPABASE_ANON_KEY || '').trim();
+  return (
+    cleanUrl.startsWith('https://') &&
+    !cleanUrl.includes('REPLACE_WITH_') &&
+    cleanKey.length > 0 &&
+    !cleanKey.includes('REPLACE_WITH_')
+  );
+}
+
+/**
+ * Builds Supabase PostgREST headers.
+ */
+function buildSupabaseHeaders(preferHeader = '') {
+  const headers = {
+    apikey: SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json'
+  };
+  if (preferHeader) {
+    headers.Prefer = preferHeader;
+  }
+  return headers;
 }
 
 /**
@@ -265,33 +313,6 @@ function matchesPowerSearch(item, parsedQuery, ratingScore) {
   }
 
   return true;
-}
-
-/**
- * Sanitizes room keys so only URL-safe identifier characters remain.
- */
-function sanitizeSyncKey(raw) {
-  return String(raw || '')
-  .trim()
-  .replace(/[^a-zA-Z0-9_-]/g, '');
-}
-
-/**
- * Generates a random sync room identifier with a safe fallback if crypto is restricted.
- */
-function generateRandomSyncKey() {
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-      const bytes = new Uint8Array(12);
-      crypto.getRandomValues(bytes);
-      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-      return `vxn-sync-${hex}`;
-    }
-  } catch {
-    // Fallback below if crypto fails in restricted context.
-  }
-  const fallbackRand = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `vxn-sync-${fallbackRand.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 }
 
 /**
@@ -677,20 +698,20 @@ function CinemaApp() {
     return saved === null ? false : saved === 'true';
   });
 
-  // Always initialize on DEFAULT_PUBLIC_SYNC_TOKEN unless ?sync= is explicitly provided.
-  const [syncRoomKey, setSyncRoomKey] = useState(() => {
+  // Active Supabase profile ID defaults to PUBLIC_PROFILE_ID (or PRIVATE_PROFILE_ID when toggled).
+  const [activeProfileId, setActiveProfileId] = useState(() => {
     const urlKey = safeGetUrlSyncParam();
-    const resolvedKey = sanitizeSyncKey(urlKey) || DEFAULT_PUBLIC_SYNC_TOKEN;
-    safeSetStorage('vxn_ntfy_sync_key', resolvedKey);
-    return resolvedKey;
+    if (urlKey === PRIVATE_PROFILE_ID) return PRIVATE_PROFILE_ID;
+    if (urlKey === PUBLIC_PROFILE_ID) return PUBLIC_PROFILE_ID;
+    const storedMode = safeGetStorage('vxn_supabase_mode', 'public');
+    return storedMode === 'private' ? PRIVATE_PROFILE_ID : PUBLIC_PROFILE_ID;
   });
 
-  // Public token removal lock state (unlocked only when password 300486 is entered).
+  // Public profile removal lock state (unlocked only when password 300486 is entered).
   const [isPublicListsUnlocked, setIsPublicListsUnlocked] = useState(false);
   const [footerDotOpen, setFooterDotOpen] = useState(false);
   const [footerPasscodeInput, setFooterPasscodeInput] = useState('');
 
-  const [syncRoomDraft, setSyncRoomDraft] = useState(() => syncRoomKey);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [compactCodeOutput, setCompactCodeOutput] = useState('');
   const [compactCodeInput, setCompactCodeInput] = useState('');
@@ -781,7 +802,8 @@ function CinemaApp() {
   const lastPushedSnapshotRef = useRef('');
   const initialMountHandledRef = useRef(false);
 
-  const isPublicTokenMode = syncRoomKey === DEFAULT_PUBLIC_SYNC_TOKEN;
+  const isPrivateMode = activeProfileId === PRIVATE_PROFILE_ID;
+  const isPublicTokenMode = !isPrivateMode;
   const isPublicRemovalLocked = isPublicTokenMode && !isPublicListsUnlocked;
 
   const showToast = useCallback((msg) => {
@@ -811,23 +833,9 @@ function CinemaApp() {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // Close top-bar quick search dropdown on outside click.
-  useEffect(() => {
-    const handleOutsideClick = (e) => {
-      if (
-        topBarSearchContainerRef.current &&
-        !topBarSearchContainerRef.current.contains(e.target)
-      ) {
-        setQuickSearchOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
-
   useEffect(() => {
     safeSetStorage('vxn_dark_mode', String(darkMode));
-    safeSetStorage('vxn_ntfy_sync_key', syncRoomKey || DEFAULT_PUBLIC_SYNC_TOKEN);
+    safeSetStorage('vxn_supabase_mode', isPrivateMode ? 'private' : 'public');
     safeSetStorage('vxn_scene_ratings', JSON.stringify(sceneRatings));
     safeSetStorage('vxn_favorites', JSON.stringify(favorites));
     safeSetStorage('vxn_watch_later', JSON.stringify(watchLater));
@@ -836,7 +844,7 @@ function CinemaApp() {
     safeSetStorage('vxn_multistream_presets', JSON.stringify(savedMultiPresets));
   }, [
     darkMode,
-    syncRoomKey,
+    isPrivateMode,
     sceneRatings,
     favorites,
     watchLater,
@@ -848,6 +856,7 @@ function CinemaApp() {
   const buildCurrentSyncPayload = useCallback(
     () => ({
       v: 1,
+      backend: 'supabase',
       updatedAt: new Date().toISOString(),
            darkMode,
            favorites,
@@ -887,10 +896,14 @@ function CinemaApp() {
     return true;
   }, []);
 
+  /**
+   * Writes bookmarks and app state to Supabase for the active profile (`PUBLIC_PROFILE_ID` or `PRIVATE_PROFILE_ID`).
+   */
   const pushStateToCloud = useCallback(
-    async (overridePayload, isManual = false) => {
-      const activeRoom = sanitizeSyncKey(syncRoomKey) || DEFAULT_PUBLIC_SYNC_TOKEN;
+    async (overridePayload, isManual = false, explicitProfileId) => {
+      const targetProfileId = sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
       const payload = overridePayload || buildCurrentSyncPayload();
+
       const comparable = JSON.stringify({
         darkMode: payload.darkMode,
         favorites: payload.favorites,
@@ -905,6 +918,14 @@ function CinemaApp() {
         return true;
       }
 
+      if (!isSupabaseConfigured()) {
+        const msg = 'Configure SUPABASE_URL and SUPABASE_ANON_KEY in App.jsx to sync';
+        setLastSyncError(msg);
+        setCloudSyncStatus('local');
+        if (isManual) showToast(msg);
+        return false;
+      }
+
       setCloudSyncStatus('syncing');
       setLastSyncError('');
 
@@ -914,32 +935,40 @@ function CinemaApp() {
       : null;
 
       try {
-        const encoded = await encodeCompactSyncCode(payload);
-        const res = await fetch(`${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}`, {
+        const cleanUrl = SUPABASE_URL.replace(/\/+$/, '');
+        const endpoint = `${cleanUrl}/rest/v1/${encodeURIComponent(SUPABASE_TABLE)}?on_conflict=profile_id`;
+
+        const res = await fetch(endpoint, {
           method: 'POST',
-          headers: {
-            Title: 'vxn-cinema-sync',
-            Cache: 'yes'
-          },
-          body: encoded,
-          signal: controller ? controller.signal : undefined
+          headers: buildSupabaseHeaders('resolution=merge-duplicates,return=minimal'),
+                                body: JSON.stringify([
+                                  {
+                                    profile_id: targetProfileId,
+                                    state: payload,
+                                    updated_at: new Date().toISOString()
+                                  }
+                                ]),
+                                signal: controller ? controller.signal : undefined
         });
 
         if (!res.ok) {
-          throw new Error(`Sync relay returned HTTP ${res.status}`);
+          const errText = await res.text().catch(() => '');
+          throw new Error(
+            `Supabase write failed (${res.status})${errText ? `: ${errText.slice(0, 100)}` : ''}`
+          );
         }
 
         lastPushedSnapshotRef.current = comparable;
         setCloudSyncStatus('synced');
-        if (isManual) showToast('Synced to Live Cloud Room!');
+        if (isManual) showToast('Saved bookmarks to Supabase!');
         return true;
       } catch (err) {
         const isAbort = err && err.name === 'AbortError';
         const msg = isAbort
-        ? 'Sync request timed out — keeping local state'
+        ? 'Supabase write timed out — keeping local bookmarks'
         : err instanceof Error
         ? err.message
-        : 'Cloud sync failed';
+        : 'Supabase write failed';
         setLastSyncError(msg);
         setCloudSyncStatus('local');
         if (isManual) showToast(msg);
@@ -948,14 +977,24 @@ function CinemaApp() {
         if (timeoutId) clearTimeout(timeoutId);
       }
     },
-    [syncRoomKey, buildCurrentSyncPayload, showToast]
+    [activeProfileId, buildCurrentSyncPayload, showToast]
   );
 
+  /**
+   * Reads bookmarks and app state from Supabase for the active profile (`PUBLIC_PROFILE_ID` or `PRIVATE_PROFILE_ID`).
+   */
   const pullStateFromCloud = useCallback(
-    async (isManual = false, explicitRoomKey) => {
-      const activeRoom =
-      sanitizeSyncKey(explicitRoomKey !== undefined ? explicitRoomKey : syncRoomKey) ||
-      DEFAULT_PUBLIC_SYNC_TOKEN;
+    async (isManual = false, explicitProfileId) => {
+      const targetProfileId = sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
+
+      if (!isSupabaseConfigured()) {
+        setCloudSyncStatus('local');
+        hasHydratedCloudRef.current = true;
+        if (isManual) {
+          showToast('Configure SUPABASE_URL and SUPABASE_ANON_KEY in App.jsx first');
+        }
+        return false;
+      }
 
       setCloudSyncStatus('syncing');
       setLastSyncError('');
@@ -966,53 +1005,41 @@ function CinemaApp() {
       : null;
 
       try {
-        const res = await fetch(
-          `${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}/json?poll=1&since=all`,
-                                {
-                                  cache: 'no-store',
-                                  signal: controller ? controller.signal : undefined
-                                }
-        );
+        const cleanUrl = SUPABASE_URL.replace(/\/+$/, '');
+        const endpoint = `${cleanUrl}/rest/v1/${encodeURIComponent(
+          SUPABASE_TABLE
+        )}?profile_id=eq.${encodeURIComponent(targetProfileId)}&select=state`;
+
+        const res = await fetch(endpoint, {
+          method: 'GET',
+          headers: buildSupabaseHeaders(),
+                                cache: 'no-store',
+                                signal: controller ? controller.signal : undefined
+        });
+
         if (!res.ok) {
-          throw new Error(`Sync fetch failed (${res.status})`);
-        }
-        const ndjsonText = await res.text();
-        const lines = ndjsonText
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean);
-
-        let latestPayload = null;
-        for (let i = lines.length - 1; i >= 0; i -= 1) {
-          try {
-            const evt = JSON.parse(lines[i]);
-            if (evt.event === 'message' && typeof evt.message === 'string') {
-              if (evt.message.startsWith('VXN1:') || evt.message.startsWith('VXN0:')) {
-                latestPayload = await decodeCompactSyncCode(evt.message);
-                break;
-              }
-            }
-          } catch {
-            // Skip malformed event lines.
-          }
+          throw new Error(`Supabase read failed (${res.status})`);
         }
 
-        if (latestPayload) {
-          applyParsedSyncState(latestPayload);
+        const rows = await res.json();
+        const savedState = Array.isArray(rows) && rows[0]?.state ? rows[0].state : null;
+
+        if (savedState && typeof savedState === 'object') {
+          applyParsedSyncState(savedState);
           setCloudSyncStatus('synced');
-          if (isManual) showToast('Pulled latest state from Live Cloud Room!');
+          if (isManual) showToast('Loaded bookmarks from Supabase!');
         } else {
           setCloudSyncStatus('synced');
-          if (isManual) showToast('Sync room connected');
+          if (isManual) showToast('Connected to Supabase profile');
         }
         return true;
       } catch (err) {
         const isAbort = err && err.name === 'AbortError';
         const msg = isAbort
-        ? 'Cloud pull timed out — opened cleanly in local mode'
+        ? 'Supabase read timed out — using local bookmarks'
         : err instanceof Error
         ? err.message
-        : 'Pull failed';
+        : 'Supabase read failed';
         setLastSyncError(msg);
         setCloudSyncStatus('local');
         if (isManual) showToast(msg);
@@ -1022,22 +1049,20 @@ function CinemaApp() {
         hasHydratedCloudRef.current = true;
       }
     },
-    [syncRoomKey, applyParsedSyncState, showToast]
+    [activeProfileId, applyParsedSyncState, showToast]
   );
 
-  // Silently toggles between DEFAULT_PUBLIC_SYNC_TOKEN and DOVE_SYNC_TOKEN and pulls state.
+  // Switches between PUBLIC_PROFILE_ID and PRIVATE_PROFILE_ID and pulls from Supabase.
   const toggleSyncToken = useCallback(() => {
-    const isUsingDove = syncRoomKey === DOVE_SYNC_TOKEN;
-    const nextToken = sanitizeSyncKey(isUsingDove ? DEFAULT_PUBLIC_SYNC_TOKEN : DOVE_SYNC_TOKEN);
-    setSyncRoomDraft(nextToken);
-    setSyncRoomKey(nextToken);
+    const nextProfileId = activeProfileId === PRIVATE_PROFILE_ID ? PUBLIC_PROFILE_ID : PRIVATE_PROFILE_ID;
+    setActiveProfileId(nextProfileId);
     setIsPublicListsUnlocked(false);
     setFooterDotOpen(false);
     setFooterPasscodeInput('');
-    pullStateFromCloud(false, nextToken);
-  }, [syncRoomKey, pullStateFromCloud]);
+    pullStateFromCloud(false, nextProfileId);
+  }, [activeProfileId, pullStateFromCloud]);
 
-  // Handles passcode verification in the footer faint dot trigger for public token removal unlock.
+  // Handles passcode verification in the footer faint dot trigger for public list removal unlock.
   const handleFooterPasscodeChange = useCallback(
     (rawVal) => {
       setFooterPasscodeInput(rawVal);
@@ -1051,7 +1076,7 @@ function CinemaApp() {
     [showToast]
   );
 
-  // Initial non-blocking hydration: supports #vxn= hash snapshots on load and pulls default sync room.
+  // Initial non-blocking hydration: supports #vxn= hash snapshots on load and pulls Supabase.
   useEffect(() => {
     if (initialMountHandledRef.current) return;
     initialMountHandledRef.current = true;
@@ -1068,27 +1093,28 @@ function CinemaApp() {
             return;
           }
         } catch {
-          // Fall through to default token cloud hydration if hash code is malformed.
+          // Fall through to Supabase hydration if hash code is malformed.
         }
       }
       if (!cancelled) {
-        await pullStateFromCloud(false, syncRoomKey || DEFAULT_PUBLIC_SYNC_TOKEN);
+        await pullStateFromCloud(false, activeProfileId);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [applyParsedSyncState, pullStateFromCloud, syncRoomKey]);
+  }, [applyParsedSyncState, pullStateFromCloud, activeProfileId]);
 
+  // Automatically writes bookmark/state changes to Supabase for the active profile.
   useEffect(() => {
-    if (!hasHydratedCloudRef.current || !syncRoomKey) return;
+    if (!hasHydratedCloudRef.current || !activeProfileId) return;
     const timer = setTimeout(() => {
-      pushStateToCloud(undefined, false);
+      pushStateToCloud(undefined, false, activeProfileId);
     }, 800);
     return () => clearTimeout(timer);
   }, [
-    syncRoomKey,
+    activeProfileId,
     darkMode,
     favorites,
     watchLater,
@@ -1101,11 +1127,10 @@ function CinemaApp() {
 
   useEffect(() => {
     if (!syncModalOpen) return;
-    setSyncRoomDraft(syncRoomKey || DEFAULT_PUBLIC_SYNC_TOKEN);
     encodeCompactSyncCode(buildCurrentSyncPayload())
     .then((code) => setCompactCodeOutput(code))
     .catch(() => setCompactCodeOutput(''));
-  }, [syncModalOpen, syncRoomKey, buildCurrentSyncPayload]);
+  }, [syncModalOpen, buildCurrentSyncPayload]);
 
   const copyTextWithFallback = useCallback(
     (text, labelKey, successMsg) => {
@@ -1547,9 +1572,9 @@ function CinemaApp() {
   ]);
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
-  const isPrivateTokenActive = syncRoomKey === DOVE_SYNC_TOKEN;
+  const isPrivateTokenActive = activeProfileId === PRIVATE_PROFILE_ID;
 
-  // Shift primary accents to emerald when using the private token while preserving rose on the public token.
+  // Shift primary accents to emerald when using the private profile while preserving rose on public.
   const brandPrimaryBg = isPrivateTokenActive ? 'bg-emerald-600' : 'bg-rose-600';
   const brandPrimaryHoverBg = isPrivateTokenActive ? 'hover:bg-emerald-700' : 'hover:bg-rose-700';
   const brandPrimaryText = isPrivateTokenActive ? 'text-emerald-500' : 'text-rose-600';
@@ -2319,6 +2344,24 @@ function CinemaApp() {
       )}
       </div>
     )}
+
+    <button
+    type="button"
+    onClick={() => setSyncModalOpen(true)}
+    className={`p-1.5 rounded-lg border transition flex items-center gap-1 text-xs font-bold ${
+      cloudSyncStatus === 'synced'
+      ? darkMode
+      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+      : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+      : darkMode
+      ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+    }`}
+    title={`Supabase Sync (${cloudSyncStatus})`}
+    aria-label="Open Supabase Sync & Backup"
+    >
+    <Cloud className="w-4 h-4" />
+    </button>
 
     <a
     href="https://vxngallery.vercel.app/"
@@ -4223,7 +4266,7 @@ function CinemaApp() {
     </div>
     </main>
 
-    {/* Cloud Sync & Portable Backup Modal */}
+    {/* Supabase Cloud Sync & Portable Backup Modal */}
     {syncModalOpen && (
       <div
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
@@ -4243,8 +4286,8 @@ function CinemaApp() {
       }`}
       >
       <h3 className="text-base font-extrabold flex items-center gap-2">
-      <Cloud className="w-4 h-4 text-rose-500" />
-      <span>Cross-Device Sync &amp; Backup</span>
+      <Cloud className="w-4 h-4 text-emerald-500" />
+      <span>Supabase Bookmarks ({cloudSyncStatus})</span>
       </h3>
       <button
       type="button"
@@ -4255,7 +4298,7 @@ function CinemaApp() {
       </button>
       </div>
 
-      {/* Option 1: Live Cloud Room via ntfy.sh */}
+      {/* Supabase Profile Read / Write Controls */}
       <div
       className={`p-4 rounded-2xl border space-y-3 ${
         darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
@@ -4263,97 +4306,61 @@ function CinemaApp() {
       >
       <div className="flex items-center justify-between gap-2">
       <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-500">
-      Option 1 &bull; Live Cloud Room ({cloudSyncStatus})
+      {isPrivateMode ? 'Private Profile (Personal)' : 'Public Profile (Users)'}
       </span>
-      <button
-      type="button"
-      onClick={() => {
-        const fresh = generateRandomSyncKey();
-        setSyncRoomDraft(fresh);
-        setSyncRoomKey(fresh);
-        pushStateToCloud(undefined, true);
-      }}
-      className="text-[11px] font-bold text-rose-500 hover:underline"
-      >
-      + Generate Sync Room Key
-      </button>
+      <span className="text-[11px] font-mono text-slate-400 truncate">
+      {activeProfileId}
+      </span>
       </div>
       <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-      Syncs automatically with your active Sync Room Key unless a custom{' '}
-      <span className="font-mono font-semibold">?sync=</span> key is specified in the URL.
+      Reads and writes <span className="font-mono">{SUPABASE_TABLE}</span> in Supabase using{' '}
+      <span className="font-mono">PUBLIC_PROFILE_ID</span> and{' '}
+      <span className="font-mono">PRIVATE_PROFILE_ID</span>.
       </p>
 
-      <div className="flex items-center gap-2">
-      <input
-      type="text"
-      value={syncRoomDraft}
-      onChange={(e) => setSyncRoomDraft(sanitizeSyncKey(e.target.value))}
-      placeholder="Enter Sync Room Key..."
-      className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
-        darkMode
-        ? 'bg-slate-950 border-slate-700 text-white'
-        : 'bg-white border-slate-200 text-slate-900'
-      }`}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
       <button
       type="button"
       onClick={() => {
-        const clean = sanitizeSyncKey(syncRoomDraft) || DEFAULT_PUBLIC_SYNC_TOKEN;
-        setSyncRoomDraft(clean);
-        setSyncRoomKey(clean);
-        pullStateFromCloud(true, clean);
+        const base = safeGetAppBaseUrl();
+        const shareUrl = `${base}?sync=${encodeURIComponent(activeProfileId)}`;
+        copyTextWithFallback(shareUrl, 'roomLink', 'Copied Profile Link!');
       }}
-      className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition shrink-0"
+      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition ${
+        darkMode
+        ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+        : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+      }`}
       >
-      Connect
+      {copiedFlag === 'roomLink' ? (
+        <CheckCheck className="w-3.5 h-3.5 text-emerald-500" />
+      ) : (
+        <Link2 className="w-3.5 h-3.5 text-sky-500" />
+      )}
+      <span>Copy Link</span>
+      </button>
+
+      <div className="flex items-center gap-1.5">
+      <button
+      type="button"
+      onClick={() => pullStateFromCloud(true, activeProfileId)}
+      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition ${
+        darkMode
+        ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+        : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+      }`}
+      >
+      <RefreshCw className="w-3 h-3" /> Read Supabase
+      </button>
+      <button
+      type="button"
+      onClick={() => pushStateToCloud(undefined, true, activeProfileId)}
+      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition"
+      >
+      Write Supabase
       </button>
       </div>
-
-      {syncRoomKey && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-        <button
-        type="button"
-        onClick={() => {
-          const base = safeGetAppBaseUrl();
-          const shareUrl = `${base}?sync=${encodeURIComponent(syncRoomKey)}`;
-          copyTextWithFallback(shareUrl, 'roomLink', 'Copied Magic Sync URL!');
-        }}
-        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition ${
-          darkMode
-          ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
-          : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-        }`}
-        >
-        {copiedFlag === 'roomLink' ? (
-          <CheckCheck className="w-3.5 h-3.5 text-emerald-500" />
-        ) : (
-          <Link2 className="w-3.5 h-3.5 text-sky-500" />
-        )}
-        <span>Copy Magic URL</span>
-        </button>
-
-        <div className="flex items-center gap-1.5">
-        <button
-        type="button"
-        onClick={() => pullStateFromCloud(true)}
-        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition ${
-          darkMode
-          ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
-          : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-        }`}
-        >
-        <RefreshCw className="w-3 h-3" /> Pull
-        </button>
-        <button
-        type="button"
-        onClick={() => pushStateToCloud(undefined, true)}
-        className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
-        >
-        Push Now
-        </button>
-        </div>
-        </div>
-      )}
+      </div>
 
       {lastSyncError && (
         <p className="text-rose-500 text-[11px] font-semibold break-words">{lastSyncError}</p>
@@ -4656,7 +4663,7 @@ function CinemaApp() {
         ? 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-slate-700'
         : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
       }`}
-      aria-label="Switch sync token"
+      aria-label="Switch sync profile"
       >
       <Feather className="w-3.5 h-3.5" />
       </button>
@@ -4672,7 +4679,7 @@ function CinemaApp() {
     <ExternalLink className="w-3 h-3 opacity-85" />
     </a>
 
-    {/* Subtle Fainting Dot Unlock Trigger (Public Token Mode Only) */}
+    {/* Subtle Fainting Dot Unlock Trigger (Public Profile Mode Only) */}
     {isPublicTokenMode && (
       <div className="inline-flex items-center gap-1.5">
       <button
