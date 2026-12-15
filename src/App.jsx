@@ -720,6 +720,10 @@ function CinemaApp() {
   // Stores an array of short review strings per scene key (`{ [sceneKey]: string[] }`).
   const [sceneReviews, setSceneReviews] = useState(() => safeGetJsonStorage('vxn_scene_reviews', {}));
   const [reviewDrafts, setReviewDrafts] = useState({});
+  // Scene requests sent by visitors in public mode and reviewed in private mode.
+  const [sceneRequests, setSceneRequests] = useState(() => safeGetJsonStorage('vxn_scene_requests', []));
+  const [sceneRequestDraft, setSceneRequestDraft] = useState('');
+  const [sceneRequestStudioDraft, setSceneRequestStudioDraft] = useState('vixen');
   const [leaderboardTab, setLeaderboardTab] = useState('scenes');
   const [leaderboardSort, setLeaderboardSort] = useState('score_desc');
 
@@ -841,6 +845,7 @@ function CinemaApp() {
     safeSetStorage('vxn_supabase_mode', isPrivateMode ? 'private' : 'public');
     safeSetStorage('vxn_scene_ratings', JSON.stringify(sceneRatings));
     safeSetStorage('vxn_scene_reviews', JSON.stringify(sceneReviews));
+    safeSetStorage('vxn_scene_requests', JSON.stringify(sceneRequests));
     safeSetStorage('vxn_favorites', JSON.stringify(favorites));
     safeSetStorage('vxn_watch_later', JSON.stringify(watchLater));
     safeSetStorage('vxn_channel_names', JSON.stringify(customChannelNames));
@@ -851,6 +856,7 @@ function CinemaApp() {
     isPrivateMode,
     sceneRatings,
     sceneReviews,
+    sceneRequests,
     favorites,
     watchLater,
     customChannelNames,
@@ -868,6 +874,7 @@ function CinemaApp() {
       watchLater,
       sceneRatings,
       sceneReviews,
+      sceneRequests,
       customChannelNames,
       pinnedChannelIds,
       savedMultiPresets
@@ -878,6 +885,7 @@ function CinemaApp() {
       watchLater,
       sceneRatings,
       sceneReviews,
+      sceneRequests,
       customChannelNames,
       pinnedChannelIds,
       savedMultiPresets
@@ -900,6 +908,9 @@ function CinemaApp() {
       });
       setSceneReviews(normalizedReviews);
     }
+    if (Array.isArray(parsed.sceneRequests)) {
+      setSceneRequests(parsed.sceneRequests);
+    }
     if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
     if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') {
       setCustomChannelNames(parsed.customChannelNames);
@@ -914,6 +925,7 @@ function CinemaApp() {
         parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {},
       sceneReviews:
         parsed.sceneReviews && typeof parsed.sceneReviews === 'object' ? parsed.sceneReviews : {},
+      sceneRequests: Array.isArray(parsed.sceneRequests) ? parsed.sceneRequests : [],
       customChannelNames:
         parsed.customChannelNames && typeof parsed.customChannelNames === 'object'
           ? parsed.customChannelNames
@@ -938,6 +950,7 @@ function CinemaApp() {
         watchLater: payload.watchLater,
         sceneRatings: payload.sceneRatings,
         sceneReviews: payload.sceneReviews,
+        sceneRequests: payload.sceneRequests,
         customChannelNames: payload.customChannelNames,
         pinnedChannelIds: payload.pinnedChannelIds,
         savedMultiPresets: payload.savedMultiPresets
@@ -1149,54 +1162,136 @@ function CinemaApp() {
     watchLater,
     sceneRatings,
     sceneReviews,
+    sceneRequests,
     customChannelNames,
     pinnedChannelIds,
     savedMultiPresets,
     pushStateToCloud
   ]);
+  // Adds a review note to a scene with no artificial character limit (works in both public and private modes).
+  const addSceneReview = useCallback(
+    (reviewKey, rawPhrase) => {
+      if (!reviewKey) return;
+      const phrase = String(rawPhrase || '').trim();
+      if (!phrase) return;
+      setSceneReviews((prev) => {
+        const existing = Array.isArray(prev[reviewKey]) ? prev[reviewKey] : [];
+        return {
+          ...prev,
+          [reviewKey]: [...existing, phrase]
+        };
+      });
+      setReviewDrafts((prev) => ({
+        ...prev,
+        [reviewKey]: ''
+      }));
+      showToast('Added review note');
+    },
+    [showToast]
+  );
 
-  useEffect(() => {
-    if (!syncModalOpen) return;
-    encodeCompactSyncCode(buildCurrentSyncPayload())
-      .then((code) => setCompactCodeOutput(code))
-      .catch(() => setCompactCodeOutput(''));
-  }, [syncModalOpen, buildCurrentSyncPayload]);
-
-  const copyTextWithFallback = useCallback(
-    (text, labelKey, successMsg) => {
-      if (!text) return;
-      try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard
-            .writeText(text)
-            .then(() => {
-              setCopiedFlag(labelKey);
-              setTimeout(() => setCopiedFlag(''), 2000);
-              showToast(successMsg);
-            })
-            .catch(() => {
-              // Fallback to execCommand below.
-            });
+  // Removes a single review phrase from a scene by index (locked in public mode until unlocked).
+  const removeSceneReview = useCallback(
+    (reviewKey, indexToRemove) => {
+      if (!reviewKey) return;
+      if (isPublicRemovalLocked) {
+        showToast('Removing review notes is locked in public mode');
+        return;
+      }
+      setSceneReviews((prev) => {
+        const existing = Array.isArray(prev[reviewKey]) ? prev[reviewKey] : [];
+        const updated = existing.filter((_, idx) => idx !== indexToRemove);
+        const next = { ...prev };
+        if (updated.length > 0) {
+          next[reviewKey] = updated;
+        } else {
+          delete next[reviewKey];
         }
-      } catch {
-        // Fallback below.
+        return next;
+      });
+      showToast('Removed review note');
+    },
+    [isPublicRemovalLocked, showToast]
+  );
+
+  // Submits a scene request from public mode and routes it into the private profile's request inbox.
+  const submitSceneRequest = useCallback(
+    async (rawRequest, studioTag) => {
+      const text = String(rawRequest || '').trim();
+      if (!text) return;
+
+      const newRequest = {
+        id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        text,
+        studio: studioTag || 'any',
+        createdAt: new Date().toISOString()
+      };
+
+      const nextPrivateRequests = [newRequest, ...sceneRequests];
+      setSceneRequests(nextPrivateRequests);
+      setSceneRequestDraft('');
+
+      // Persist directly to the private profile in Supabase when configured so public visitors deliver to the owner.
+      if (isSupabaseConfigured()) {
+        try {
+          const cleanUrl = SUPABASE_URL.replace(/\/+$/, '');
+          const endpoint = `${cleanUrl}/rest/v1/${encodeURIComponent(
+            SUPABASE_TABLE
+          )}?profile_id=eq.${encodeURIComponent(PRIVATE_PROFILE_ID)}&select=state`;
+          const res = await fetch(endpoint, {
+            method: 'GET',
+            headers: buildSupabaseHeaders(),
+            cache: 'no-store'
+          });
+          let privateState = {};
+          if (res.ok) {
+            const rows = await res.json();
+            if (Array.isArray(rows) && rows[0]?.state && typeof rows[0].state === 'object') {
+              privateState = rows[0].state;
+            }
+          }
+          const existingRemoteRequests = Array.isArray(privateState.sceneRequests)
+            ? privateState.sceneRequests
+            : [];
+          const mergedRequests = [
+            newRequest,
+            ...existingRemoteRequests.filter((r) => r && r.id !== newRequest.id)
+          ];
+          setSceneRequests(mergedRequests);
+
+          const writeEndpoint = `${cleanUrl}/rest/v1/${encodeURIComponent(
+            SUPABASE_TABLE
+          )}?on_conflict=profile_id`;
+          await fetch(writeEndpoint, {
+            method: 'POST',
+            headers: buildSupabaseHeaders('resolution=merge-duplicates,return=minimal'),
+            body: JSON.stringify([
+              {
+                profile_id: PRIVATE_PROFILE_ID,
+                state: {
+                  ...privateState,
+                  sceneRequests: mergedRequests,
+                  updatedAt: new Date().toISOString()
+                },
+                updated_at: new Date().toISOString()
+              }
+            ])
+          });
+        } catch {
+          // Local state already has the request; background sync will retry if needed.
+        }
       }
 
-      try {
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textarea);
-        setCopiedFlag(labelKey);
-        setTimeout(() => setCopiedFlag(''), 2000);
-        showToast(successMsg);
-      } catch {
-        showToast('Copy failed — please select and copy manually');
-      }
+      showToast('Sent to the owner');
+    },
+    [sceneRequests, showToast]
+  );
+
+  // Dismisses a single scene request from the owner's private request inbox.
+  const dismissSceneRequest = useCallback(
+    (requestId) => {
+      setSceneRequests((prev) => prev.filter((r) => r.id !== requestId));
+      showToast('Removed request');
     },
     [showToast]
   );
@@ -1363,48 +1458,6 @@ function CinemaApp() {
         }
         return next;
       });
-    },
-    [showToast]
-  );
-
-  // Adds a short review phrase to a scene (works in both public and private modes).
-  const addSceneReview = useCallback(
-    (reviewKey, rawPhrase) => {
-      if (!reviewKey) return;
-      const phrase = String(rawPhrase || '').trim().slice(0, 140);
-      if (!phrase) return;
-      setSceneReviews((prev) => {
-        const existing = Array.isArray(prev[reviewKey]) ? prev[reviewKey] : [];
-        return {
-          ...prev,
-          [reviewKey]: [...existing, phrase]
-        };
-      });
-      setReviewDrafts((prev) => ({
-        ...prev,
-        [reviewKey]: ''
-      }));
-      showToast('Added review note');
-    },
-    [showToast]
-  );
-
-  // Removes a single review phrase from a scene by index.
-  const removeSceneReview = useCallback(
-    (reviewKey, indexToRemove) => {
-      if (!reviewKey) return;
-      setSceneReviews((prev) => {
-        const existing = Array.isArray(prev[reviewKey]) ? prev[reviewKey] : [];
-        const updated = existing.filter((_, idx) => idx !== indexToRemove);
-        const next = { ...prev };
-        if (updated.length > 0) {
-          next[reviewKey] = updated;
-        } else {
-          delete next[reviewKey];
-        }
-        return next;
-      });
-      showToast('Removed review note');
     },
     [showToast]
   );
@@ -2173,69 +2226,75 @@ function CinemaApp() {
             </span>
           </div>
 
-          {/* Short Phrase Review Notes (Public & Private Modes) */}
-          <div className="pt-2 border-t border-slate-200/50 dark:border-slate-800/70 space-y-2">
+          {/* Short or Long Review Notes (Public & Private Modes) */}
+          <div className="pt-2 border-t border-violet-500/20 space-y-2">
             {currentReviews.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="space-y-1.5">
                 {currentReviews.map((phrase, idx) => (
-                  <span
+                  <div
                     key={`${ratingKey}-rev-${idx}`}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium border max-w-full ${
+                    className={`flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border ${
                       darkMode
-                        ? 'bg-slate-900/90 border-slate-700/80 text-slate-200'
-                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                        ? 'bg-violet-950/35 border-violet-500/30 text-violet-100'
+                        : 'bg-violet-50/80 border-violet-200 text-violet-950'
                     }`}
                   >
-                    <span className="truncate">{phrase}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeSceneReview(ratingKey, idx)}
-                      className="text-slate-400 hover:text-rose-500 shrink-0 transition"
-                      title="Remove note"
-                      aria-label={`Remove note: ${phrase}`}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
+                    <span className="whitespace-pre-wrap break-words leading-relaxed flex-1">
+                      {phrase}
+                    </span>
+                    {!isPublicRemovalLocked && (
+                      <button
+                        type="button"
+                        onClick={() => removeSceneReview(ratingKey, idx)}
+                        className="text-violet-400 hover:text-rose-500 shrink-0 transition mt-0.5"
+                        title="Remove note"
+                        aria-label={`Remove note: ${phrase}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 ))}
               </div>
             )}
 
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
+            <div className="flex items-end gap-1.5">
+              <textarea
+                rows={1}
                 value={draftText}
-                maxLength={140}
-                onChange={(e) =>
+                onChange={(e) => {
                   setReviewDrafts((prev) => ({
                     ...prev,
                     [ratingKey]: e.target.value
-                  }))
-                }
+                  }));
+                  e.target.style.height = 'auto';
+                  e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     addSceneReview(ratingKey, draftText);
+                    e.currentTarget.style.height = 'auto';
                   }
                 }}
-                placeholder="Add short review phrase..."
-                aria-label={`Add review phrase for ${item.sceneTitle}`}
-                className={`flex-1 min-w-0 px-2.5 py-1 rounded-lg border text-[11px] font-medium focus:outline-none ${brandBorderFocus} ${
+                placeholder="Write a review of any length..."
+                aria-label={`Write a review for ${item.sceneTitle}`}
+                className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium focus:outline-none focus:ring-2 resize-none leading-snug ${
                   darkMode
-                    ? 'bg-slate-900 border-slate-700/80 text-slate-200 placeholder-slate-500'
-                    : 'bg-slate-50 border-slate-200 text-slate-800 placeholder-slate-400'
+                    ? 'bg-violet-950/25 border-violet-500/35 text-violet-100 placeholder-violet-300/50 focus:ring-violet-500/30 focus:border-violet-400'
+                    : 'bg-violet-50/60 border-violet-200 text-violet-950 placeholder-violet-500/60 focus:ring-violet-500/20 focus:border-violet-400'
                 }`}
               />
               <button
                 type="button"
                 onClick={() => addSceneReview(ratingKey, draftText)}
                 disabled={!draftText.trim()}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition shrink-0 ${
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition shrink-0 ${
                   draftText.trim()
-                    ? `${brandPrimaryBg} ${brandPrimaryHoverBg} text-white`
+                    ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-2xs'
                     : darkMode
-                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                    : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                    ? 'bg-violet-950/40 text-violet-400/40 border border-violet-500/20 cursor-not-allowed'
+                    : 'bg-violet-100/70 text-violet-400 border border-violet-200/70 cursor-not-allowed'
                 }`}
               >
                 Add
@@ -3087,6 +3146,152 @@ function CinemaApp() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
                       {watchlistItems.slice(0, 8).map((scene) => renderSceneCard(scene, false))}
                     </div>
+                  </div>
+                )}
+
+                {/* Request a Scene (Public) / Requested Scenes Inbox (Private) */}
+                {isPublicTokenMode ? (
+                  <div
+                    className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${
+                      darkMode
+                        ? 'bg-gradient-to-br from-cyan-950/45 via-[#131c2e] to-indigo-950/35 border-cyan-500/35 shadow-lg shadow-cyan-950/20'
+                        : 'bg-gradient-to-br from-cyan-50/90 via-white to-indigo-50/70 border-cyan-200 shadow-2xs'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3
+                        className={`text-sm sm:text-base font-extrabold flex items-center gap-2 ${
+                          darkMode ? 'text-cyan-200' : 'text-cyan-950'
+                        }`}
+                      >
+                        <Sparkles className="w-4 h-4 text-cyan-500" />
+                        <span>Request a Scene</span>
+                      </h3>
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          darkMode ? 'text-cyan-300/75' : 'text-cyan-700/80'
+                        }`}
+                      >
+                        Sent privately to the owner
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <select
+                        value={sceneRequestStudioDraft}
+                        onChange={(e) => setSceneRequestStudioDraft(e.target.value)}
+                        aria-label="Preferred studio for scene request"
+                        className={`px-3 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
+                          darkMode
+                            ? 'bg-cyan-950/50 border-cyan-500/35 text-cyan-100 focus:ring-cyan-500/30 focus:border-cyan-400'
+                            : 'bg-cyan-50/80 border-cyan-200 text-cyan-950 focus:ring-cyan-500/20 focus:border-cyan-400'
+                        }`}
+                      >
+                        <option value="vixen">Vixen</option>
+                        <option value="tushy">Tushy</option>
+                        <option value="tushyraw">TushyRaw</option>
+                        <option value="blacked">Blacked</option>
+                        <option value="blackedraw">BlackedRaw</option>
+                        <option value="any">Any Studio</option>
+                      </select>
+
+                      <input
+                        type="text"
+                        value={sceneRequestDraft}
+                        onChange={(e) => setSceneRequestDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft);
+                          }
+                        }}
+                        placeholder="Describe the scene, performer, or title you want added..."
+                        aria-label="Request a scene description"
+                        className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${
+                          darkMode
+                            ? 'bg-cyan-950/40 border-cyan-500/35 text-cyan-50 placeholder-cyan-300/50 focus:ring-cyan-500/30 focus:border-cyan-400'
+                            : 'bg-cyan-50/70 border-cyan-200 text-cyan-950 placeholder-cyan-600/60 focus:ring-cyan-500/20 focus:border-cyan-400'
+                        }`}
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft)}
+                        disabled={!sceneRequestDraft.trim()}
+                        className={`px-5 py-2.5 rounded-xl text-xs font-extrabold transition shrink-0 ${
+                          sceneRequestDraft.trim()
+                            ? 'bg-cyan-600 hover:bg-cyan-700 text-white shadow-2xs'
+                            : darkMode
+                            ? 'bg-cyan-950/40 text-cyan-400/40 border border-cyan-500/20 cursor-not-allowed'
+                            : 'bg-cyan-100/70 text-cyan-400 border border-cyan-200/70 cursor-not-allowed'
+                        }`}
+                      >
+                        Send
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${
+                      darkMode ? 'bg-[#131c2e] border-slate-800' : 'bg-white border-slate-200 shadow-2xs'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3
+                        className={`text-sm sm:text-base font-extrabold flex items-center gap-2 ${
+                          darkMode ? 'text-white' : 'text-slate-900'
+                        }`}
+                      >
+                        <Sparkles className="w-4 h-4 text-emerald-500" />
+                        <span>Scene Requests</span>
+                        <span className="text-xs font-semibold text-slate-400">
+                          ({sceneRequests.length})
+                        </span>
+                      </h3>
+                      <span className="text-[11px] font-bold text-emerald-500">Private Inbox</span>
+                    </div>
+
+                    {sceneRequests.length === 0 ? (
+                      <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                        No scene requests yet. Requests submitted in public mode will appear here.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {sceneRequests.map((req) => (
+                          <div
+                            key={req.id}
+                            className={`p-3 rounded-xl border flex items-start justify-between gap-3 ${
+                              darkMode
+                                ? 'bg-slate-900/80 border-slate-800 text-slate-200'
+                                : 'bg-slate-50 border-slate-200 text-slate-800'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                                  {req.studio || 'any'}
+                                </span>
+                                <span className="text-[11px] text-slate-400">
+                                  {req.createdAt ? new Date(req.createdAt).toLocaleString() : ''}
+                                </span>
+                              </div>
+                              <p className="text-xs sm:text-sm font-semibold break-words">
+                                {req.text}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => dismissSceneRequest(req.id)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition shrink-0"
+                              title="Remove request"
+                              aria-label="Remove scene request"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </>
