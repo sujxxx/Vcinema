@@ -157,6 +157,9 @@ function safeGetUrlHashSyncCode() {
  */
 function safeGetAppBaseUrl() {
   try {
+    if (typeof window === 'undefined' && typeof globalThis !== 'undefined') {
+      return '';
+    }
     if (typeof window !== 'undefined' && window.location) {
       return `${window.location.origin}${window.location.pathname}`;
     }
@@ -717,13 +720,21 @@ function CinemaApp() {
   const [copiedFlag, setCopiedFlag] = useState('');
 
   const [sceneRatings, setSceneRatings] = useState(() => safeGetJsonStorage('vxn_scene_ratings', {}));
-  // Stores an array of short review strings per scene key (`{ [sceneKey]: string[] }`).
+  // Stores an array of review note strings per scene key (`{ [sceneKey]: string[] }`).
   const [sceneReviews, setSceneReviews] = useState(() => safeGetJsonStorage('vxn_scene_reviews', {}));
   const [reviewDrafts, setReviewDrafts] = useState({});
   // Scene requests sent by visitors in public mode and reviewed in private mode.
   const [sceneRequests, setSceneRequests] = useState(() => safeGetJsonStorage('vxn_scene_requests', []));
   const [sceneRequestDraft, setSceneRequestDraft] = useState('');
   const [sceneRequestStudioDraft, setSceneRequestStudioDraft] = useState('vixen');
+  // Followed/bookmarked performers for quick filtering and spotlighting.
+  const [followedPerformers, setFollowedPerformers] = useState(() =>
+    safeGetJsonStorage('vxn_followed_performers', [])
+  );
+  // Smart quick-filter chip on Home & Studio views.
+  const [smartFilterChip, setSmartFilterChip] = useState('all');
+  // Studio filter inside Watchlist & Watch Later views.
+  const [listStudioFilter, setListStudioFilter] = useState('all');
   const [leaderboardTab, setLeaderboardTab] = useState('scenes');
   const [leaderboardSort, setLeaderboardSort] = useState('score_desc');
 
@@ -771,7 +782,7 @@ function CinemaApp() {
   const [studioMonthFilter, setStudioMonthFilter] = useState('all');
   const [studioSort, setStudioSort] = useState('date_desc');
   const [perfSearchQuery, setPerfSearchQuery] = useState('');
-  const [perfSort, setPerfSort] = useState('count_desc');
+  const [perfSort, setPerfSort] = useState('followed');
   const [liveSearchQuery, setLiveSearchQuery] = useState('');
 
   const [currentLiveChannelIndex, setCurrentLiveChannelIndex] = useState(0);
@@ -800,6 +811,7 @@ function CinemaApp() {
   const [toastMessage, setToastMessage] = useState(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState('local');
   const [lastSyncError, setLastSyncError] = useState('');
+  const [showScrollTopBtn, setShowScrollTopBtn] = useState(false);
   const searchInputRef = useRef(null);
   const topBarSearchContainerRef = useRef(null);
   const topBarSearchInputRef = useRef(null);
@@ -815,6 +827,15 @@ function CinemaApp() {
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
+  }, []);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      setShowScrollTopBtn(window.scrollY > 520);
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll();
+    return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
   // Close top-bar quick search dropdown and collapse input on outside click.
@@ -846,6 +867,7 @@ function CinemaApp() {
     safeSetStorage('vxn_scene_ratings', JSON.stringify(sceneRatings));
     safeSetStorage('vxn_scene_reviews', JSON.stringify(sceneReviews));
     safeSetStorage('vxn_scene_requests', JSON.stringify(sceneRequests));
+    safeSetStorage('vxn_followed_performers', JSON.stringify(followedPerformers));
     safeSetStorage('vxn_favorites', JSON.stringify(favorites));
     safeSetStorage('vxn_watch_later', JSON.stringify(watchLater));
     safeSetStorage('vxn_channel_names', JSON.stringify(customChannelNames));
@@ -857,6 +879,7 @@ function CinemaApp() {
     sceneRatings,
     sceneReviews,
     sceneRequests,
+    followedPerformers,
     favorites,
     watchLater,
     customChannelNames,
@@ -875,6 +898,7 @@ function CinemaApp() {
       sceneRatings,
       sceneReviews,
       sceneRequests,
+      followedPerformers,
       customChannelNames,
       pinnedChannelIds,
       savedMultiPresets
@@ -886,6 +910,7 @@ function CinemaApp() {
       sceneRatings,
       sceneReviews,
       sceneRequests,
+      followedPerformers,
       customChannelNames,
       pinnedChannelIds,
       savedMultiPresets
@@ -909,7 +934,15 @@ function CinemaApp() {
       setSceneReviews(normalizedReviews);
     }
     if (Array.isArray(parsed.sceneRequests)) {
-      setSceneRequests(parsed.sceneRequests);
+      setSceneRequests(
+        parsed.sceneRequests.map((r) => ({
+          ...r,
+          status: r.status || 'new'
+        }))
+      );
+    }
+    if (Array.isArray(parsed.followedPerformers)) {
+      setFollowedPerformers(parsed.followedPerformers);
     }
     if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
     if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') {
@@ -926,6 +959,7 @@ function CinemaApp() {
       sceneReviews:
         parsed.sceneReviews && typeof parsed.sceneReviews === 'object' ? parsed.sceneReviews : {},
       sceneRequests: Array.isArray(parsed.sceneRequests) ? parsed.sceneRequests : [],
+      followedPerformers: Array.isArray(parsed.followedPerformers) ? parsed.followedPerformers : [],
       customChannelNames:
         parsed.customChannelNames && typeof parsed.customChannelNames === 'object'
           ? parsed.customChannelNames
@@ -951,6 +985,7 @@ function CinemaApp() {
         sceneRatings: payload.sceneRatings,
         sceneReviews: payload.sceneReviews,
         sceneRequests: payload.sceneRequests,
+        followedPerformers: payload.followedPerformers,
         customChannelNames: payload.customChannelNames,
         pinnedChannelIds: payload.pinnedChannelIds,
         savedMultiPresets: payload.savedMultiPresets
@@ -1112,7 +1147,7 @@ function CinemaApp() {
         setIsPublicListsUnlocked(true);
         setFooterDotOpen(false);
         setFooterPasscodeInput('');
-        showToast('Watchlist & Watch Later removal unlocked');
+        showToast('Watchlist, Watch Later & Note removal unlocked');
       }
     },
     [showToast]
@@ -1151,6 +1186,9 @@ function CinemaApp() {
   // Automatically writes bookmark/state changes to Supabase for the active profile.
   useEffect(() => {
     if (!hasHydratedCloudRef.current || !activeProfileId) return;
+    if (isSupabaseConfigured()) {
+      setCloudSyncStatus('pending');
+    }
     const timer = setTimeout(() => {
       pushStateToCloud(undefined, false, activeProfileId);
     }, 800);
@@ -1163,135 +1201,55 @@ function CinemaApp() {
     sceneRatings,
     sceneReviews,
     sceneRequests,
+    followedPerformers,
     customChannelNames,
     pinnedChannelIds,
     savedMultiPresets,
     pushStateToCloud
   ]);
-  // Adds a review note to a scene with no artificial character limit (works in both public and private modes).
-  const addSceneReview = useCallback(
-    (reviewKey, rawPhrase) => {
-      if (!reviewKey) return;
-      const phrase = String(rawPhrase || '').trim();
-      if (!phrase) return;
-      setSceneReviews((prev) => {
-        const existing = Array.isArray(prev[reviewKey]) ? prev[reviewKey] : [];
-        return {
-          ...prev,
-          [reviewKey]: [...existing, phrase]
-        };
-      });
-      setReviewDrafts((prev) => ({
-        ...prev,
-        [reviewKey]: ''
-      }));
-      showToast('Added review note');
-    },
-    [showToast]
-  );
 
-  // Removes a single review phrase from a scene by index (locked in public mode until unlocked).
-  const removeSceneReview = useCallback(
-    (reviewKey, indexToRemove) => {
-      if (!reviewKey) return;
-      if (isPublicRemovalLocked) {
-        showToast('Removing review notes is locked in public mode');
-        return;
-      }
-      setSceneReviews((prev) => {
-        const existing = Array.isArray(prev[reviewKey]) ? prev[reviewKey] : [];
-        const updated = existing.filter((_, idx) => idx !== indexToRemove);
-        const next = { ...prev };
-        if (updated.length > 0) {
-          next[reviewKey] = updated;
-        } else {
-          delete next[reviewKey];
-        }
-        return next;
-      });
-      showToast('Removed review note');
-    },
-    [isPublicRemovalLocked, showToast]
-  );
+  useEffect(() => {
+    if (!syncModalOpen) return;
+    encodeCompactSyncCode(buildCurrentSyncPayload())
+      .then((code) => setCompactCodeOutput(code))
+      .catch(() => setCompactCodeOutput(''));
+  }, [syncModalOpen, buildCurrentSyncPayload]);
 
-  // Submits a scene request from public mode and routes it into the private profile's request inbox.
-  const submitSceneRequest = useCallback(
-    async (rawRequest, studioTag) => {
-      const text = String(rawRequest || '').trim();
+  const copyTextWithFallback = useCallback(
+    (text, labelKey, successMsg) => {
       if (!text) return;
-
-      const newRequest = {
-        id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        text,
-        studio: studioTag || 'any',
-        createdAt: new Date().toISOString()
-      };
-
-      const nextPrivateRequests = [newRequest, ...sceneRequests];
-      setSceneRequests(nextPrivateRequests);
-      setSceneRequestDraft('');
-
-      // Persist directly to the private profile in Supabase when configured so public visitors deliver to the owner.
-      if (isSupabaseConfigured()) {
-        try {
-          const cleanUrl = SUPABASE_URL.replace(/\/+$/, '');
-          const endpoint = `${cleanUrl}/rest/v1/${encodeURIComponent(
-            SUPABASE_TABLE
-          )}?profile_id=eq.${encodeURIComponent(PRIVATE_PROFILE_ID)}&select=state`;
-          const res = await fetch(endpoint, {
-            method: 'GET',
-            headers: buildSupabaseHeaders(),
-            cache: 'no-store'
-          });
-          let privateState = {};
-          if (res.ok) {
-            const rows = await res.json();
-            if (Array.isArray(rows) && rows[0]?.state && typeof rows[0].state === 'object') {
-              privateState = rows[0].state;
-            }
-          }
-          const existingRemoteRequests = Array.isArray(privateState.sceneRequests)
-            ? privateState.sceneRequests
-            : [];
-          const mergedRequests = [
-            newRequest,
-            ...existingRemoteRequests.filter((r) => r && r.id !== newRequest.id)
-          ];
-          setSceneRequests(mergedRequests);
-
-          const writeEndpoint = `${cleanUrl}/rest/v1/${encodeURIComponent(
-            SUPABASE_TABLE
-          )}?on_conflict=profile_id`;
-          await fetch(writeEndpoint, {
-            method: 'POST',
-            headers: buildSupabaseHeaders('resolution=merge-duplicates,return=minimal'),
-            body: JSON.stringify([
-              {
-                profile_id: PRIVATE_PROFILE_ID,
-                state: {
-                  ...privateState,
-                  sceneRequests: mergedRequests,
-                  updatedAt: new Date().toISOString()
-                },
-                updated_at: new Date().toISOString()
-              }
-            ])
-          });
-        } catch {
-          // Local state already has the request; background sync will retry if needed.
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard
+            .writeText(text)
+            .then(() => {
+              setCopiedFlag(labelKey);
+              setTimeout(() => setCopiedFlag(''), 2000);
+              showToast(successMsg);
+            })
+            .catch(() => {
+              // Fallback to execCommand below.
+            });
         }
+      } catch {
+        // Fallback below.
       }
 
-      showToast('Sent to the owner');
-    },
-    [sceneRequests, showToast]
-  );
-
-  // Dismisses a single scene request from the owner's private request inbox.
-  const dismissSceneRequest = useCallback(
-    (requestId) => {
-      setSceneRequests((prev) => prev.filter((r) => r.id !== requestId));
-      showToast('Removed request');
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        setCopiedFlag(labelKey);
+        setTimeout(() => setCopiedFlag(''), 2000);
+        showToast(successMsg);
+      } catch {
+        showToast('Copy failed — please select and copy manually');
+      }
     },
     [showToast]
   );
@@ -1384,6 +1342,8 @@ function CinemaApp() {
     setSelectedPerformerFilter(null);
     setSelectedPerformerStudioFilter('all');
     setSelectedCoStarFilter(null);
+    setSmartFilterChip('all');
+    setListStudioFilter('all');
     setStudioYearFilter('all');
     setStudioMonthFilter('all');
     setStudioVisibleCount(PAGE_BATCH_SIZE);
@@ -1462,6 +1422,179 @@ function CinemaApp() {
     [showToast]
   );
 
+  const addSceneReview = useCallback(
+    (ratingKey, rawPhrase) => {
+      if (!ratingKey) return;
+      const cleanPhrase = String(rawPhrase || '').trim();
+      if (!cleanPhrase) return;
+      setSceneReviews((prev) => {
+        const existing = Array.isArray(prev[ratingKey]) ? prev[ratingKey] : [];
+        return {
+          ...prev,
+          [ratingKey]: [...existing, cleanPhrase]
+        };
+      });
+      setReviewDrafts((prev) => ({
+        ...prev,
+        [ratingKey]: ''
+      }));
+      showToast('Added review note');
+    },
+    [showToast]
+  );
+
+  const removeSceneReview = useCallback(
+    (ratingKey, indexToRemove) => {
+      if (!ratingKey) return;
+      if (isPublicRemovalLocked) {
+        showToast('Removing review notes is locked in public mode');
+        return;
+      }
+      setSceneReviews((prev) => {
+        const existing = Array.isArray(prev[ratingKey]) ? prev[ratingKey] : [];
+        const updated = existing.filter((_, idx) => idx !== indexToRemove);
+        const next = { ...prev };
+        if (updated.length > 0) {
+          next[ratingKey] = updated;
+        } else {
+          delete next[ratingKey];
+        }
+        return next;
+      });
+      showToast('Removed review note');
+    },
+    [isPublicRemovalLocked, showToast]
+  );
+
+  // Submits a scene request from public mode and routes it into the private profile's request inbox.
+  const submitSceneRequest = useCallback(
+    async (rawRequest, studioTag) => {
+      const text = String(rawRequest || '').trim();
+      if (!text) return;
+
+      const newRequest = {
+        id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        text,
+        studio: studioTag || 'any',
+        status: 'new',
+        createdAt: new Date().toISOString()
+      };
+
+      const nextRequests = [newRequest, ...sceneRequests];
+      setSceneRequests(nextRequests);
+      setSceneRequestDraft('');
+      safeSetStorage('vxn_scene_requests', JSON.stringify(nextRequests));
+
+      if (isSupabaseConfigured()) {
+        try {
+          const cleanUrl = SUPABASE_URL.replace(/\/+$/, '');
+          const endpoint = `${cleanUrl}/rest/v1/${encodeURIComponent(SUPABASE_TABLE)}?profile_id=eq.${encodeURIComponent(PRIVATE_PROFILE_ID)}&select=state`;
+          const getRes = await fetch(endpoint, {
+            method: 'GET',
+            headers: buildSupabaseHeaders(),
+            cache: 'no-store'
+          });
+          let existingPrivateState = {};
+          if (getRes.ok) {
+            const rows = await getRes.json();
+            if (Array.isArray(rows) && rows[0]?.state && typeof rows[0].state === 'object') {
+              existingPrivateState = rows[0].state;
+            }
+          }
+          const existingPrivateRequests = Array.isArray(existingPrivateState.sceneRequests)
+            ? existingPrivateState.sceneRequests
+            : [];
+          const mergedPrivatePayload = {
+            ...existingPrivateState,
+            v: 1,
+            backend: 'supabase',
+            updatedAt: new Date().toISOString(),
+            sceneRequests: [newRequest, ...existingPrivateRequests]
+          };
+          const upsertUrl = `${cleanUrl}/rest/v1/${encodeURIComponent(SUPABASE_TABLE)}?on_conflict=profile_id`;
+          await fetch(upsertUrl, {
+            method: 'POST',
+            headers: buildSupabaseHeaders('resolution=merge-duplicates,return=minimal'),
+            body: JSON.stringify([
+              {
+                profile_id: PRIVATE_PROFILE_ID,
+                state: mergedPrivatePayload,
+                updated_at: new Date().toISOString()
+              }
+            ])
+          });
+        } catch {
+          // Local storage still retains the request if network is unavailable.
+        }
+      }
+
+      showToast('Sent to the owner');
+    },
+    [sceneRequests, showToast]
+  );
+
+  // Updates status tag ('new' | 'added' | 'queued' | 'unavailable') on a private request item.
+  const updateSceneRequestStatus = useCallback(
+    (requestId, nextStatus) => {
+      setSceneRequests((prev) =>
+        prev.map((r) => (r.id === requestId ? { ...r, status: nextStatus } : r))
+      );
+      showToast(`Marked request as ${nextStatus}`);
+    },
+    [showToast]
+  );
+
+  // Dismisses a single scene request from the owner's private request inbox.
+  const dismissSceneRequest = useCallback(
+    (requestId) => {
+      setSceneRequests((prev) => prev.filter((r) => r.id !== requestId));
+      showToast('Removed request');
+    },
+    [showToast]
+  );
+
+  // Toggles following/bookmarking a performer.
+  const toggleFollowPerformer = useCallback(
+    (perfName) => {
+      if (!perfName) return;
+      setFollowedPerformers((prev) => {
+        const exists = prev.includes(perfName);
+        showToast(exists ? `Unfollowed ${perfName}` : `Following ${perfName}`);
+        return exists ? prev.filter((p) => p !== perfName) : [perfName, ...prev];
+      });
+    },
+    [showToast]
+  );
+
+  // Moves all Watch Later items into Watchlist without duplicates.
+  const moveAllWatchLaterToWatchlist = useCallback(() => {
+    if (watchLater.length === 0) return;
+    setFavorites((prev) => Array.from(new Set([...watchLater, ...prev])));
+    showToast(`Added ${watchLater.length} Watch Later scenes to Watchlist`);
+  }, [watchLater, showToast]);
+
+  // Evaluates whether a scene matches the active smart filter chip.
+  const matchesSmartChip = useCallback(
+    (item) => {
+      if (smartFilterChip === 'all') return true;
+      const key = item.link || item.id;
+      const reviews = sceneReviews[key];
+      const hasRev = Array.isArray(reviews) && reviews.length > 0;
+      const ratingVal = sceneRatings[key] || 0;
+      const inFav = Boolean(item.link && favorites.includes(item.link));
+      const inWL = Boolean(item.link && watchLater.includes(item.link));
+      const hasFollowed = item.performers.some((p) => followedPerformers.includes(p));
+
+      if (smartFilterChip === 'has_review') return hasRev;
+      if (smartFilterChip === 'in_watchlist') return inFav;
+      if (smartFilterChip === 'in_watchlater') return inWL;
+      if (smartFilterChip === 'rated_8_plus') return ratingVal >= 8;
+      if (smartFilterChip === 'followed_perf') return hasFollowed;
+      return true;
+    },
+    [smartFilterChip, sceneReviews, sceneRatings, favorites, watchLater, followedPerformers]
+  );
+
   /**
    * Rolls a random selection of up to 4 scenes for the specified studio.
    */
@@ -1499,6 +1632,7 @@ function CinemaApp() {
     setAdvYear('all');
     setAdvMonth('all');
     setAdvSort('date_desc');
+    setSmartFilterChip('all');
     setSearchInput('');
     setDebouncedSearch('');
     setHomeVisibleCount(PAGE_BATCH_SIZE);
@@ -1544,6 +1678,52 @@ function CinemaApp() {
       } else {
         next[slotIdx] = Number(rawVal);
       }
+      return next;
+    });
+  }, []);
+
+  // Populates empty slots in the active multi-grid layout, prioritizing pinned channels.
+  const autoFillMultiGridSlots = useCallback(() => {
+    const slotCount = parseInt(activeMultiLayout, 10) || 2;
+    const orderedIds = [
+      ...pinnedChannelIds.filter((id) => liveChannels.some((c) => c.id === id)),
+      ...liveChannels.map((c) => c.id).filter((id) => !pinnedChannelIds.includes(id))
+    ];
+    const usedIds = new Set(Object.values(multiStreamSlots));
+    const remainingPool = orderedIds.filter((id) => !usedIds.has(id));
+    let poolIdx = 0;
+
+    setMultiStreamSlots((prev) => {
+      const next = { ...prev };
+      for (let i = 0; i < slotCount; i += 1) {
+        if (next[i] === undefined && poolIdx < remainingPool.length) {
+          next[i] = remainingPool[poolIdx];
+          poolIdx += 1;
+        }
+      }
+      return next;
+    });
+    showToast('Auto-filled empty grid slots');
+  }, [activeMultiLayout, pinnedChannelIds, liveChannels, multiStreamSlots, showToast]);
+
+  // Clears all assigned streams in the current multi-grid.
+  const clearAllMultiGridSlots = useCallback(() => {
+    setMultiStreamSlots({});
+    setSoloSlotIndex(null);
+    showToast('Cleared all grid slots');
+  }, [showToast]);
+
+  // Swaps assigned streams between two grid slots.
+  const swapMultiGridSlots = useCallback((slotA, slotB) => {
+    if (slotA === slotB) return;
+    setMultiStreamSlots((prev) => {
+      const next = { ...prev };
+      const valA = next[slotA];
+      const valB = next[slotB];
+      if (valB === undefined) delete next[slotA];
+      else next[slotA] = valB;
+      if (valA === undefined) delete next[slotB];
+      else next[slotB] = valA;
       return next;
     });
   }, []);
@@ -1778,6 +1958,7 @@ function CinemaApp() {
 
   const homeFilteredItems = useMemo(() => {
     const filtered = itemsData.filter((item) => {
+      if (!matchesSmartChip(item)) return false;
       if (advStudio !== 'all' && item.studio !== advStudio) return false;
       if (advPerformer !== 'all' && !item.performers.includes(advPerformer)) return false;
       if (advYear !== 'all') {
@@ -1800,6 +1981,7 @@ function CinemaApp() {
     return sortItemsList(filtered, advSort);
   }, [
     itemsData,
+    matchesSmartChip,
     advStudio,
     advPerformer,
     advYear,
@@ -1823,14 +2005,18 @@ function CinemaApp() {
   }, [itemsData, quickSearchQuery, sceneRatings]);
 
   const watchlistItems = useMemo(() => {
-    const matched = itemsData.filter((i) => favorites.includes(i.link));
+    const matched = itemsData.filter(
+      (i) => favorites.includes(i.link) && (listStudioFilter === 'all' || i.studio === listStudioFilter)
+    );
     return sortItemsList(matched, watchlistSort, favorites);
-  }, [itemsData, favorites, watchlistSort]);
+  }, [itemsData, favorites, watchlistSort, listStudioFilter]);
 
   const watchLaterItems = useMemo(() => {
-    const matched = itemsData.filter((i) => watchLater.includes(i.link));
+    const matched = itemsData.filter(
+      (i) => watchLater.includes(i.link) && (listStudioFilter === 'all' || i.studio === listStudioFilter)
+    );
     return sortItemsList(matched, watchLaterSort, watchLater);
-  }, [itemsData, watchLater, watchLaterSort]);
+  }, [itemsData, watchLater, watchLaterSort, listStudioFilter]);
 
   const luckyScenes = useMemo(() => {
     void luckySeed;
@@ -1870,7 +2056,7 @@ function CinemaApp() {
   }, [itemsData, currentTab, studioYearFilter]);
 
   const studioFilteredItems = useMemo(() => {
-    let workingList = itemsData.filter((i) => i.studio === currentTab);
+    let workingList = itemsData.filter((i) => i.studio === currentTab && matchesSmartChip(i));
     if (studioYearFilter !== 'all') {
       workingList = workingList.filter((item) => item.dateStr.substring(0, 4) === studioYearFilter);
       if (studioMonthFilter !== 'all') {
@@ -1888,6 +2074,7 @@ function CinemaApp() {
   }, [
     itemsData,
     currentTab,
+    matchesSmartChip,
     studioYearFilter,
     studioMonthFilter,
     studioSearchQuery,
@@ -1908,13 +2095,18 @@ function CinemaApp() {
   const directoryPerformers = useMemo(() => {
     let list = Object.keys(performersMap).map((p) => ({
       name: p,
-      count: performersMap[p].length
+      count: performersMap[p].length,
+      followed: followedPerformers.includes(p)
     }));
     if (perfSearchQuery.trim().length > 0) {
       const q = perfSearchQuery.toLowerCase().trim();
       list = list.filter((p) => p.name.toLowerCase().includes(q));
     }
-    if (perfSort === 'count_desc') {
+    if (perfSort === 'followed') {
+      list.sort(
+        (a, b) => Number(b.followed) - Number(a.followed) || b.count - a.count || a.name.localeCompare(b.name)
+      );
+    } else if (perfSort === 'count_desc') {
       list.sort((a, b) => b.count - a.count);
     } else if (perfSort === 'count_asc') {
       list.sort((a, b) => a.count - b.count);
@@ -1922,7 +2114,7 @@ function CinemaApp() {
       list.sort((a, b) => a.name.localeCompare(b.name));
     }
     return list;
-  }, [performersMap, perfSearchQuery, perfSort]);
+  }, [performersMap, followedPerformers, perfSearchQuery, perfSort]);
 
   const performerInsights = useMemo(() => {
     if (!selectedPerformerFilter) return null;
@@ -1953,15 +2145,13 @@ function CinemaApp() {
           : `${Math.min(...years)} – ${Math.max(...years)}`
         : null;
 
-    const filteredScenes = scenes.filter((scene) => {
-      if (selectedPerformerStudioFilter !== 'all' && scene.studio !== selectedPerformerStudioFilter) {
-        return false;
-      }
-      if (selectedCoStarFilter && !scene.performers.includes(selectedCoStarFilter)) {
-        return false;
-      }
-      return true;
-    });
+    let filteredScenes = scenes;
+    if (selectedPerformerStudioFilter !== 'all') {
+      filteredScenes = filteredScenes.filter((s) => s.studio === selectedPerformerStudioFilter);
+    }
+    if (selectedCoStarFilter) {
+      filteredScenes = filteredScenes.filter((s) => s.performers.includes(selectedCoStarFilter));
+    }
 
     return {
       scenes: sortItemsList(filteredScenes, 'date_desc'),
@@ -2100,6 +2290,25 @@ function CinemaApp() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
+                onClick={() =>
+                  copyTextWithFallback(
+                    `${item.sceneTitle}${item.link ? ` - ${item.link}` : ''}`,
+                    `copy-${item.uid}`,
+                    'Copied scene title & link'
+                  )
+                }
+                className={`transition p-1 rounded-lg ${
+                  darkMode
+                    ? 'text-slate-400 hover:text-emerald-400'
+                    : 'text-slate-500 hover:text-emerald-600'
+                }`}
+                title="Copy title & link"
+                aria-label={`Copy title and link for ${item.sceneTitle}`}
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => toggleWatchLater(item.link)}
                 aria-disabled={isWatchLaterLocked}
                 className={`transition p-1 relative flex items-center gap-0.5 ${
@@ -2226,29 +2435,41 @@ function CinemaApp() {
             </span>
           </div>
 
-          {/* Short or Long Review Notes (Public & Private Modes) */}
+          {/* Dynamic-Length Review Notes (Public & Private Modes) */}
           <div className="pt-2 border-t border-violet-500/20 space-y-2">
+            <div className="flex items-center justify-between">
+              <span
+                className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                  darkMode ? 'text-violet-300/80' : 'text-violet-800/80'
+                }`}
+              >
+                Notes ({currentReviews.length})
+              </span>
+            </div>
+
             {currentReviews.length > 0 && (
               <div className="space-y-1.5">
                 {currentReviews.map((phrase, idx) => (
                   <div
                     key={`${ratingKey}-rev-${idx}`}
-                    className={`flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium flex items-start justify-between gap-2 border ${
                       darkMode
-                        ? 'bg-violet-950/35 border-violet-500/30 text-violet-100'
-                        : 'bg-violet-50/80 border-violet-200 text-violet-950'
+                        ? 'bg-violet-950/45 border-violet-500/30 text-violet-100'
+                        : 'bg-violet-50/90 border-violet-200 text-violet-950'
                     }`}
                   >
-                    <span className="whitespace-pre-wrap break-words leading-relaxed flex-1">
-                      {phrase}
-                    </span>
+                    <span className="break-words whitespace-pre-wrap leading-relaxed">{phrase}</span>
                     {!isPublicRemovalLocked && (
                       <button
                         type="button"
                         onClick={() => removeSceneReview(ratingKey, idx)}
-                        className="text-violet-400 hover:text-rose-500 shrink-0 transition mt-0.5"
+                        className={`shrink-0 transition pt-0.5 ${
+                          darkMode
+                            ? 'text-violet-300/70 hover:text-fuchsia-300'
+                            : 'text-violet-500 hover:text-fuchsia-700'
+                        }`}
                         title="Remove note"
-                        aria-label={`Remove note: ${phrase}`}
+                        aria-label={`Remove review note ${idx + 1}`}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -2260,41 +2481,35 @@ function CinemaApp() {
 
             <div className="flex items-end gap-1.5">
               <textarea
-                rows={1}
+                rows={Math.min(5, Math.max(1, draftText.split('\n').length + Math.floor(draftText.length / 42)))}
                 value={draftText}
-                onChange={(e) => {
+                onChange={(e) =>
                   setReviewDrafts((prev) => ({
                     ...prev,
                     [ratingKey]: e.target.value
-                  }));
-                  e.target.style.height = 'auto';
-                  e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
-                }}
+                  }))
+                }
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     addSceneReview(ratingKey, draftText);
-                    e.currentTarget.style.height = 'auto';
                   }
                 }}
-                placeholder="Write a review of any length..."
-                aria-label={`Write a review for ${item.sceneTitle}`}
-                className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium focus:outline-none focus:ring-2 resize-none leading-snug ${
+                placeholder="Write a review or note (Enter to post, Shift+Enter for newline)..."
+                aria-label={`Add review note for ${item.sceneTitle}`}
+                className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium resize-y focus:outline-none focus:ring-2 ${
                   darkMode
-                    ? 'bg-violet-950/25 border-violet-500/35 text-violet-100 placeholder-violet-300/50 focus:ring-violet-500/30 focus:border-violet-400'
-                    : 'bg-violet-50/60 border-violet-200 text-violet-950 placeholder-violet-500/60 focus:ring-violet-500/20 focus:border-violet-400'
+                    ? 'bg-violet-950/35 border-violet-500/30 text-violet-50 placeholder-violet-300/45 focus:ring-violet-500/30 focus:border-violet-400'
+                    : 'bg-violet-50/70 border-violet-200 text-violet-950 placeholder-violet-500/65 focus:ring-violet-500/20 focus:border-violet-400'
                 }`}
               />
               <button
                 type="button"
                 onClick={() => addSceneReview(ratingKey, draftText)}
-                disabled={!draftText.trim()}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition shrink-0 ${
-                  draftText.trim()
-                    ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-2xs'
-                    : darkMode
-                    ? 'bg-violet-950/40 text-violet-400/40 border border-violet-500/20 cursor-not-allowed'
-                    : 'bg-violet-100/70 text-violet-400 border border-violet-200/70 cursor-not-allowed'
+                className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold border transition shrink-0 ${
+                  darkMode
+                    ? 'bg-violet-600/30 hover:bg-violet-600/45 text-violet-100 border-violet-400/40'
+                    : 'bg-violet-100 hover:bg-violet-200 text-violet-900 border-violet-300'
                 }`}
               >
                 Add
@@ -2360,7 +2575,8 @@ function CinemaApp() {
     advStudio !== 'all' ||
     advPerformer !== 'all' ||
     advYear !== 'all' ||
-    advMonth !== 'all';
+    advMonth !== 'all' ||
+    smartFilterChip !== 'all';
 
   return (
     <div
@@ -2472,7 +2688,7 @@ function CinemaApp() {
 
                 {quickSearchOpen && quickSearchQuery.trim().length > 0 && (
                   <div
-                    className={`absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-2xl border shadow-2xl overflow-hidden z-50 ${
+                    className={`absolute right-0 top-full mt-2 w-80 sm:w-[27rem] rounded-2xl border shadow-2xl overflow-hidden z-50 ${
                       darkMode
                         ? 'bg-[#131c2e] border-slate-700/90 text-slate-100'
                         : 'bg-white border-slate-200 text-slate-900'
@@ -2486,11 +2702,11 @@ function CinemaApp() {
                       <div className="divide-y divide-slate-200/60 dark:divide-slate-800">
                         {quickSearchResults.map((item) => {
                           const ratingKey = item.link || item.id;
-                          const itemRating = sceneRatings[ratingKey] || 0;
-                          const isItemFav = favorites.includes(item.link);
-                          const isItemWatchLater = watchLater.includes(item.link);
-                          const isItemWatchLaterLocked = isItemWatchLater && isPublicRemovalLocked;
-                          const isItemFavLocked = isItemFav && isPublicRemovalLocked;
+                          const currentRating = sceneRatings[ratingKey] || 0;
+                          const isFav = favorites.includes(item.link);
+                          const isWatchLater = watchLater.includes(item.link);
+                          const isWatchLaterLocked = isWatchLater && isPublicRemovalLocked;
+                          const isFavLocked = isFav && isPublicRemovalLocked;
                           const galleryHref = item.galleryLink || buildGalleryUrl(item);
 
                           return (
@@ -2509,102 +2725,86 @@ function CinemaApp() {
                                 >
                                   {item.sceneTitle}
                                 </p>
-                                <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                                  <span
-                                    className={`text-[10px] truncate ${
-                                      darkMode ? 'text-slate-400' : 'text-slate-500'
-                                    }`}
-                                  >
-                                    <span className="uppercase font-bold">{item.studio}</span> &bull;{' '}
-                                    {item.performers.length > 0
-                                      ? item.performers.join(', ')
-                                      : item.dateStr}
-                                  </span>
-                                  <select
-                                    value={itemRating > 0 ? String(itemRating) : ''}
-                                    onChange={(e) => {
-                                      const val = Number(e.target.value);
-                                      if (val >= 1 && val <= 10) {
-                                        rateScene(ratingKey, val);
-                                      }
-                                    }}
-                                    aria-label={`Rate ${item.sceneTitle}`}
-                                    title={itemRating > 0 ? `Rated ${itemRating}/10` : 'Rate scene (1-10)'}
-                                    className={`px-1 py-0.2 rounded border text-[10px] font-extrabold focus:outline-none ${
-                                      itemRating > 0
-                                        ? 'bg-amber-400/20 border-amber-400/50 text-amber-500'
-                                        : darkMode
-                                        ? 'bg-slate-900 border-slate-700 text-slate-400'
-                                        : 'bg-slate-50 border-slate-200 text-slate-600'
-                                    }`}
-                                  >
-                                    <option value="">{itemRating > 0 ? `${itemRating}/10` : '★ —'}</option>
-                                    {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
-                                      <option key={n} value={String(n)}>
-                                        {n}/10
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
+                                <p
+                                  className={`text-[10px] truncate mt-0.5 ${
+                                    darkMode ? 'text-slate-400' : 'text-slate-500'
+                                  }`}
+                                >
+                                  <span className="uppercase font-bold">{item.studio}</span> &bull;{' '}
+                                  {item.performers.length > 0
+                                    ? item.performers.join(', ')
+                                    : item.dateStr}
+                                </p>
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
                                 <button
                                   type="button"
                                   onClick={() => toggleWatchLater(item.link)}
-                                  aria-disabled={isItemWatchLaterLocked}
-                                  className={`p-1 rounded-lg border transition ${
-                                    isItemWatchLaterLocked
-                                      ? 'text-sky-500/80 border-sky-500/20 cursor-not-allowed opacity-85'
-                                      : isItemWatchLater
-                                      ? 'bg-sky-500/15 border-sky-500/40 text-sky-500'
+                                  aria-disabled={isWatchLaterLocked}
+                                  className={`p-1 rounded-md transition ${
+                                    isWatchLaterLocked
+                                      ? 'text-sky-500/80 cursor-not-allowed'
+                                      : isWatchLater
+                                      ? 'text-sky-500'
                                       : darkMode
-                                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700 hover:text-sky-400'
-                                      : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200 hover:text-sky-600'
+                                      ? 'text-slate-400 hover:text-sky-400'
+                                      : 'text-slate-500 hover:text-sky-600'
                                   }`}
-                                  title={
-                                    isItemWatchLaterLocked
-                                      ? 'Locked in Watch Later'
-                                      : isItemWatchLater
-                                      ? 'Remove from Watch Later'
-                                      : 'Add to Watch Later'
-                                  }
-                                  aria-label={
-                                    isItemWatchLater ? 'Remove from Watch Later' : 'Add to Watch Later'
-                                  }
+                                  title={isWatchLater ? 'In Watch Later' : 'Add to Watch Later'}
+                                  aria-label={isWatchLater ? 'In Watch Later' : 'Add to Watch Later'}
                                 >
-                                  <Clock className={`w-3.5 h-3.5 ${isItemWatchLater ? 'fill-sky-500/20' : ''}`} />
+                                  <Clock className={`w-3.5 h-3.5 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
                                 </button>
+
                                 <button
                                   type="button"
                                   onClick={() => toggleFavorite(item.link)}
-                                  aria-disabled={isItemFavLocked}
-                                  className={`p-1 rounded-lg border transition ${
-                                    isItemFavLocked
-                                      ? 'text-rose-500/80 border-rose-500/20 cursor-not-allowed opacity-85'
-                                      : isItemFav
-                                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-500'
+                                  aria-disabled={isFavLocked}
+                                  className={`p-1 rounded-md transition ${
+                                    isFavLocked
+                                      ? 'text-rose-500/80 cursor-not-allowed'
+                                      : isFav
+                                      ? 'text-rose-500'
                                       : darkMode
-                                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700 hover:text-rose-500'
-                                      : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200 hover:text-rose-600'
+                                      ? 'text-slate-400 hover:text-rose-500'
+                                      : 'text-slate-500 hover:text-rose-600'
                                   }`}
-                                  title={
-                                    isItemFavLocked
-                                      ? 'Locked in Watchlist'
-                                      : isItemFav
-                                      ? 'Remove from Watchlist'
-                                      : 'Add to Watchlist'
-                                  }
-                                  aria-label={isItemFav ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                                  title={isFav ? 'In Watchlist' : 'Add to Watchlist'}
+                                  aria-label={isFav ? 'In Watchlist' : 'Add to Watchlist'}
                                 >
-                                  <Heart className={`w-3.5 h-3.5 ${isItemFav ? 'fill-rose-500 text-rose-500' : ''}`} />
+                                  <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-rose-500' : ''}`} />
                                 </button>
+
+                                <select
+                                  value={currentRating > 0 ? String(currentRating) : ''}
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      rateScene(ratingKey, Number(e.target.value));
+                                    }
+                                  }}
+                                  aria-label={`Rate ${item.sceneTitle}`}
+                                  title="Rate scene (1-10)"
+                                  className={`px-1.5 py-1 rounded-md border text-[10px] font-extrabold focus:outline-none ${
+                                    darkMode
+                                      ? 'bg-slate-900 border-slate-700 text-amber-400'
+                                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                                  }`}
+                                >
+                                  <option value="">Rate</option>
+                                  {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
+                                    <option key={n} value={String(n)}>
+                                      {n}/10
+                                    </option>
+                                  ))}
+                                </select>
+
                                 <a
                                   href={item.link || '#'}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={() => setQuickSearchOpen(false)}
-                                  className={`p-1 rounded-lg border transition ${
+                                  className={`p-1.5 rounded-lg border transition ${
                                     darkMode
                                       ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
                                       : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
@@ -2619,7 +2819,7 @@ function CinemaApp() {
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={() => setQuickSearchOpen(false)}
-                                  className={`p-1 rounded-lg border transition ${
+                                  className={`p-1.5 rounded-lg border transition ${
                                     darkMode
                                       ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
                                       : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
@@ -2818,6 +3018,39 @@ function CinemaApp() {
                       </button>
                     )}
                   </div>
+                </div>
+
+                {/* Smart Filter Chips */}
+                <div className="flex items-center justify-center gap-1.5 flex-wrap pt-1">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'has_review', label: 'Has Note' },
+                    { id: 'rated_8_plus', label: 'Rated 8+' },
+                    { id: 'in_watchlist', label: 'Watchlist' },
+                    { id: 'in_watchlater', label: 'Watch Later' },
+                    { id: 'followed_perf', label: `Following (${followedPerformers.length})` }
+                  ].map((chip) => {
+                    const active = smartFilterChip === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => {
+                          setSmartFilterChip(chip.id);
+                          setHomeVisibleCount(PAGE_BATCH_SIZE);
+                        }}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold border transition ${
+                          active
+                            ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
+                            : darkMode
+                            ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {advancedOpen && (
@@ -3257,39 +3490,63 @@ function CinemaApp() {
                       </p>
                     ) : (
                       <div className="space-y-2">
-                        {sceneRequests.map((req) => (
-                          <div
-                            key={req.id}
-                            className={`p-3 rounded-xl border flex items-start justify-between gap-3 ${
-                              darkMode
-                                ? 'bg-slate-900/80 border-slate-800 text-slate-200'
-                                : 'bg-slate-50 border-slate-200 text-slate-800'
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
-                                  {req.studio || 'any'}
-                                </span>
-                                <span className="text-[11px] text-slate-400">
-                                  {req.createdAt ? new Date(req.createdAt).toLocaleString() : ''}
-                                </span>
-                              </div>
-                              <p className="text-xs sm:text-sm font-semibold break-words">
-                                {req.text}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => dismissSceneRequest(req.id)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition shrink-0"
-                              title="Remove request"
-                              aria-label="Remove scene request"
+                        {sceneRequests.map((req) => {
+                          const reqStatus = req.status || 'new';
+                          return (
+                            <div
+                              key={req.id}
+                              className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                                darkMode
+                                  ? 'bg-slate-900/80 border-slate-800 text-slate-200'
+                                  : 'bg-slate-50 border-slate-200 text-slate-800'
+                              }`}
                             >
-                              <X className="w-4 h-4" />
-                            </button>
-                          </div>
-                        ))}
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                                    {req.studio || 'any'}
+                                  </span>
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+                                    {reqStatus}
+                                  </span>
+                                  <span className="text-[11px] text-slate-400">
+                                    {req.createdAt ? new Date(req.createdAt).toLocaleString() : ''}
+                                  </span>
+                                </div>
+                                <p className="text-xs sm:text-sm font-semibold break-words">
+                                  {req.text}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                                {['added', 'queued', 'unavailable'].map((st) => (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    onClick={() => updateSceneRequestStatus(req.id, st)}
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase border transition ${
+                                      reqStatus === st
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : darkMode
+                                        ? 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
+                                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    {st}
+                                  </button>
+                                ))}
+                                <button
+                                  type="button"
+                                  onClick={() => dismissSceneRequest(req.id)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition"
+                                  title="Remove request"
+                                  aria-label="Remove scene request"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -3440,6 +3697,20 @@ function CinemaApp() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
+                        onClick={autoFillMultiGridSlots}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" /> Auto-Fill
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearAllMultiGridSlots}
+                        className="px-3 py-1.5 bg-rose-600/15 hover:bg-rose-600/25 text-rose-500 border border-rose-500/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                      >
+                        <X className="w-3.5 h-3.5" /> Clear Grid
+                      </button>
+                      <button
+                        type="button"
                         onClick={saveCurrentMultiPreset}
                         className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition border border-slate-700"
                       >
@@ -3533,6 +3804,20 @@ function CinemaApp() {
                             <div className="flex items-center gap-1.5">
                               {slotChannel && (
                                 <>
+                                  {slotIdx > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => swapMultiGridSlots(slotIdx, slotIdx - 1)}
+                                      className={`p-1.5 border rounded-lg transition text-[10px] font-bold ${
+                                        darkMode
+                                          ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                      }`}
+                                      title={`Swap with Slot #${slotIdx}`}
+                                    >
+                                      ⇄
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => reloadMultiStreamSlot(slotIdx)}
@@ -3890,17 +4175,40 @@ function CinemaApp() {
                       </span>
                     </h3>
 
-                    {performerInsights.activeYears && (
-                      <span
-                        className={`text-xs font-bold border px-3 py-1 rounded-full self-start sm:self-auto ${
-                          darkMode
-                            ? 'bg-slate-900 border-slate-700 text-slate-200'
-                            : 'bg-slate-100 border-slate-200 text-slate-700'
+                    <div className="flex items-center gap-2 self-start sm:self-auto">
+                      <button
+                        type="button"
+                        onClick={() => toggleFollowPerformer(selectedPerformerFilter)}
+                        className={`px-3 py-1 rounded-full text-xs font-bold border transition flex items-center gap-1.5 ${
+                          followedPerformers.includes(selectedPerformerFilter)
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : darkMode
+                            ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
-                        {performerInsights.activeYears}
-                      </span>
-                    )}
+                        <Heart
+                          className={`w-3.5 h-3.5 ${
+                            followedPerformers.includes(selectedPerformerFilter) ? 'fill-white' : ''
+                          }`}
+                        />
+                        <span>
+                          {followedPerformers.includes(selectedPerformerFilter) ? 'Following' : 'Follow'}
+                        </span>
+                      </button>
+
+                      {performerInsights.activeYears && (
+                        <span
+                          className={`text-xs font-bold border px-3 py-1 rounded-full ${
+                            darkMode
+                              ? 'bg-slate-900 border-slate-700 text-slate-200'
+                              : 'bg-slate-100 border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {performerInsights.activeYears}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {performerInsights.topStudios.length > 0 && (
@@ -3913,31 +4221,28 @@ function CinemaApp() {
                         onClick={() => setSelectedPerformerStudioFilter('all')}
                         className={`text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border transition ${
                           selectedPerformerStudioFilter === 'all'
-                            ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
+                            ? 'bg-rose-600 text-white border-rose-600'
                             : darkMode
-                            ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
-                            : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                            ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
-                        All ({performerInsights.totalCount})
+                        All: {performerInsights.totalCount}
                       </button>
                       {performerInsights.topStudios.map(([st, cnt]) => {
                         const badge = STUDIO_ACCENTS[st] || STUDIO_ACCENTS.home;
-                        const isStudioActive = selectedPerformerStudioFilter === st;
+                        const isSelectedStudio = selectedPerformerStudioFilter === st;
                         return (
                           <button
                             key={st}
                             type="button"
                             onClick={() =>
-                              setSelectedPerformerStudioFilter(isStudioActive ? 'all' : st)
+                              setSelectedPerformerStudioFilter(isSelectedStudio ? 'all' : st)
                             }
-                            aria-pressed={isStudioActive}
-                            className={`text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border transition cursor-pointer ${
-                              badge.badgeClass
-                            } ${
-                              isStudioActive
-                                ? 'ring-2 ring-amber-400 scale-105 shadow-2xs'
-                                : 'opacity-85 hover:opacity-100'
+                            className={`text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border transition ${
+                              isSelectedStudio
+                                ? 'bg-amber-400 text-slate-950 border-amber-400 ring-1 ring-amber-300'
+                                : `${badge.badgeClass} hover:opacity-85`
                             }`}
                           >
                             {st}: {cnt}
@@ -3985,24 +4290,9 @@ function CinemaApp() {
                   )}
                 </div>
 
-                {performerInsights.scenes.length === 0 ? (
-                  <div
-                    className={`text-center py-16 border rounded-2xl px-4 ${
-                      darkMode
-                        ? 'bg-[#131c2e] border-slate-800 text-slate-400'
-                        : 'bg-white border-slate-200 text-slate-500'
-                    }`}
-                  >
-                    <Film className="w-9 h-9 mx-auto mb-2 text-slate-400" />
-                    <p className="text-sm font-semibold">
-                      No scenes match this studio &amp; co-star combination.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-                    {performerInsights.scenes.map((scene) => renderSceneCard(scene, false))}
-                  </div>
-                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {performerInsights.scenes.map((scene) => renderSceneCard(scene, false))}
+                </div>
               </div>
             ) : (
               <div className="space-y-6">
@@ -4048,6 +4338,7 @@ function CinemaApp() {
                           : 'bg-white border-slate-200 text-slate-800'
                       }`}
                     >
+                      <option value="followed">Followed First</option>
                       <option value="count_desc">Most Scenes</option>
                       <option value="count_asc">Fewest</option>
                       <option value="az">A–Z</option>
@@ -4057,16 +4348,39 @@ function CinemaApp() {
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4">
                   {directoryPerformers.map((p) => (
-                    <button
+                    <div
                       key={p.name}
-                      type="button"
                       onClick={() => selectPerformer(p.name)}
-                      className={`border hover:border-rose-600/60 p-3 sm:p-4 rounded-2xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group ${
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          selectPerformer(p.name);
+                        }
+                      }}
+                      className={`relative border hover:border-rose-600/60 p-3 sm:p-4 rounded-2xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group ${
                         darkMode
                           ? 'bg-[#131c2e] border-slate-800 shadow-lg'
                           : 'bg-white border-slate-200 shadow-2xs hover:shadow-md'
                       }`}
                     >
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFollowPerformer(p.name);
+                        }}
+                        aria-label={p.followed ? `Unfollow ${p.name}` : `Follow ${p.name}`}
+                        title={p.followed ? 'Following' : 'Follow performer'}
+                        className={`absolute top-2.5 right-2.5 p-1 rounded-full transition ${
+                          p.followed
+                            ? 'text-rose-500'
+                            : 'text-slate-400 hover:text-rose-500'
+                        }`}
+                      >
+                        <Heart className={`w-3.5 h-3.5 ${p.followed ? 'fill-rose-500' : ''}`} />
+                      </button>
                       <div
                         className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full group-hover:bg-rose-600/20 ${activeTheme.accentText} flex items-center justify-center font-bold text-base sm:text-lg transition ${
                           darkMode ? 'bg-slate-800' : 'bg-slate-100'
@@ -4092,7 +4406,7 @@ function CinemaApp() {
                       >
                         {p.count} scenes
                       </span>
-                    </button>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -4299,6 +4613,23 @@ function CinemaApp() {
 
                 <div className="flex items-center gap-2 flex-wrap">
                   <select
+                    value={listStudioFilter}
+                    onChange={(e) => setListStudioFilter(e.target.value)}
+                    aria-label="Filter Watchlist by Studio"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${brandBorderFocus} ${
+                      darkMode
+                        ? 'bg-[#131c2e] border-slate-700 text-slate-200'
+                        : 'bg-white border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    <option value="all">All Studios</option>
+                    {STUDIO_IDS.map((st) => (
+                      <option key={st} value={st}>
+                        {st.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                  <select
                     value={watchlistSort}
                     onChange={(e) => setWatchlistSort(e.target.value)}
                     aria-label="Sort Watchlist"
@@ -4403,6 +4734,23 @@ function CinemaApp() {
 
                 <div className="flex items-center gap-2 flex-wrap">
                   <select
+                    value={listStudioFilter}
+                    onChange={(e) => setListStudioFilter(e.target.value)}
+                    aria-label="Filter Watch Later by Studio"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${brandBorderFocus} ${
+                      darkMode
+                        ? 'bg-[#131c2e] border-slate-700 text-slate-200'
+                        : 'bg-white border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    <option value="all">All Studios</option>
+                    {STUDIO_IDS.map((st) => (
+                      <option key={st} value={st}>
+                        {st.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                  <select
                     value={watchLaterSort}
                     onChange={(e) => setWatchLaterSort(e.target.value)}
                     aria-label="Sort Watch Later Queue"
@@ -4420,29 +4768,43 @@ function CinemaApp() {
                   </select>
 
                   {watchLaterItems.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isPublicRemovalLocked) {
-                          showToast('Watch Later removal is locked in public mode');
-                          return;
-                        }
-                        setWatchLater([]);
-                        showToast('Cleared Watch Later queue');
-                      }}
-                      aria-disabled={isPublicRemovalLocked}
-                      className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1 transition ${
-                        isPublicRemovalLocked
-                          ? darkMode
-                            ? 'bg-[#131c2e] border-slate-800 text-slate-500 cursor-not-allowed'
-                            : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
-                          : darkMode
-                          ? 'bg-[#131c2e] border-slate-700 text-rose-400 hover:bg-slate-800'
-                          : 'bg-white border-slate-200 text-rose-600 hover:bg-rose-50'
-                      }`}
-                    >
-                      <span>Clear Queue</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={moveAllWatchLaterToWatchlist}
+                        className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1 transition ${
+                          darkMode
+                            ? 'bg-[#131c2e] border-slate-700 text-rose-400 hover:bg-slate-800'
+                            : 'bg-white border-slate-200 text-rose-600 hover:bg-rose-50'
+                        }`}
+                      >
+                        <Heart className="w-3.5 h-3.5" />
+                        <span>Move All to Watchlist</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isPublicRemovalLocked) {
+                            showToast('Watch Later removal is locked in public mode');
+                            return;
+                          }
+                          setWatchLater([]);
+                          showToast('Cleared Watch Later queue');
+                        }}
+                        aria-disabled={isPublicRemovalLocked}
+                        className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1 transition ${
+                          isPublicRemovalLocked
+                            ? darkMode
+                              ? 'bg-[#131c2e] border-slate-800 text-slate-500 cursor-not-allowed'
+                              : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
+                            : darkMode
+                            ? 'bg-[#131c2e] border-slate-700 text-rose-400 hover:bg-slate-800'
+                            : 'bg-white border-slate-200 text-rose-600 hover:bg-rose-50'
+                        }`}
+                      >
+                        <span>Clear Queue</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -4541,6 +4903,37 @@ function CinemaApp() {
               {/* Interactive Studio Year & Month Timeline Scrubber */}
               {studioTimelineStats.years.length > 0 && (
                 <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 flex-wrap pb-1">
+                    {[
+                      { id: 'all', label: 'All' },
+                      { id: 'has_review', label: 'Has Note' },
+                      { id: 'rated_8_plus', label: 'Rated 8+' },
+                      { id: 'in_watchlist', label: 'Watchlist' },
+                      { id: 'in_watchlater', label: 'Watch Later' },
+                      { id: 'followed_perf', label: 'Following' }
+                    ].map((chip) => {
+                      const active = smartFilterChip === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => {
+                            setSmartFilterChip(chip.id);
+                            setStudioVisibleCount(PAGE_BATCH_SIZE);
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                            active
+                              ? `${brandPrimaryBg} text-white border-transparent shadow-2xs`
+                              : darkMode
+                              ? 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-600'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
                     <button
                       type="button"
@@ -4750,8 +5143,8 @@ function CinemaApp() {
               }`}
             >
               <h3 className="text-base font-extrabold flex items-center gap-2">
-                <Feather className="w-4 h-4 text-emerald-500" />
-                <span>Supabase Bookmarks ({cloudSyncStatus})</span>
+                <RefreshCw className="w-4 h-4 text-emerald-500" />
+                <span>Supabase Sync &amp; Backup ({cloudSyncStatus})</span>
               </h3>
               <button
                 type="button"
@@ -4762,7 +5155,6 @@ function CinemaApp() {
               </button>
             </div>
 
-            {/* Supabase Profile Read / Write Controls */}
             <div
               className={`p-4 rounded-2xl border space-y-3 ${
                 darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
@@ -4776,12 +5168,6 @@ function CinemaApp() {
                   {activeProfileId}
                 </span>
               </div>
-              <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                Reads and writes <span className="font-mono">{SUPABASE_TABLE}</span> in Supabase using{' '}
-                <span className="font-mono">PUBLIC_PROFILE_ID</span> and{' '}
-                <span className="font-mono">PRIVATE_PROFILE_ID</span>.
-              </p>
-
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <button
                   type="button"
@@ -4831,19 +5217,14 @@ function CinemaApp() {
               )}
             </div>
 
-            {/* Option 2: Instant Portable Sync Code / Stateless URL */}
             <div
               className={`p-4 rounded-2xl border space-y-3 ${
                 darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
               }`}
             >
               <span className="text-xs font-extrabold uppercase tracking-wider text-sky-500 block">
-                Option 2 &bull; Instant Compressed Sync Code
+                Compressed Sync Code
               </span>
-              <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                Copy your compressed snapshot code or <span className="font-mono">#vxn=</span> hash URL and paste
-                it into any incognito window or device.
-              </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -4919,7 +5300,6 @@ function CinemaApp() {
               </div>
             </div>
 
-            {/* Option 3: Full JSON Backup File */}
             <div className="flex items-center justify-between gap-2 pt-1">
               <input
                 ref={fullBackupInputRef}
@@ -5104,6 +5484,36 @@ function CinemaApp() {
         </div>
       )}
 
+      {/* Pending / Sync Status Pill & Scroll-to-Top Button */}
+      {cloudSyncStatus === 'pending' && (
+        <div
+          className={`fixed bottom-5 left-4 z-40 px-3 py-1.5 rounded-full text-[11px] font-bold border shadow-md flex items-center gap-1.5 ${
+            darkMode
+              ? 'bg-slate-900/95 border-amber-500/40 text-amber-300'
+              : 'bg-white/95 border-amber-300 text-amber-800'
+          }`}
+        >
+          <RefreshCw className="w-3 h-3 animate-spin" />
+          <span>Syncing changes...</span>
+        </div>
+      )}
+
+      {showScrollTopBtn && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          className={`fixed bottom-14 left-4 z-40 px-3 py-2 rounded-full text-xs font-extrabold border shadow-lg transition flex items-center gap-1 ${
+            darkMode
+              ? 'bg-[#131c2e] border-slate-700 text-white hover:bg-slate-800'
+              : 'bg-white border-slate-200 text-slate-900 hover:bg-slate-50'
+          }`}
+          title="Back to top"
+          aria-label="Scroll back to top"
+        >
+          <span>↑ Top</span>
+        </button>
+      )}
+
       {/* Theme-Aware Footer */}
       <footer
         className={`border-t py-6 px-4 text-xs font-semibold ${
@@ -5152,7 +5562,7 @@ function CinemaApp() {
                   if (isPublicListsUnlocked) {
                     setIsPublicListsUnlocked(false);
                     setFooterDotOpen(false);
-                    showToast('Watchlist & Watch Later removal re-locked');
+                    showToast('Watchlist, Watch Later & Note removal re-locked');
                   } else {
                     setFooterDotOpen((prev) => !prev);
                   }
