@@ -57,7 +57,7 @@ const STUDIO_IDS = ['vixen', 'tushy', 'tushyraw', 'blacked', 'blackedraw'];
 
 // Replace these with your Supabase project URL and anon/publishable key.
 const SUPABASE_URL = 'https://ajowrdejoazvureoqcfb.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_secret_VeiW_wdYZi2zAgLDGAGKzw_sOHFLnJI';
+const SUPABASE_ANON_KEY = 'sb_publishable_R3RxeNIEJ2GnFz3DdaAUpQ_LznLkbWI';
 const SUPABASE_TABLE = 'bookmarks_sync';
 
 // Two distinct profile IDs in `bookmarks_sync`:
