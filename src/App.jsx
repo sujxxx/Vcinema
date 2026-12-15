@@ -49,17 +49,27 @@ import {
 } from 'lucide-react';
 
 // --- Global Configuration ---
-// Source catalog URL, fallback embed streams, and sync room keys.
+// Source catalog URL, fallback embed streams, and GitHub Gist sync configuration.
 const GITHUB_RAW_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
 const EMBED_TXT_URL = 'embed.txt';
 const DEFAULT_SEED_WATCH_LATER = [];
-const NTFY_SYNC_BASE = 'https://ntfy.sh';
+const GITHUB_API_BASE = 'https://api.github.com';
+const GIST_SYNC_FILENAME = 'vxn-cinema-sync.json';
 const STUDIO_IDS = ['vixen', 'tushy', 'tushyraw', 'blacked', 'blackedraw'];
-const DEFAULT_PUBLIC_SYNC_TOKEN = 'tk_c2ovhx3d12xggpvtrerglygk7ba2t';
-const DOVE_SYNC_TOKEN = 'tk_2bb3fbj3zs9rc0ifav8yn99kjeot1';
+
+// Replace these two Gist IDs with your own Gist IDs from gist.github.com/<your-username>/<GIST_ID>.
+// 1. Public Gist ID: shared bookmark/state Gist for users.
+// 2. Private Gist ID: your personal bookmark/state Gist.
+const PUBLIC_GIST_ID = '8013c694e86c0196a6292a77e1a23c85';
+const PRIVATE_GIST_ID = '534f929a9d53aaec85b45b5e8058c608';
+
+// Optional GitHub Personal Access Token (with `gist` scope) used when writing to Gists.
+// Note: Embedding a PAT directly in client-side code exposes it in browser network requests.
+const GITHUB_GIST_PAT = '';
+
 const PUBLIC_UNLOCK_PASSCODE = '300486';
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const CLOUD_FETCH_TIMEOUT_MS = 4000;
+const CLOUD_FETCH_TIMEOUT_MS = 5000;
 
 // In-memory storage fallback used when localStorage is blocked or throws in incognito.
 const memoryStorageFallback = new Map();
@@ -116,7 +126,7 @@ function safeGetUrlSyncParam() {
       return '';
     }
     const params = new URLSearchParams(window.location.search);
-    return sanitizeSyncKey(params.get('sync') || '');
+    return sanitizeSyncKey(params.get('sync') || params.get('gist') || '');
   } catch {
     return '';
   }
@@ -156,6 +166,64 @@ function safeGetAppBaseUrl() {
     // Fallback if location is restricted.
   }
   return '';
+}
+
+/**
+ * Sanitizes sync keys / Gist IDs so only URL-safe identifier characters remain.
+ */
+function sanitizeSyncKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+/**
+ * Builds standard GitHub REST API headers with optional Personal Access Token authentication.
+ */
+function buildGitHubHeaders(token) {
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+    'X-GitHub-Api-Version': '2022-11-28'
+  };
+  const cleanToken = String(token || '').trim();
+  if (cleanToken) {
+    headers.Authorization = `Bearer ${cleanToken}`;
+  }
+  return headers;
+}
+
+/**
+ * Extracts sync state JSON from a GitHub Gist response object.
+ */
+function extractStateFromGistData(gistJson) {
+  if (!gistJson || typeof gistJson !== 'object' || !gistJson.files || typeof gistJson.files !== 'object') {
+    return null;
+  }
+  const files = gistJson.files;
+  const preferredFile =
+    files[GIST_SYNC_FILENAME] ||
+    Object.values(files).find(
+      (f) => f && typeof f.content === 'string' && f.content.trim().length > 0
+    );
+
+  if (!preferredFile || typeof preferredFile.content !== 'string') {
+    return null;
+  }
+
+  const rawContent = preferredFile.content.trim();
+  if (!rawContent) return null;
+
+  try {
+    const parsed = JSON.parse(rawContent);
+    if (parsed && typeof parsed === 'object') {
+      return parsed;
+    }
+  } catch {
+    // Not raw JSON; check if wrapped inside a VXN1:/VXN0: envelope.
+  }
+
+  return null;
 }
 
 /**
@@ -265,33 +333,6 @@ function matchesPowerSearch(item, parsedQuery, ratingScore) {
   }
 
   return true;
-}
-
-/**
- * Sanitizes room keys so only URL-safe identifier characters remain.
- */
-function sanitizeSyncKey(raw) {
-  return String(raw || '')
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]/g, '');
-}
-
-/**
- * Generates a random sync room identifier with a safe fallback if crypto is restricted.
- */
-function generateRandomSyncKey() {
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-      const bytes = new Uint8Array(12);
-      crypto.getRandomValues(bytes);
-      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-      return `vxn-sync-${hex}`;
-    }
-  } catch {
-    // Fallback below if crypto fails in restricted context.
-  }
-  const fallbackRand = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `vxn-sync-${fallbackRand.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 }
 
 /**
@@ -677,12 +718,13 @@ function CinemaApp() {
     return saved === null ? false : saved === 'true';
   });
 
-  // Always initialize on DEFAULT_PUBLIC_SYNC_TOKEN unless ?sync= is explicitly provided.
-  const [syncRoomKey, setSyncRoomKey] = useState(() => {
+  // Active Gist ID defaults to PUBLIC_GIST_ID (or PRIVATE_GIST_ID when toggled via the footer feather).
+  const [activeGistId, setActiveGistId] = useState(() => {
     const urlKey = safeGetUrlSyncParam();
-    const resolvedKey = sanitizeSyncKey(urlKey) || DEFAULT_PUBLIC_SYNC_TOKEN;
-    safeSetStorage('vxn_ntfy_sync_key', resolvedKey);
-    return resolvedKey;
+    if (urlKey === PRIVATE_GIST_ID) return PRIVATE_GIST_ID;
+    if (urlKey === PUBLIC_GIST_ID) return PUBLIC_GIST_ID;
+    const storedMode = safeGetStorage('vxn_gist_mode', 'public');
+    return storedMode === 'private' ? PRIVATE_GIST_ID : PUBLIC_GIST_ID;
   });
 
   // Public token removal lock state (unlocked only when password 300486 is entered).
@@ -690,7 +732,6 @@ function CinemaApp() {
   const [footerDotOpen, setFooterDotOpen] = useState(false);
   const [footerPasscodeInput, setFooterPasscodeInput] = useState('');
 
-  const [syncRoomDraft, setSyncRoomDraft] = useState(() => syncRoomKey);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [compactCodeOutput, setCompactCodeOutput] = useState('');
   const [compactCodeInput, setCompactCodeInput] = useState('');
@@ -781,7 +822,8 @@ function CinemaApp() {
   const lastPushedSnapshotRef = useRef('');
   const initialMountHandledRef = useRef(false);
 
-  const isPublicTokenMode = syncRoomKey === DEFAULT_PUBLIC_SYNC_TOKEN;
+  const isPrivateMode = activeGistId === PRIVATE_GIST_ID;
+  const isPublicTokenMode = !isPrivateMode;
   const isPublicRemovalLocked = isPublicTokenMode && !isPublicListsUnlocked;
 
   const showToast = useCallback((msg) => {
@@ -811,23 +853,9 @@ function CinemaApp() {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // Close top-bar quick search dropdown on outside click.
-  useEffect(() => {
-    const handleOutsideClick = (e) => {
-      if (
-        topBarSearchContainerRef.current &&
-        !topBarSearchContainerRef.current.contains(e.target)
-      ) {
-        setQuickSearchOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
-
   useEffect(() => {
     safeSetStorage('vxn_dark_mode', String(darkMode));
-    safeSetStorage('vxn_ntfy_sync_key', syncRoomKey || DEFAULT_PUBLIC_SYNC_TOKEN);
+    safeSetStorage('vxn_gist_mode', isPrivateMode ? 'private' : 'public');
     safeSetStorage('vxn_scene_ratings', JSON.stringify(sceneRatings));
     safeSetStorage('vxn_favorites', JSON.stringify(favorites));
     safeSetStorage('vxn_watch_later', JSON.stringify(watchLater));
@@ -836,7 +864,7 @@ function CinemaApp() {
     safeSetStorage('vxn_multistream_presets', JSON.stringify(savedMultiPresets));
   }, [
     darkMode,
-    syncRoomKey,
+    isPrivateMode,
     sceneRatings,
     favorites,
     watchLater,
@@ -848,6 +876,7 @@ function CinemaApp() {
   const buildCurrentSyncPayload = useCallback(
     () => ({
       v: 1,
+      backend: 'github-gist',
       updatedAt: new Date().toISOString(),
       darkMode,
       favorites,
@@ -887,10 +916,14 @@ function CinemaApp() {
     return true;
   }, []);
 
+  /**
+   * Writes current bookmarks and app state directly to the active GitHub Gist.
+   */
   const pushStateToCloud = useCallback(
-    async (overridePayload, isManual = false) => {
-      const activeRoom = sanitizeSyncKey(syncRoomKey) || DEFAULT_PUBLIC_SYNC_TOKEN;
+    async (overridePayload, isManual = false, explicitGistId) => {
+      const targetGistId = String(explicitGistId || activeGistId || '').trim();
       const payload = overridePayload || buildCurrentSyncPayload();
+
       const comparable = JSON.stringify({
         darkMode: payload.darkMode,
         favorites: payload.favorites,
@@ -905,6 +938,23 @@ function CinemaApp() {
         return true;
       }
 
+      if (!targetGistId || targetGistId.startsWith('REPLACE_WITH_')) {
+        const msg = 'Set PUBLIC_GIST_ID and PRIVATE_GIST_ID in App.jsx to enable Gist sync';
+        setLastSyncError(msg);
+        setCloudSyncStatus('local');
+        if (isManual) showToast(msg);
+        return false;
+      }
+
+      const cleanPat = String(GITHUB_GIST_PAT || '').trim();
+      if (!cleanPat) {
+        const msg = 'Add GITHUB_GIST_PAT (gist scope) to write bookmarks to GitHub Gist';
+        setLastSyncError(msg);
+        setCloudSyncStatus('local');
+        if (isManual) showToast(msg);
+        return false;
+      }
+
       setCloudSyncStatus('syncing');
       setLastSyncError('');
 
@@ -914,32 +964,37 @@ function CinemaApp() {
         : null;
 
       try {
-        const encoded = await encodeCompactSyncCode(payload);
-        const res = await fetch(`${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}`, {
-          method: 'POST',
-          headers: {
-            Title: 'vxn-cinema-sync',
-            Cache: 'yes'
-          },
-          body: encoded,
+        const gistResponse = await fetch(`${GITHUB_API_BASE}/gists/${encodeURIComponent(targetGistId)}`, {
+          method: 'PATCH',
+          headers: buildGitHubHeaders(cleanPat),
+          body: JSON.stringify({
+            files: {
+              [GIST_SYNC_FILENAME]: {
+                content: JSON.stringify(payload, null, 2)
+              }
+            }
+          }),
           signal: controller ? controller.signal : undefined
         });
 
-        if (!res.ok) {
-          throw new Error(`Sync relay returned HTTP ${res.status}`);
+        if (!gistResponse.ok) {
+          const errText = await gistResponse.text().catch(() => '');
+          throw new Error(
+            `GitHub Gist write failed (${gistResponse.status})${errText ? `: ${errText.slice(0, 100)}` : ''}`
+          );
         }
 
         lastPushedSnapshotRef.current = comparable;
         setCloudSyncStatus('synced');
-        if (isManual) showToast('Synced to Live Cloud Room!');
+        if (isManual) showToast('Saved bookmarks to GitHub Gist!');
         return true;
       } catch (err) {
         const isAbort = err && err.name === 'AbortError';
         const msg = isAbort
-          ? 'Sync request timed out — keeping local state'
+          ? 'GitHub Gist write timed out — keeping local bookmarks'
           : err instanceof Error
           ? err.message
-          : 'Cloud sync failed';
+          : 'GitHub Gist write failed';
         setLastSyncError(msg);
         setCloudSyncStatus('local');
         if (isManual) showToast(msg);
@@ -948,14 +1003,24 @@ function CinemaApp() {
         if (timeoutId) clearTimeout(timeoutId);
       }
     },
-    [syncRoomKey, buildCurrentSyncPayload, showToast]
+    [activeGistId, buildCurrentSyncPayload, showToast]
   );
 
+  /**
+   * Reads bookmarks and app state directly from the active GitHub Gist.
+   */
   const pullStateFromCloud = useCallback(
-    async (isManual = false, explicitRoomKey) => {
-      const activeRoom =
-        sanitizeSyncKey(explicitRoomKey !== undefined ? explicitRoomKey : syncRoomKey) ||
-        DEFAULT_PUBLIC_SYNC_TOKEN;
+    async (isManual = false, explicitGistId) => {
+      const targetGistId = String(explicitGistId || activeGistId || '').trim();
+
+      if (!targetGistId || targetGistId.startsWith('REPLACE_WITH_')) {
+        setCloudSyncStatus('local');
+        hasHydratedCloudRef.current = true;
+        if (isManual) {
+          showToast('Set PUBLIC_GIST_ID and PRIVATE_GIST_ID in App.jsx first');
+        }
+        return false;
+      }
 
       setCloudSyncStatus('syncing');
       setLastSyncError('');
@@ -966,53 +1031,36 @@ function CinemaApp() {
         : null;
 
       try {
-        const res = await fetch(
-          `${NTFY_SYNC_BASE}/${encodeURIComponent(activeRoom)}/json?poll=1&since=all`,
-          {
-            cache: 'no-store',
-            signal: controller ? controller.signal : undefined
-          }
-        );
+        const res = await fetch(`${GITHUB_API_BASE}/gists/${encodeURIComponent(targetGistId)}`, {
+          method: 'GET',
+          headers: buildGitHubHeaders(GITHUB_GIST_PAT),
+          cache: 'no-store',
+          signal: controller ? controller.signal : undefined
+        });
+
         if (!res.ok) {
-          throw new Error(`Sync fetch failed (${res.status})`);
-        }
-        const ndjsonText = await res.text();
-        const lines = ndjsonText
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-
-        let latestPayload = null;
-        for (let i = lines.length - 1; i >= 0; i -= 1) {
-          try {
-            const evt = JSON.parse(lines[i]);
-            if (evt.event === 'message' && typeof evt.message === 'string') {
-              if (evt.message.startsWith('VXN1:') || evt.message.startsWith('VXN0:')) {
-                latestPayload = await decodeCompactSyncCode(evt.message);
-                break;
-              }
-            }
-          } catch {
-            // Skip malformed event lines.
-          }
+          throw new Error(`GitHub Gist read failed (${res.status})`);
         }
 
-        if (latestPayload) {
-          applyParsedSyncState(latestPayload);
+        const gistJson = await res.json();
+        const extractedState = extractStateFromGistData(gistJson);
+
+        if (extractedState) {
+          applyParsedSyncState(extractedState);
           setCloudSyncStatus('synced');
-          if (isManual) showToast('Pulled latest state from Live Cloud Room!');
+          if (isManual) showToast('Loaded bookmarks from GitHub Gist!');
         } else {
           setCloudSyncStatus('synced');
-          if (isManual) showToast('Sync room connected');
+          if (isManual) showToast('Connected to GitHub Gist');
         }
         return true;
       } catch (err) {
         const isAbort = err && err.name === 'AbortError';
         const msg = isAbort
-          ? 'Cloud pull timed out — opened cleanly in local mode'
+          ? 'GitHub Gist read timed out — using local bookmarks'
           : err instanceof Error
           ? err.message
-          : 'Pull failed';
+          : 'GitHub Gist read failed';
         setLastSyncError(msg);
         setCloudSyncStatus('local');
         if (isManual) showToast(msg);
@@ -1022,20 +1070,18 @@ function CinemaApp() {
         hasHydratedCloudRef.current = true;
       }
     },
-    [syncRoomKey, applyParsedSyncState, showToast]
+    [activeGistId, applyParsedSyncState, showToast]
   );
 
-  // Silently toggles between DEFAULT_PUBLIC_SYNC_TOKEN and DOVE_SYNC_TOKEN and pulls state.
+  // Switches between PUBLIC_GIST_ID and PRIVATE_GIST_ID and reads from the selected Gist.
   const toggleSyncToken = useCallback(() => {
-    const isUsingDove = syncRoomKey === DOVE_SYNC_TOKEN;
-    const nextToken = sanitizeSyncKey(isUsingDove ? DEFAULT_PUBLIC_SYNC_TOKEN : DOVE_SYNC_TOKEN);
-    setSyncRoomDraft(nextToken);
-    setSyncRoomKey(nextToken);
+    const nextGistId = activeGistId === PRIVATE_GIST_ID ? PUBLIC_GIST_ID : PRIVATE_GIST_ID;
+    setActiveGistId(nextGistId);
     setIsPublicListsUnlocked(false);
     setFooterDotOpen(false);
     setFooterPasscodeInput('');
-    pullStateFromCloud(false, nextToken);
-  }, [syncRoomKey, pullStateFromCloud]);
+    pullStateFromCloud(false, nextGistId);
+  }, [activeGistId, pullStateFromCloud]);
 
   // Handles passcode verification in the footer faint dot trigger for public token removal unlock.
   const handleFooterPasscodeChange = useCallback(
@@ -1051,7 +1097,7 @@ function CinemaApp() {
     [showToast]
   );
 
-  // Initial non-blocking hydration: supports #vxn= hash snapshots on load and pulls default sync room.
+  // Initial non-blocking hydration: supports #vxn= hash snapshots on load and pulls GitHub Gist.
   useEffect(() => {
     if (initialMountHandledRef.current) return;
     initialMountHandledRef.current = true;
@@ -1068,27 +1114,28 @@ function CinemaApp() {
             return;
           }
         } catch {
-          // Fall through to default token cloud hydration if hash code is malformed.
+          // Fall through to GitHub Gist hydration if hash code is malformed.
         }
       }
       if (!cancelled) {
-        await pullStateFromCloud(false, syncRoomKey || DEFAULT_PUBLIC_SYNC_TOKEN);
+        await pullStateFromCloud(false, activeGistId);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [applyParsedSyncState, pullStateFromCloud, syncRoomKey]);
+  }, [applyParsedSyncState, pullStateFromCloud, activeGistId]);
 
+  // Automatically writes bookmark/state changes to the active GitHub Gist.
   useEffect(() => {
-    if (!hasHydratedCloudRef.current || !syncRoomKey) return;
+    if (!hasHydratedCloudRef.current || !activeGistId) return;
     const timer = setTimeout(() => {
-      pushStateToCloud(undefined, false);
+      pushStateToCloud(undefined, false, activeGistId);
     }, 800);
     return () => clearTimeout(timer);
   }, [
-    syncRoomKey,
+    activeGistId,
     darkMode,
     favorites,
     watchLater,
@@ -1101,11 +1148,10 @@ function CinemaApp() {
 
   useEffect(() => {
     if (!syncModalOpen) return;
-    setSyncRoomDraft(syncRoomKey || DEFAULT_PUBLIC_SYNC_TOKEN);
     encodeCompactSyncCode(buildCurrentSyncPayload())
       .then((code) => setCompactCodeOutput(code))
       .catch(() => setCompactCodeOutput(''));
-  }, [syncModalOpen, syncRoomKey, buildCurrentSyncPayload]);
+  }, [syncModalOpen, buildCurrentSyncPayload]);
 
   const copyTextWithFallback = useCallback(
     (text, labelKey, successMsg) => {
@@ -1547,7 +1593,7 @@ function CinemaApp() {
   ]);
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
-  const isPrivateTokenActive = syncRoomKey === DOVE_SYNC_TOKEN;
+  const isPrivateTokenActive = activeGistId === PRIVATE_GIST_ID;
 
   // Shift primary accents to emerald when using the private token while preserving rose on the public token.
   const brandPrimaryBg = isPrivateTokenActive ? 'bg-emerald-600' : 'bg-rose-600';
@@ -2319,6 +2365,24 @@ function CinemaApp() {
                 )}
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setSyncModalOpen(true)}
+              className={`p-1.5 rounded-lg border transition flex items-center gap-1 text-xs font-bold ${
+                cloudSyncStatus === 'synced'
+                  ? darkMode
+                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                  : darkMode
+                  ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+              title={`GitHub Gist Sync (${cloudSyncStatus})`}
+              aria-label="Open GitHub Gist Sync & Backup"
+            >
+              <Cloud className="w-4 h-4" />
+            </button>
 
             <a
               href="https://vxngallery.vercel.app/"
@@ -4223,7 +4287,7 @@ function CinemaApp() {
         </div>
       </main>
 
-      {/* Cloud Sync & Portable Backup Modal */}
+      {/* GitHub Gist Cloud Sync & Portable Backup Modal */}
       {syncModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
@@ -4244,7 +4308,7 @@ function CinemaApp() {
             >
               <h3 className="text-base font-extrabold flex items-center gap-2">
                 <Cloud className="w-4 h-4 text-rose-500" />
-                <span>Cross-Device Sync &amp; Backup</span>
+                <span>GitHub Gist Bookmarks ({cloudSyncStatus})</span>
               </h3>
               <button
                 type="button"
@@ -4255,7 +4319,7 @@ function CinemaApp() {
               </button>
             </div>
 
-            {/* Option 1: Live Cloud Room via ntfy.sh */}
+            {/* Direct Gist Read / Write Controls */}
             <div
               className={`p-4 rounded-2xl border space-y-3 ${
                 darkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
@@ -4263,97 +4327,61 @@ function CinemaApp() {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-500">
-                  Option 1 &bull; Live Cloud Room ({cloudSyncStatus})
+                  {isPrivateMode ? 'Private Gist (Personal)' : 'Public Gist (Users)'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const fresh = generateRandomSyncKey();
-                    setSyncRoomDraft(fresh);
-                    setSyncRoomKey(fresh);
-                    pushStateToCloud(undefined, true);
-                  }}
-                  className="text-[11px] font-bold text-rose-500 hover:underline"
-                >
-                  + Generate Sync Room Key
-                </button>
+                <span className="text-[11px] font-mono text-slate-400 truncate">
+                  {activeGistId}
+                </span>
               </div>
               <p className={`text-[11px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                Syncs automatically with your active Sync Room Key unless a custom{' '}
-                <span className="font-mono font-semibold">?sync=</span> key is specified in the URL.
+                Reads and writes <span className="font-mono">{GIST_SYNC_FILENAME}</span> directly using your
+                configured <span className="font-mono">PUBLIC_GIST_ID</span> and{' '}
+                <span className="font-mono">PRIVATE_GIST_ID</span> constants.
               </p>
 
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={syncRoomDraft}
-                  onChange={(e) => setSyncRoomDraft(sanitizeSyncKey(e.target.value))}
-                  placeholder="Enter Sync Room Key..."
-                  className={`flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:border-rose-500 ${
-                    darkMode
-                      ? 'bg-slate-950 border-slate-700 text-white'
-                      : 'bg-white border-slate-200 text-slate-900'
-                  }`}
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => {
-                    const clean = sanitizeSyncKey(syncRoomDraft) || DEFAULT_PUBLIC_SYNC_TOKEN;
-                    setSyncRoomDraft(clean);
-                    setSyncRoomKey(clean);
-                    pullStateFromCloud(true, clean);
+                    const base = safeGetAppBaseUrl();
+                    const shareUrl = `${base}?sync=${encodeURIComponent(activeGistId)}`;
+                    copyTextWithFallback(shareUrl, 'roomLink', 'Copied Gist Link!');
                   }}
-                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition shrink-0"
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition ${
+                    darkMode
+                      ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+                      : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                  }`}
                 >
-                  Connect
+                  {copiedFlag === 'roomLink' ? (
+                    <CheckCheck className="w-3.5 h-3.5 text-emerald-500" />
+                  ) : (
+                    <Link2 className="w-3.5 h-3.5 text-sky-500" />
+                  )}
+                  <span>Copy Link</span>
                 </button>
-              </div>
 
-              {syncRoomKey && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      const base = safeGetAppBaseUrl();
-                      const shareUrl = `${base}?sync=${encodeURIComponent(syncRoomKey)}`;
-                      copyTextWithFallback(shareUrl, 'roomLink', 'Copied Magic Sync URL!');
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition ${
+                    onClick={() => pullStateFromCloud(true, activeGistId)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition ${
                       darkMode
                         ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
                         : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
                     }`}
                   >
-                    {copiedFlag === 'roomLink' ? (
-                      <CheckCheck className="w-3.5 h-3.5 text-emerald-500" />
-                    ) : (
-                      <Link2 className="w-3.5 h-3.5 text-sky-500" />
-                    )}
-                    <span>Copy Magic URL</span>
+                    <RefreshCw className="w-3 h-3" /> Read Gist
                   </button>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => pullStateFromCloud(true)}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition ${
-                        darkMode
-                          ? 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
-                          : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-                      }`}
-                    >
-                      <RefreshCw className="w-3 h-3" /> Pull
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => pushStateToCloud(undefined, true)}
-                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
-                    >
-                      Push Now
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => pushStateToCloud(undefined, true, activeGistId)}
+                    className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-rose-600 hover:bg-rose-700 text-white transition"
+                  >
+                    Write Gist
+                  </button>
                 </div>
-              )}
+              </div>
 
               {lastSyncError && (
                 <p className="text-rose-500 text-[11px] font-semibold break-words">{lastSyncError}</p>
