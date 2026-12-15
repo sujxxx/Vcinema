@@ -64,7 +64,7 @@ const SUPABASE_TABLE = 'bookmarks_sync';
 // 1. Public profile ID: shared bookmarks/state for users.
 // 2. Private profile ID: your personal bookmarks/state (use a unique/hard-to-guess string).
 const PUBLIC_PROFILE_ID = 'public';
-const PRIVATE_PROFILE_ID = 'vxn_vault_839204_k9m2';
+const PRIVATE_PROFILE_ID = 'sb_secret_QMV9OFhEdVOd44r5mzJvQQ_S8XQ0tln';
 
 const PUBLIC_UNLOCK_PASSCODE = '300486';
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
