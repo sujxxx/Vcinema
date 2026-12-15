@@ -717,6 +717,9 @@ function CinemaApp() {
   const [copiedFlag, setCopiedFlag] = useState('');
 
   const [sceneRatings, setSceneRatings] = useState(() => safeGetJsonStorage('vxn_scene_ratings', {}));
+  // Stores an array of short review strings per scene key (`{ [sceneKey]: string[] }`).
+  const [sceneReviews, setSceneReviews] = useState(() => safeGetJsonStorage('vxn_scene_reviews', {}));
+  const [reviewDrafts, setReviewDrafts] = useState({});
   const [leaderboardTab, setLeaderboardTab] = useState('scenes');
   const [leaderboardSort, setLeaderboardSort] = useState('score_desc');
 
@@ -837,6 +840,7 @@ function CinemaApp() {
     safeSetStorage('vxn_dark_mode', String(darkMode));
     safeSetStorage('vxn_supabase_mode', isPrivateMode ? 'private' : 'public');
     safeSetStorage('vxn_scene_ratings', JSON.stringify(sceneRatings));
+    safeSetStorage('vxn_scene_reviews', JSON.stringify(sceneReviews));
     safeSetStorage('vxn_favorites', JSON.stringify(favorites));
     safeSetStorage('vxn_watch_later', JSON.stringify(watchLater));
     safeSetStorage('vxn_channel_names', JSON.stringify(customChannelNames));
@@ -846,6 +850,7 @@ function CinemaApp() {
     darkMode,
     isPrivateMode,
     sceneRatings,
+    sceneReviews,
     favorites,
     watchLater,
     customChannelNames,
@@ -862,11 +867,21 @@ function CinemaApp() {
       favorites,
       watchLater,
       sceneRatings,
+      sceneReviews,
       customChannelNames,
       pinnedChannelIds,
       savedMultiPresets
     }),
-    [darkMode, favorites, watchLater, sceneRatings, customChannelNames, pinnedChannelIds, savedMultiPresets]
+    [
+      darkMode,
+      favorites,
+      watchLater,
+      sceneRatings,
+      sceneReviews,
+      customChannelNames,
+      pinnedChannelIds,
+      savedMultiPresets
+    ]
   );
 
   const applyParsedSyncState = useCallback((parsed) => {
@@ -874,6 +889,17 @@ function CinemaApp() {
     if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
     if (Array.isArray(parsed.watchLater)) setWatchLater(parsed.watchLater);
     if (parsed.sceneRatings && typeof parsed.sceneRatings === 'object') setSceneRatings(parsed.sceneRatings);
+    if (parsed.sceneReviews && typeof parsed.sceneReviews === 'object') {
+      const normalizedReviews = {};
+      Object.entries(parsed.sceneReviews).forEach(([k, v]) => {
+        if (Array.isArray(v)) {
+          normalizedReviews[k] = v.map((s) => String(s).trim()).filter(Boolean);
+        } else if (typeof v === 'string' && v.trim()) {
+          normalizedReviews[k] = [v.trim()];
+        }
+      });
+      setSceneReviews(normalizedReviews);
+    }
     if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
     if (parsed.customChannelNames && typeof parsed.customChannelNames === 'object') {
       setCustomChannelNames(parsed.customChannelNames);
@@ -886,6 +912,8 @@ function CinemaApp() {
       watchLater: Array.isArray(parsed.watchLater) ? parsed.watchLater : [],
       sceneRatings:
         parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {},
+      sceneReviews:
+        parsed.sceneReviews && typeof parsed.sceneReviews === 'object' ? parsed.sceneReviews : {},
       customChannelNames:
         parsed.customChannelNames && typeof parsed.customChannelNames === 'object'
           ? parsed.customChannelNames
@@ -909,6 +937,7 @@ function CinemaApp() {
         favorites: payload.favorites,
         watchLater: payload.watchLater,
         sceneRatings: payload.sceneRatings,
+        sceneReviews: payload.sceneReviews,
         customChannelNames: payload.customChannelNames,
         pinnedChannelIds: payload.pinnedChannelIds,
         savedMultiPresets: payload.savedMultiPresets
@@ -1119,6 +1148,7 @@ function CinemaApp() {
     favorites,
     watchLater,
     sceneRatings,
+    sceneReviews,
     customChannelNames,
     pinnedChannelIds,
     savedMultiPresets,
@@ -1333,6 +1363,48 @@ function CinemaApp() {
         }
         return next;
       });
+    },
+    [showToast]
+  );
+
+  // Adds a short review phrase to a scene (works in both public and private modes).
+  const addSceneReview = useCallback(
+    (reviewKey, rawPhrase) => {
+      if (!reviewKey) return;
+      const phrase = String(rawPhrase || '').trim().slice(0, 140);
+      if (!phrase) return;
+      setSceneReviews((prev) => {
+        const existing = Array.isArray(prev[reviewKey]) ? prev[reviewKey] : [];
+        return {
+          ...prev,
+          [reviewKey]: [...existing, phrase]
+        };
+      });
+      setReviewDrafts((prev) => ({
+        ...prev,
+        [reviewKey]: ''
+      }));
+      showToast('Added review note');
+    },
+    [showToast]
+  );
+
+  // Removes a single review phrase from a scene by index.
+  const removeSceneReview = useCallback(
+    (reviewKey, indexToRemove) => {
+      if (!reviewKey) return;
+      setSceneReviews((prev) => {
+        const existing = Array.isArray(prev[reviewKey]) ? prev[reviewKey] : [];
+        const updated = existing.filter((_, idx) => idx !== indexToRemove);
+        const next = { ...prev };
+        if (updated.length > 0) {
+          next[reviewKey] = updated;
+        } else {
+          delete next[reviewKey];
+        }
+        return next;
+      });
+      showToast('Removed review note');
     },
     [showToast]
   );
@@ -1935,6 +2007,8 @@ function CinemaApp() {
   const renderSceneCard = (item, isSpotlight = false) => {
     const ratingKey = item.link || item.id;
     const currentRating = sceneRatings[ratingKey] || 0;
+    const currentReviews = Array.isArray(sceneReviews[ratingKey]) ? sceneReviews[ratingKey] : [];
+    const draftText = reviewDrafts[ratingKey] || '';
     const isFav = favorites.includes(item.link);
     const isWatchLater = watchLater.includes(item.link);
     const isWatchLaterLocked = isWatchLater && isPublicRemovalLocked;
@@ -2097,6 +2171,76 @@ function CinemaApp() {
             >
               {currentRating > 0 ? `${currentRating}/10` : '—/10'}
             </span>
+          </div>
+
+          {/* Short Phrase Review Notes (Public & Private Modes) */}
+          <div className="pt-2 border-t border-slate-200/50 dark:border-slate-800/70 space-y-2">
+            {currentReviews.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {currentReviews.map((phrase, idx) => (
+                  <span
+                    key={`${ratingKey}-rev-${idx}`}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium border max-w-full ${
+                      darkMode
+                        ? 'bg-slate-900/90 border-slate-700/80 text-slate-200'
+                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <span className="truncate">{phrase}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeSceneReview(ratingKey, idx)}
+                      className="text-slate-400 hover:text-rose-500 shrink-0 transition"
+                      title="Remove note"
+                      aria-label={`Remove note: ${phrase}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={draftText}
+                maxLength={140}
+                onChange={(e) =>
+                  setReviewDrafts((prev) => ({
+                    ...prev,
+                    [ratingKey]: e.target.value
+                  }))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addSceneReview(ratingKey, draftText);
+                  }
+                }}
+                placeholder="Add short review phrase..."
+                aria-label={`Add review phrase for ${item.sceneTitle}`}
+                className={`flex-1 min-w-0 px-2.5 py-1 rounded-lg border text-[11px] font-medium focus:outline-none ${brandBorderFocus} ${
+                  darkMode
+                    ? 'bg-slate-900 border-slate-700/80 text-slate-200 placeholder-slate-500'
+                    : 'bg-slate-50 border-slate-200 text-slate-800 placeholder-slate-400'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => addSceneReview(ratingKey, draftText)}
+                disabled={!draftText.trim()}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition shrink-0 ${
+                  draftText.trim()
+                    ? `${brandPrimaryBg} ${brandPrimaryHoverBg} text-white`
+                    : darkMode
+                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                Add
+              </button>
+            </div>
           </div>
         </div>
 
