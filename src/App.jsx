@@ -45,6 +45,10 @@ import {
   MessageSquareText
 } from 'lucide-react';
 
+// --- Feature Flags (set to true to restore) ---
+const ENABLE_SUPABASE_FEATURES = false;
+const ENABLE_FAVORITES_AND_WATCHLATER = false;
+
 // --- Global Configuration ---
 // Source catalog URL, fallback embed streams, and Supabase sync configuration.
 const GITHUB_RAW_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
@@ -121,6 +125,15 @@ function safeGetJsonStorage(key, fallbackObj) {
   } catch {
     return fallbackObj;
   }
+}
+
+/**
+ * Sanitizes sync keys / profile IDs so only URL-safe identifier characters remain.
+ */
+function sanitizeSyncKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
 /**
@@ -315,15 +328,6 @@ function safeGetUrlHashSyncCode() {
 }
 
 /**
- * Sanitizes sync keys / profile IDs so only URL-safe identifier characters remain.
- */
-function sanitizeSyncKey(raw) {
-  return String(raw || '')
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]/g, '');
-}
-
-/**
  * Strips any trailing hyphen/dash markers (e.g. " -", "-", " —") from scene titles.
  */
 function cleanTrailingHyphens(rawTitle) {
@@ -333,9 +337,10 @@ function cleanTrailingHyphens(rawTitle) {
 }
 
 /**
- * Checks whether Supabase URL and anon key have been configured.
+ * Checks whether Supabase URL and anon key have been configured and Supabase features are enabled.
  */
 function isSupabaseConfigured() {
+  if (!ENABLE_SUPABASE_FEATURES) return false;
   const cleanUrl = String(SUPABASE_URL || '').trim();
   const cleanKey = String(SUPABASE_ANON_KEY || '').trim();
   return (
@@ -811,8 +816,9 @@ function CinemaApp() {
     return saved === null ? false : saved === 'true';
   });
 
-  // Active Supabase profile ID defaults to PUBLIC_PROFILE_ID (or PRIVATE_PROFILE_ID when toggled).
+  // Active profile ID defaults to PUBLIC_PROFILE_ID when Supabase features are disabled.
   const [activeProfileId, setActiveProfileId] = useState(() => {
+    if (!ENABLE_SUPABASE_FEATURES) return PUBLIC_PROFILE_ID;
     const urlKey = safeGetUrlSyncParam();
     if (urlKey === PRIVATE_PROFILE_ID) return PRIVATE_PROFILE_ID;
     if (urlKey === PUBLIC_PROFILE_ID) return PUBLIC_PROFILE_ID;
@@ -931,10 +937,10 @@ function CinemaApp() {
   const lastPushedSnapshotRef = useRef('');
   const initialMountHandledRef = useRef(false);
 
-  const isPrivateMode = activeProfileId === PRIVATE_PROFILE_ID;
+  const isPrivateMode = ENABLE_SUPABASE_FEATURES && activeProfileId === PRIVATE_PROFILE_ID;
   const isPublicTokenMode = !isPrivateMode;
-  const isPublicRemovalLocked = isPublicTokenMode && !isPublicListsUnlocked;
-  const isPrivateTokenActive = activeProfileId === PRIVATE_PROFILE_ID;
+  const isPublicRemovalLocked = ENABLE_SUPABASE_FEATURES && isPublicTokenMode && !isPublicListsUnlocked;
+  const isPrivateTokenActive = ENABLE_SUPABASE_FEATURES && activeProfileId === PRIVATE_PROFILE_ID;
 
   // Inject editorial fonts once for display headings.
   useEffect(() => {
@@ -1020,10 +1026,12 @@ function CinemaApp() {
     ]
   );
 
-  // Profile-scoped localStorage + IndexedDB mirror so public and private bookmarks stay isolated.
+  // Profile-scoped localStorage + IndexedDB mirror so local state stays durable without Supabase.
   useEffect(() => {
     safeSetStorage('vxn_dark_mode', String(darkMode));
-    safeSetStorage('vxn_supabase_mode', isPrivateMode ? 'private' : 'public');
+    if (ENABLE_SUPABASE_FEATURES) {
+      safeSetStorage('vxn_supabase_mode', isPrivateMode ? 'private' : 'public');
+    }
 
     if (!activeProfileId) return;
 
@@ -1260,10 +1268,12 @@ function CinemaApp() {
   }, []);
 
   /**
-   * Writes bookmarks and app state to Supabase for the active profile.
+   * Writes bookmarks and app state to Supabase for the active profile (no-op when disabled).
    */
   const pushStateToCloud = useCallback(
     async (overridePayload, isManual = false, explicitProfileId) => {
+      if (!isSupabaseConfigured()) return false;
+
       const targetProfileId =
         sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
       const payload = overridePayload || buildCurrentSyncPayload();
@@ -1284,10 +1294,6 @@ function CinemaApp() {
 
       if (!isManual && comparable === lastPushedSnapshotRef.current) {
         return true;
-      }
-
-      if (!isSupabaseConfigured()) {
-        return false;
       }
 
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -1330,7 +1336,7 @@ function CinemaApp() {
   );
 
   /**
-   * Reads bookmarks and app state strictly for `explicitProfileId` from Supabase + IndexedDB/localStorage.
+   * Reads bookmarks and app state strictly from IndexedDB/localStorage (and Supabase only when enabled).
    */
   const pullStateFromCloud = useCallback(
     async (explicitProfileId) => {
@@ -1390,8 +1396,9 @@ function CinemaApp() {
     [activeProfileId, applyParsedSyncState, darkMode, mergeSnapshotsNonDestructively]
   );
 
-  // Switches strictly between PUBLIC_PROFILE_ID and PRIVATE_PROFILE_ID via the dove icon.
+  // Switches strictly between PUBLIC_PROFILE_ID and PRIVATE_PROFILE_ID when Supabase is enabled.
   const toggleSyncToken = useCallback(() => {
+    if (!ENABLE_SUPABASE_FEATURES) return;
     const nextProfileId =
       activeProfileId === PRIVATE_PROFILE_ID ? PUBLIC_PROFILE_ID : PRIVATE_PROFILE_ID;
     hydratedProfileRef.current = '';
@@ -1401,11 +1408,8 @@ function CinemaApp() {
     setFooterDotOpen(false);
     setFooterPasscodeInput('');
 
-    // Immediately swap UI to that profile's own local snapshot so you never see the other profile's bookmarks.
     const immediateLocal = loadProfileLocalState(nextProfileId, darkMode);
     applyParsedSyncState(immediateLocal);
-
-    // Then hydrate/merge strictly against that profile's Supabase row.
     pullStateFromCloud(nextProfileId);
 
     showToast(
@@ -1415,6 +1419,7 @@ function CinemaApp() {
 
   const handleFooterPasscodeChange = useCallback(
     (rawVal) => {
+      if (!ENABLE_SUPABASE_FEATURES) return;
       setFooterPasscodeInput(rawVal);
       if (rawVal.trim() === PUBLIC_UNLOCK_PASSCODE) {
         setIsPublicListsUnlocked(true);
@@ -1426,7 +1431,7 @@ function CinemaApp() {
     [showToast]
   );
 
-  // Initial non-blocking hydration: supports #vxn= hash snapshots on load and pulls Supabase.
+  // Initial non-blocking hydration: supports #vxn= hash snapshots on load and local/cloud hydration.
   useEffect(() => {
     if (initialMountHandledRef.current) return;
     initialMountHandledRef.current = true;
@@ -1442,7 +1447,7 @@ function CinemaApp() {
             return;
           }
         } catch {
-          // Fall through to Supabase + IndexedDB hydration.
+          // Fall through to local/cloud hydration.
         }
       }
       if (!cancelled) {
@@ -1455,8 +1460,9 @@ function CinemaApp() {
     };
   }, [activeProfileId, applyParsedSyncState, pullStateFromCloud]);
 
-  // Debounced auto-push guarded by hydratedProfileRef so switching profiles never clobbers.
+  // Debounced auto-push guarded by Supabase feature flag and hydratedProfileRef.
   useEffect(() => {
+    if (!ENABLE_SUPABASE_FEATURES || !isSupabaseConfigured()) return;
     if (!activeProfileId || hydratedProfileRef.current !== activeProfileId) return;
     const timer = setTimeout(() => {
       pushStateToCloud(undefined, false, activeProfileId);
@@ -1480,8 +1486,10 @@ function CinemaApp() {
     pushStateToCloud
   ]);
 
-  // Best-effort flush on tab hide / unload using fetch(..., { keepalive: true }).
+  // Best-effort flush on tab hide / unload only when Supabase is enabled.
   useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+
     const flushOnExit = () => {
       if (!activeProfileId || !isSupabaseConfigured()) return;
       const payload = buildCurrentSyncPayload();
@@ -1597,7 +1605,11 @@ function CinemaApp() {
   }, []);
 
   const switchTab = useCallback((tabId) => {
-    setCurrentTab(tabId);
+    const safeTab =
+      !ENABLE_FAVORITES_AND_WATCHLATER && (tabId === 'watchlist' || tabId === 'watchlater')
+        ? 'home'
+        : tabId;
+    setCurrentTab(safeTab);
     setMobileMenuOpen(false);
     setQuickSearchOpen(false);
     setQuickSearchExpanded(false);
@@ -1626,7 +1638,7 @@ function CinemaApp() {
 
   const toggleFavorite = useCallback(
     (link) => {
-      if (!link) return;
+      if (!ENABLE_FAVORITES_AND_WATCHLATER || !link) return;
       const exists = favorites.includes(link);
       if (exists && isPublicRemovalLocked) {
         showToast('Watchlist removal is locked in public mode');
@@ -1654,7 +1666,7 @@ function CinemaApp() {
 
   const toggleWatchLater = useCallback(
     (link) => {
-      if (!link) return;
+      if (!ENABLE_FAVORITES_AND_WATCHLATER || !link) return;
       const exists = watchLater.includes(link);
       if (exists && isPublicRemovalLocked) {
         showToast('Watch Later removal is locked in public mode');
@@ -1754,6 +1766,7 @@ function CinemaApp() {
 
   const submitSceneRequest = useCallback(
     async (rawRequest, studioTag) => {
+      if (!ENABLE_SUPABASE_FEATURES) return;
       const text = String(rawRequest || '').trim();
       if (!text) return;
 
@@ -1957,7 +1970,7 @@ function CinemaApp() {
   }, [performersMap, performerMeta, followedPerformers, showToast]);
 
   const moveAllWatchLaterToWatchlist = useCallback(() => {
-    if (watchLater.length === 0) return;
+    if (!ENABLE_FAVORITES_AND_WATCHLATER || watchLater.length === 0) return;
     setDeletedTombstones((prev) => {
       const nextFav = { ...(prev.favorites || {}) };
       watchLater.forEach((l) => delete nextFav[l]);
@@ -1974,8 +1987,8 @@ function CinemaApp() {
       const reviews = sceneReviews[key];
       const hasRev = Array.isArray(reviews) && reviews.length > 0;
       const ratingVal = sceneRatings[key] || 0;
-      const inFav = Boolean(item.link && favorites.includes(item.link));
-      const inWL = Boolean(item.link && watchLater.includes(item.link));
+      const inFav = ENABLE_FAVORITES_AND_WATCHLATER && Boolean(item.link && favorites.includes(item.link));
+      const inWL = ENABLE_FAVORITES_AND_WATCHLATER && Boolean(item.link && watchLater.includes(item.link));
       const hasFollowed = item.performers.some((p) => followedPerformers.includes(p));
 
       if (smartFilterChip === 'has_review') return hasRev;
@@ -2141,7 +2154,7 @@ function CinemaApp() {
 
   const exportWatchlist = useCallback(
     (format) => {
-      if (favorites.length === 0) {
+      if (!ENABLE_FAVORITES_AND_WATCHLATER || favorites.length === 0) {
         showToast('Watchlist is empty');
         return;
       }
@@ -2163,6 +2176,10 @@ function CinemaApp() {
     (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      if (!ENABLE_FAVORITES_AND_WATCHLATER) {
+        e.target.value = '';
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         try {
@@ -2240,7 +2257,7 @@ function CinemaApp() {
         switchTab('lucky');
       } else if (e.key === '4') {
         switchTab('performers');
-      } else if (e.key === '5') {
+      } else if (e.key === '5' && ENABLE_FAVORITES_AND_WATCHLATER) {
         switchTab('watchlist');
       }
     };
@@ -2384,6 +2401,7 @@ function CinemaApp() {
   }, [itemsData, quickSearchQuery, sceneRatings]);
 
   const watchlistItems = useMemo(() => {
+    if (!ENABLE_FAVORITES_AND_WATCHLATER) return [];
     const matched = itemsData.filter(
       (i) =>
         favorites.includes(i.link) &&
@@ -2393,6 +2411,7 @@ function CinemaApp() {
   }, [itemsData, favorites, watchlistSort, listStudioFilter]);
 
   const watchLaterItems = useMemo(() => {
+    if (!ENABLE_FAVORITES_AND_WATCHLATER) return [];
     const matched = itemsData.filter(
       (i) =>
         watchLater.includes(i.link) &&
@@ -2686,8 +2705,8 @@ function CinemaApp() {
     const currentRating = sceneRatings[ratingKey] || 0;
     const currentReviews = Array.isArray(sceneReviews[ratingKey]) ? sceneReviews[ratingKey] : [];
     const draftText = reviewDrafts[ratingKey] || '';
-    const isFav = favorites.includes(item.link);
-    const isWatchLater = watchLater.includes(item.link);
+    const isFav = ENABLE_FAVORITES_AND_WATCHLATER && favorites.includes(item.link);
+    const isWatchLater = ENABLE_FAVORITES_AND_WATCHLATER && watchLater.includes(item.link);
     const isWatchLaterLocked = isWatchLater && isPublicRemovalLocked;
     const isFavLocked = isFav && isPublicRemovalLocked;
     const badgeInfo = STUDIO_ACCENTS[item.studio] || STUDIO_ACCENTS.home;
@@ -2733,7 +2752,7 @@ function CinemaApp() {
                   copyTextWithFallback(
                     `${performerPrefix}${cleanTitle}`,
                     `copy-${item.uid}`,
-                    'Copied performer & scene title'
+                    'Copied performer & title'
                   );
                 }}
                 className={`transition p-1 rounded-lg ${
@@ -2746,52 +2765,56 @@ function CinemaApp() {
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => toggleWatchLater(item.link)}
-                aria-disabled={isWatchLaterLocked}
-                className={`transition p-1 relative flex items-center gap-0.5 ${
-                  isWatchLaterLocked
-                    ? 'text-sky-500/80 cursor-not-allowed opacity-85'
-                    : isWatchLater
-                    ? 'text-sky-500'
-                    : isPrivateTokenActive || darkMode
-                    ? 'text-slate-400 hover:text-sky-400'
-                    : 'text-slate-500 hover:text-sky-600'
-                }`}
-                title={
-                  isWatchLaterLocked
-                    ? 'Locked in Watch Later (public mode)'
-                    : isWatchLater
-                    ? 'Remove from Watch Later'
-                    : 'Save for Watch Later'
-                }
-              >
-                <Clock className={`w-4 h-4 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleFavorite(item.link)}
-                aria-disabled={isFavLocked}
-                className={`transition p-1 relative flex items-center gap-0.5 ${
-                  isFavLocked
-                    ? 'text-rose-500/80 cursor-not-allowed opacity-85'
-                    : isFav
-                    ? 'text-rose-500'
-                    : isPrivateTokenActive || darkMode
-                    ? 'text-slate-400 hover:text-rose-500'
-                    : 'text-slate-500 hover:text-rose-600'
-                }`}
-                title={
-                  isFavLocked
-                    ? 'Locked in Watchlist (public mode)'
-                    : isFav
-                    ? 'Remove from Watchlist'
-                    : 'Add to Watchlist'
-                }
-              >
-                <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
-              </button>
+              {ENABLE_FAVORITES_AND_WATCHLATER && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => toggleWatchLater(item.link)}
+                    aria-disabled={isWatchLaterLocked}
+                    className={`transition p-1 relative flex items-center gap-0.5 ${
+                      isWatchLaterLocked
+                        ? 'text-sky-500/80 cursor-not-allowed opacity-85'
+                        : isWatchLater
+                        ? 'text-sky-500'
+                        : isPrivateTokenActive || darkMode
+                        ? 'text-slate-400 hover:text-sky-400'
+                        : 'text-slate-500 hover:text-sky-600'
+                    }`}
+                    title={
+                      isWatchLaterLocked
+                        ? 'Locked in Watch Later (public mode)'
+                        : isWatchLater
+                        ? 'Remove from Watch Later'
+                        : 'Save for Watch Later'
+                    }
+                  >
+                    <Clock className={`w-4 h-4 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleFavorite(item.link)}
+                    aria-disabled={isFavLocked}
+                    className={`transition p-1 relative flex items-center gap-0.5 ${
+                      isFavLocked
+                        ? 'text-rose-500/80 cursor-not-allowed opacity-85'
+                        : isFav
+                        ? 'text-rose-500'
+                        : isPrivateTokenActive || darkMode
+                        ? 'text-slate-400 hover:text-rose-500'
+                        : 'text-slate-500 hover:text-rose-600'
+                    }`}
+                    title={
+                      isFavLocked
+                        ? 'Locked in Watchlist (public mode)'
+                        : isFav
+                        ? 'Remove from Watchlist'
+                        : 'Add to Watchlist'
+                    }
+                  >
+                    <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -3070,7 +3093,7 @@ function CinemaApp() {
     <div
       className={`min-h-screen flex flex-col justify-between ${pageShellSurface} ${brandSelectionClass} transition-colors duration-300`}
     >
-      {/* Compact Single-Row Top Bar (cloud/sync button removed) */}
+      {/* Compact Single-Row Top Bar */}
       <header
         className={`sticky top-0 z-50 backdrop-blur-md border-b transition-all duration-300 ${headerShellSurface}`}
       >
@@ -3197,8 +3220,9 @@ function CinemaApp() {
                         {quickSearchResults.map((item) => {
                           const ratingKey = item.link || item.id;
                           const currentRating = sceneRatings[ratingKey] || 0;
-                          const isFav = favorites.includes(item.link);
-                          const isWatchLater = watchLater.includes(item.link);
+                          const isFav = ENABLE_FAVORITES_AND_WATCHLATER && favorites.includes(item.link);
+                          const isWatchLater =
+                            ENABLE_FAVORITES_AND_WATCHLATER && watchLater.includes(item.link);
                           const isWatchLaterLocked = isWatchLater && isPublicRemovalLocked;
                           const isFavLocked = isFav && isPublicRemovalLocked;
                           const galleryHref = item.galleryLink || buildGalleryUrl(item);
@@ -3246,43 +3270,47 @@ function CinemaApp() {
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleWatchLater(item.link)}
-                                  aria-disabled={isWatchLaterLocked}
-                                  className={`p-1 rounded-md transition ${
-                                    isWatchLaterLocked
-                                      ? 'text-sky-500/80 cursor-not-allowed'
-                                      : isWatchLater
-                                      ? 'text-sky-500'
-                                      : darkMode
-                                      ? 'text-slate-400 hover:text-sky-400'
-                                      : 'text-slate-500 hover:text-sky-600'
-                                  }`}
-                                  title={isWatchLater ? 'In Watch Later' : 'Add to Watch Later'}
-                                >
-                                  <Clock
-                                    className={`w-3.5 h-3.5 ${isWatchLater ? 'fill-sky-500/20' : ''}`}
-                                  />
-                                </button>
+                                {ENABLE_FAVORITES_AND_WATCHLATER && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleWatchLater(item.link)}
+                                      aria-disabled={isWatchLaterLocked}
+                                      className={`p-1 rounded-md transition ${
+                                        isWatchLaterLocked
+                                          ? 'text-sky-500/80 cursor-not-allowed'
+                                          : isWatchLater
+                                          ? 'text-sky-500'
+                                          : darkMode
+                                          ? 'text-slate-400 hover:text-sky-400'
+                                          : 'text-slate-500 hover:text-sky-600'
+                                      }`}
+                                      title={isWatchLater ? 'In Watch Later' : 'Add to Watch Later'}
+                                    >
+                                      <Clock
+                                        className={`w-3.5 h-3.5 ${isWatchLater ? 'fill-sky-500/20' : ''}`}
+                                      />
+                                    </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => toggleFavorite(item.link)}
-                                  aria-disabled={isFavLocked}
-                                  className={`p-1 rounded-md transition ${
-                                    isFavLocked
-                                      ? 'text-rose-500/80 cursor-not-allowed'
-                                      : isFav
-                                      ? 'text-rose-500'
-                                      : darkMode
-                                      ? 'text-slate-400 hover:text-rose-500'
-                                      : 'text-slate-500 hover:text-rose-600'
-                                  }`}
-                                  title={isFav ? 'In Watchlist' : 'Add to Watchlist'}
-                                >
-                                  <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-rose-500' : ''}`} />
-                                </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleFavorite(item.link)}
+                                      aria-disabled={isFavLocked}
+                                      className={`p-1 rounded-md transition ${
+                                        isFavLocked
+                                          ? 'text-rose-500/80 cursor-not-allowed'
+                                          : isFav
+                                          ? 'text-rose-500'
+                                          : darkMode
+                                          ? 'text-slate-400 hover:text-rose-500'
+                                          : 'text-slate-500 hover:text-rose-600'
+                                      }`}
+                                      title={isFav ? 'In Watchlist' : 'Add to Watchlist'}
+                                    >
+                                      <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-rose-500' : ''}`} />
+                                    </button>
+                                  </>
+                                )}
 
                                 <select
                                   value={currentRating > 0 ? String(currentRating) : ''}
@@ -3356,41 +3384,45 @@ function CinemaApp() {
               <span className="hidden xl:inline">VXN Gallery</span>
             </a>
 
-            <button
-              type="button"
-              onClick={() => switchTab('watchlater')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                currentTab === 'watchlater'
-                  ? 'bg-sky-600 text-white'
-                  : isPrivateTokenActive
-                  ? 'bg-zinc-900 hover:bg-zinc-800 text-amber-100 border border-amber-500/25'
-                  : darkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                  : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
-              }`}
-              title="Watch Later"
-            >
-              <Clock className="w-3.5 h-3.5" />
-              <span>({watchLater.length})</span>
-            </button>
+            {ENABLE_FAVORITES_AND_WATCHLATER && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => switchTab('watchlater')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                    currentTab === 'watchlater'
+                      ? 'bg-sky-600 text-white'
+                      : isPrivateTokenActive
+                      ? 'bg-zinc-900 hover:bg-zinc-800 text-amber-100 border border-amber-500/25'
+                      : darkMode
+                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
+                  }`}
+                  title="Watch Later"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>({watchLater.length})</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => switchTab('watchlist')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                currentTab === 'watchlist'
-                  ? `${brandPrimaryBg}`
-                  : isPrivateTokenActive
-                  ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35'
-                  : darkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                  : `${brandPrimaryBg} ${brandPrimaryHoverBg}`
-              }`}
-              title="Watchlist"
-            >
-              <Heart className="w-3.5 h-3.5" />
-              <span>({favorites.length})</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => switchTab('watchlist')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                    currentTab === 'watchlist'
+                      ? `${brandPrimaryBg}`
+                      : isPrivateTokenActive
+                      ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35'
+                      : darkMode
+                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      : `${brandPrimaryBg} ${brandPrimaryHoverBg}`
+                  }`}
+                  title="Watchlist"
+                >
+                  <Heart className="w-3.5 h-3.5" />
+                  <span>({favorites.length})</span>
+                </button>
+              </>
+            )}
 
             {!isPrivateTokenActive && (
               <button
@@ -3550,8 +3582,12 @@ function CinemaApp() {
                     { id: 'all', label: 'All' },
                     { id: 'has_review', label: 'Has Note' },
                     { id: 'rated_8_plus', label: 'Rated 8+' },
-                    { id: 'in_watchlist', label: 'Watchlist' },
-                    { id: 'in_watchlater', label: 'Watch Later' },
+                    ...(ENABLE_FAVORITES_AND_WATCHLATER
+                      ? [
+                          { id: 'in_watchlist', label: 'Watchlist' },
+                          { id: 'in_watchlater', label: 'Watch Later' }
+                        ]
+                      : []),
                     { id: 'followed_perf', label: `Favourites (${followedPerformers.length})` }
                   ].map((chip) => {
                     const active = smartFilterChip === chip.id;
@@ -3764,7 +3800,7 @@ function CinemaApp() {
                   </div>
                 )}
 
-                {watchlistItems.length > 0 && (
+                {ENABLE_FAVORITES_AND_WATCHLATER && watchlistItems.length > 0 && (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
                       <h3
@@ -3798,157 +3834,159 @@ function CinemaApp() {
                   </div>
                 )}
 
-                {isPublicTokenMode ? (
-                  <div
-                    className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${
-                      darkMode
-                        ? 'bg-gradient-to-br from-cyan-950/45 via-[#131c2e] to-indigo-950/35 border-cyan-500/35 shadow-lg shadow-cyan-950/20'
-                        : 'bg-gradient-to-br from-cyan-50/90 via-white to-indigo-50/70 border-cyan-200 shadow-2xs'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h3
-                        style={displayTitleStyle}
-                        className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${
-                          darkMode ? 'text-cyan-200' : 'text-cyan-950'
-                        }`}
-                      >
-                        <Sparkles className="w-4 h-4 text-cyan-500" />
-                        <span>Request a Scene</span>
-                      </h3>
-                      <span
-                        className={`text-[11px] font-semibold ${
-                          darkMode ? 'text-cyan-300/75' : 'text-cyan-700/80'
-                        }`}
-                      >
-                        Sent privately to the owner
-                      </span>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                      <select
-                        value={sceneRequestStudioDraft}
-                        onChange={(e) => setSceneRequestStudioDraft(e.target.value)}
-                        className={`px-3 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
-                          darkMode
-                            ? 'bg-cyan-950/50 border-cyan-500/35 text-cyan-100 focus:ring-cyan-500/30 focus:border-cyan-400'
-                            : 'bg-cyan-50/80 border-cyan-200 text-cyan-950 focus:ring-cyan-500/20 focus:border-cyan-400'
-                        }`}
-                      >
-                        <option value="vixen">Vixen</option>
-                        <option value="tushy">Tushy</option>
-                        <option value="tushyraw">TushyRaw</option>
-                        <option value="blacked">Blacked</option>
-                        <option value="blackedraw">BlackedRaw</option>
-                        <option value="any">Any Studio</option>
-                      </select>
-
-                      <input
-                        type="text"
-                        value={sceneRequestDraft}
-                        onChange={(e) => setSceneRequestDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft);
-                          }
-                        }}
-                        placeholder="Describe the scene, performer, or title you want added..."
-                        className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${
-                          darkMode
-                            ? 'bg-cyan-950/40 border-cyan-500/35 text-cyan-50 placeholder-cyan-300/50 focus:ring-cyan-500/30 focus:border-cyan-400'
-                            : 'bg-cyan-50/70 border-cyan-200 text-cyan-950 placeholder-cyan-600/60 focus:ring-cyan-500/20 focus:border-cyan-400'
-                        }`}
-                      />
-
-                      <button
-                        type="button"
-                        onClick={() => submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft)}
-                        disabled={!sceneRequestDraft.trim()}
-                        className={`px-5 py-2.5 rounded-xl text-xs font-extrabold transition shrink-0 ${
-                          sceneRequestDraft.trim()
-                            ? 'bg-cyan-600 hover:bg-cyan-700 text-white shadow-2xs'
-                            : darkMode
-                            ? 'bg-cyan-950/40 text-cyan-400/40 border border-cyan-500/20 cursor-not-allowed'
-                            : 'bg-cyan-100/70 text-cyan-400 border border-cyan-200/70 cursor-not-allowed'
-                        }`}
-                      >
-                        Send
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${panelSurface}`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3
-                        style={displayTitleStyle}
-                        className="text-base sm:text-lg font-extrabold flex items-center gap-2 text-amber-100"
-                      >
-                        <Sparkles className="w-4 h-4 text-amber-400" />
-                        <span>Scene Requests</span>
-                        <span className="text-xs font-semibold text-amber-200/60">
-                          ({sceneRequests.length})
+                {ENABLE_SUPABASE_FEATURES && (
+                  isPublicTokenMode ? (
+                    <div
+                      className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${
+                        darkMode
+                          ? 'bg-gradient-to-br from-cyan-950/45 via-[#131c2e] to-indigo-950/35 border-cyan-500/35 shadow-lg shadow-cyan-950/20'
+                          : 'bg-gradient-to-br from-cyan-50/90 via-white to-indigo-50/70 border-cyan-200 shadow-2xs'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          style={displayTitleStyle}
+                          className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${
+                            darkMode ? 'text-cyan-200' : 'text-cyan-950'
+                          }`}
+                        >
+                          <Sparkles className="w-4 h-4 text-cyan-500" />
+                          <span>Request a Scene</span>
+                        </h3>
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            darkMode ? 'text-cyan-300/75' : 'text-cyan-700/80'
+                          }`}
+                        >
+                          Sent privately to the owner
                         </span>
-                      </h3>
-                      <span className="text-[11px] font-bold text-amber-400">Private Vault Inbox</span>
-                    </div>
-
-                    {sceneRequests.length === 0 ? (
-                      <p className="text-xs text-amber-200/55">
-                        No scene requests yet. Requests submitted in public mode will appear here.
-                      </p>
-                    ) : (
-                      <div className="space-y-2">
-                        {sceneRequests.map((req) => {
-                          const reqStatus = req.status || 'new';
-                          return (
-                            <div
-                              key={req.id}
-                              className="p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-900/90 border-amber-500/25 text-amber-50"
-                            >
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35">
-                                    {req.studio || 'any'}
-                                  </span>
-                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
-                                    {reqStatus}
-                                  </span>
-                                </div>
-                                <p className="text-xs sm:text-sm font-semibold break-words">
-                                  {req.text}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                                {['added', 'queued', 'unavailable'].map((st) => (
-                                  <button
-                                    key={st}
-                                    type="button"
-                                    onClick={() => updateSceneRequestStatus(req.id, st)}
-                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase border transition ${
-                                      reqStatus === st
-                                        ? 'bg-amber-400 text-zinc-950 border-amber-400'
-                                        : 'bg-zinc-950 border-amber-500/30 text-amber-100 hover:bg-zinc-800'
-                                    }`}
-                                  >
-                                    {st}
-                                  </button>
-                                ))}
-                                <button
-                                  type="button"
-                                  onClick={() => dismissSceneRequest(req.id)}
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition"
-                                  title="Remove request"
-                                >
-                                  <X className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
                       </div>
-                    )}
-                  </div>
+
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <select
+                          value={sceneRequestStudioDraft}
+                          onChange={(e) => setSceneRequestStudioDraft(e.target.value)}
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
+                            darkMode
+                              ? 'bg-cyan-950/50 border-cyan-500/35 text-cyan-100 focus:ring-cyan-500/30 focus:border-cyan-400'
+                              : 'bg-cyan-50/80 border-cyan-200 text-cyan-950 focus:ring-cyan-500/20 focus:border-cyan-400'
+                          }`}
+                        >
+                          <option value="vixen">Vixen</option>
+                          <option value="tushy">Tushy</option>
+                          <option value="tushyraw">TushyRaw</option>
+                          <option value="blacked">Blacked</option>
+                          <option value="blackedraw">BlackedRaw</option>
+                          <option value="any">Any Studio</option>
+                        </select>
+
+                        <input
+                          type="text"
+                          value={sceneRequestDraft}
+                          onChange={(e) => setSceneRequestDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft);
+                            }
+                          }}
+                          placeholder="Describe the scene, performer, or title you want added..."
+                          className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${
+                            darkMode
+                              ? 'bg-cyan-950/40 border-cyan-500/35 text-cyan-50 placeholder-cyan-300/50 focus:ring-cyan-500/30 focus:border-cyan-400'
+                              : 'bg-cyan-50/70 border-cyan-200 text-cyan-950 placeholder-cyan-600/60 focus:ring-cyan-500/20 focus:border-cyan-400'
+                          }`}
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft)}
+                          disabled={!sceneRequestDraft.trim()}
+                          className={`px-5 py-2.5 rounded-xl text-xs font-extrabold transition shrink-0 ${
+                            sceneRequestDraft.trim()
+                              ? 'bg-cyan-600 hover:bg-cyan-700 text-white shadow-2xs'
+                              : darkMode
+                              ? 'bg-cyan-950/40 text-cyan-400/40 border border-cyan-500/20 cursor-not-allowed'
+                              : 'bg-cyan-100/70 text-cyan-400 border border-cyan-200/70 cursor-not-allowed'
+                          }`}
+                        >
+                          Send
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${panelSurface}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          style={displayTitleStyle}
+                          className="text-base sm:text-lg font-extrabold flex items-center gap-2 text-amber-100"
+                        >
+                          <Sparkles className="w-4 h-4 text-amber-400" />
+                          <span>Scene Requests</span>
+                          <span className="text-xs font-semibold text-amber-200/60">
+                            ({sceneRequests.length})
+                          </span>
+                        </h3>
+                        <span className="text-[11px] font-bold text-amber-400">Private Vault Inbox</span>
+                      </div>
+
+                      {sceneRequests.length === 0 ? (
+                        <p className="text-xs text-amber-200/55">
+                          No scene requests yet. Requests submitted in public mode will appear here.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {sceneRequests.map((req) => {
+                            const reqStatus = req.status || 'new';
+                            return (
+                              <div
+                                key={req.id}
+                                className="p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-900/90 border-amber-500/25 text-amber-50"
+                              >
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35">
+                                      {req.studio || 'any'}
+                                    </span>
+                                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+                                      {reqStatus}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs sm:text-sm font-semibold break-words">
+                                    {req.text}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                                  {['added', 'queued', 'unavailable'].map((st) => (
+                                    <button
+                                      key={st}
+                                      type="button"
+                                      onClick={() => updateSceneRequestStatus(req.id, st)}
+                                      className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase border transition ${
+                                        reqStatus === st
+                                          ? 'bg-amber-400 text-zinc-950 border-amber-400'
+                                          : 'bg-zinc-950 border-amber-500/30 text-amber-100 hover:bg-zinc-800'
+                                      }`}
+                                    >
+                                      {st}
+                                    </button>
+                                  ))}
+                                  <button
+                                    type="button"
+                                    onClick={() => dismissSceneRequest(req.id)}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition"
+                                    title="Remove request"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
                 )}
               </>
             ) : (
@@ -4658,7 +4696,7 @@ function CinemaApp() {
                 </div>
               )}
             </div>
-          ) : currentTab === 'watchlist' ? (
+          ) : ENABLE_FAVORITES_AND_WATCHLATER && currentTab === 'watchlist' ? (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
                 <h3
@@ -4731,7 +4769,7 @@ function CinemaApp() {
                 </div>
               )}
             </div>
-          ) : currentTab === 'watchlater' ? (
+          ) : ENABLE_FAVORITES_AND_WATCHLATER && currentTab === 'watchlater' ? (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
                 <h3
@@ -4916,7 +4954,12 @@ function CinemaApp() {
             <div className="space-y-2.5 text-xs">
               {[
                 { key: '/', desc: 'Focus catalog search bar' },
-                { key: '1 - 5', desc: 'Switch between Home, Live, Lucky, Cast, Watchlist' },
+                {
+                  key: ENABLE_FAVORITES_AND_WATCHLATER ? '1 - 5' : '1 - 4',
+                  desc: ENABLE_FAVORITES_AND_WATCHLATER
+                    ? 'Switch between Home, Live, Lucky, Cast, Watchlist'
+                    : 'Switch between Home, Live, Lucky, Cast'
+                },
                 { key: 'R', desc: 'Shuffle Feeling Lucky recommendations' },
                 { key: 'M', desc: 'Toggle Multi-Grid in Live Broadcast' },
                 { key: '?', desc: 'Toggle this shortcuts modal' },
@@ -4995,7 +5038,7 @@ function CinemaApp() {
         </div>
       )}
 
-      {/* Footer with Dove Icon Toggle (Only way to switch Public/Private) & Public Unlock Dot */}
+      {/* Footer */}
       <footer
         className={`border-t py-6 px-4 text-center text-xs transition-colors duration-300 ${
           isPrivateTokenActive
@@ -5010,7 +5053,7 @@ function CinemaApp() {
             <span style={displayTitleStyle} className="font-extrabold">
               VXN Cinema
             </span>
-            {isPublicTokenMode && (
+            {ENABLE_SUPABASE_FEATURES && isPublicTokenMode && (
               <span className="relative inline-flex items-center">
                 <button
                   type="button"
@@ -5047,20 +5090,22 @@ function CinemaApp() {
             )}
           </div>
 
-          <div className="flex items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={toggleSyncToken}
-              aria-label={isPrivateMode ? 'Switch to Public Space' : 'Switch to Private Vault'}
-              className={`p-1 rounded-md transition ${
-                isPrivateMode
-                  ? 'text-amber-400 hover:text-amber-300 opacity-85 hover:opacity-100'
-                  : 'text-slate-400 hover:text-slate-600 opacity-30 hover:opacity-80'
-              }`}
-            >
-              <Feather className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          {ENABLE_SUPABASE_FEATURES && (
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={toggleSyncToken}
+                aria-label={isPrivateMode ? 'Switch to Public Space' : 'Switch to Private Vault'}
+                className={`p-1 rounded-md transition ${
+                  isPrivateMode
+                    ? 'text-amber-400 hover:text-amber-300 opacity-85 hover:opacity-100'
+                    : 'text-slate-400 hover:text-slate-600 opacity-30 hover:opacity-80'
+                }`}
+              >
+                <Feather className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       </footer>
     </div>
