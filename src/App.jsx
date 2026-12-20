@@ -710,6 +710,10 @@ function CinemaApp() {
   const [sceneRequestDraft, setSceneRequestDraft] = useState('');
   const [sceneRequestStudioDraft, setSceneRequestStudioDraft] = useState('vixen');
   const [sceneRequestListFilter, setSceneRequestListFilter] = useState('all');
+  const [sceneRequestKindFilter, setSceneRequestKindFilter] = useState('all');
+  const [brokenLinkDraft, setBrokenLinkDraft] = useState('');
+  const [brokenLinkTypeDraft, setBrokenLinkTypeDraft] = useState('broken_watch');
+  const [brokenLinkStudioDraft, setBrokenLinkStudioDraft] = useState('vixen');
   const [followedPerformers, setFollowedPerformers] = useState(initialProfileState.followedPerformers);
   const [performerMeta, setPerformerMeta] = useState(initialProfileState.performerMeta);
   const [submittedPerformerDescriptions, setSubmittedPerformerDescriptions] = useState(
@@ -1654,6 +1658,76 @@ function CinemaApp() {
     [markLocalEdit, showToast]
   );
 
+  const submitBrokenLinkReport = useCallback(
+    async (rawDetails, issueType, studioTag) => {
+      const text = String(rawDetails || '').trim();
+      if (!text) return;
+      markLocalEdit();
+
+      const kindLabel =
+        issueType === 'wrong_gallery' ? 'Incorrect Gallery Link' : 'Broken Watch Link';
+
+      const newReport = {
+        id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        kind: 'broken_link',
+        issueType: issueType || 'broken_watch',
+        text: `[${kindLabel}] ${text}`,
+        studio: studioTag || 'any',
+        status: 'new',
+        createdAt: new Date().toISOString()
+      };
+
+      const nextRequests = [newReport, ...sceneRequests];
+      setSceneRequests(nextRequests);
+      setBrokenLinkDraft('');
+
+      if (isD1Configured()) {
+        try {
+          const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
+          const endpoint = `${cleanUrl}/state/${encodeURIComponent(PRIVATE_PROFILE_ID)}`;
+          const getRes = await fetch(`${endpoint}?t=${Date.now()}`, {
+            method: 'GET',
+            headers: buildD1Headers(),
+            cache: 'no-store',
+            credentials: 'omit'
+          });
+          let existingPrivateState = {};
+          if (getRes.ok) {
+            const data = await getRes.json();
+            const extracted = extractStateFromD1Response(data);
+            if (extracted && typeof extracted === 'object') {
+              existingPrivateState = extracted;
+            }
+          }
+          const existingPrivateRequests = Array.isArray(existingPrivateState.sceneRequests)
+            ? existingPrivateState.sceneRequests
+            : [];
+          const mergedPrivatePayload = {
+            ...existingPrivateState,
+            v: 2,
+            backend: 'd1',
+            updatedAt: new Date().toISOString(),
+            sceneRequests: [newReport, ...existingPrivateRequests]
+          };
+          await fetch(endpoint, {
+            method: 'PUT',
+            headers: buildD1Headers(),
+            credentials: 'omit',
+            body: JSON.stringify({
+              profile_id: PRIVATE_PROFILE_ID,
+              state: mergedPrivatePayload,
+              updated_at: new Date().toISOString()
+            })
+          });
+        } catch {
+          // Local state retains the report if network is offline.
+        }
+      }
+      showToast('Link issue report sent to Vault!');
+    },
+    [markLocalEdit, sceneRequests, showToast]
+  );
+
   const toggleFollowPerformer = useCallback(
     (perfName) => {
       if (!perfName) return;
@@ -2064,268 +2138,456 @@ function CinemaApp() {
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
 
-  const brandPrimaryBg = isPrivateTokenActive
-    ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-400 text-zinc-950 shadow-sm shadow-amber-500/25'
-    : 'bg-rose-600 text-white';
-  const brandPrimaryHoverBg = isPrivateTokenActive
-    ? 'hover:from-amber-300 hover:via-amber-400 hover:to-yellow-300'
-    : 'hover:bg-rose-700';
-  const brandPrimaryText = isPrivateTokenActive ? 'text-amber-400' : 'text-rose-600';
-  const brandPrimaryHoverText = isPrivateTokenActive ? 'hover:text-amber-300' : 'hover:text-rose-500';
-  const brandAccentText = isPrivateTokenActive
-    ? 'text-amber-300 hover:text-yellow-200'
-    : darkMode
-    ? 'text-rose-400/90 hover:text-rose-300'
-    : 'text-rose-600 hover:text-rose-700';
-  const brandInputFocus = isPrivateTokenActive
-    ? 'focus:ring-amber-400/35 focus:border-amber-300'
-    : 'focus:ring-rose-500/20 focus:border-rose-500';
-  const brandBorderFocus = isPrivateTokenActive ? 'focus:border-amber-400' : 'focus:border-rose-500';
-  const brandBadgeClass = isPrivateTokenActive
-    ? 'bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-amber-500/20 text-amber-200 border-amber-400/45 shadow-inner shadow-amber-400/10'
-    : activeTheme.badgeClass;
-  const brandSelectionClass = isPrivateTokenActive
-    ? 'selection:bg-amber-400 selection:text-zinc-950'
-    : activeTheme.selection;
+  const displayTitleStyle = useMemo(
+    () => ({
+      fontFamily: "'Fraunces', Georgia, serif"
+    }),
+    []
+  );
 
-  const pageShellSurface = isPrivateTokenActive
-    ? 'bg-[#050507] text-amber-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(245,158,11,0.16),transparent)]'
-    : darkMode
-    ? 'bg-[#0b0f19] text-slate-100'
-    : 'bg-[#f8fafc] text-slate-900';
+  const sortedPerformersList = useMemo(
+    () => Object.keys(performersMap).sort((a, b) => a.localeCompare(b)),
+    [performersMap]
+  );
 
-  const headerShellSurface = isPrivateTokenActive
-    ? 'bg-[#07070b]/95 border-amber-400/30 shadow-xl shadow-amber-950/35 ring-1 ring-amber-400/10'
-    : darkMode
-    ? 'bg-[#0b0f19]/90 border-slate-800/60'
-    : 'bg-white/90 border-slate-200/80 shadow-2xs';
-
-  const heroShellSurface = isPrivateTokenActive
-    ? 'bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.18),rgba(12,11,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-amber-400/25'
-    : darkMode
-    ? 'bg-[#0b0f19] border-slate-800/70'
-    : 'bg-white border-slate-200/80';
-
-  const cardSurfaceDefault = isPrivateTokenActive
-    ? 'bg-gradient-to-b from-[#15120d] via-[#0e0c09] to-[#080706] border-amber-500/30 shadow-2xl shadow-black/75 hover:border-amber-300/80 hover:shadow-amber-500/15'
-    : darkMode
-    ? 'bg-[#131c2e] border-slate-800/80 shadow-lg hover:border-slate-600'
-    : 'bg-white border-slate-200 shadow-sm hover:shadow-md hover:border-slate-300';
-
-  const panelSurface = isPrivateTokenActive
-    ? 'bg-gradient-to-b from-[#14110c] to-[#0b0a08] border-amber-400/35 shadow-2xl shadow-black/70 ring-1 ring-amber-400/10'
-    : darkMode
-    ? 'bg-[#131c2e] border-slate-800'
-    : 'bg-white border-slate-200 shadow-2xs';
-
-  const displayTitleStyle = {
-    fontFamily: "'Fraunces', 'Plus Jakarta Sans', Georgia, serif",
-    fontVariationSettings: "'SOFT' 50, 'WONK' 1",
-    letterSpacing: '-0.02em'
-  };
-
-  const sortedPerformersList = useMemo(() => Object.keys(performersMap).sort(), [performersMap]);
-  const parsedHomeSearch = useMemo(() => parsePowerSearchQuery(debouncedSearch), [debouncedSearch]);
+  const quickSearchResults = useMemo(() => {
+    const q = quickSearchQuery.toLowerCase().trim();
+    if (!q) return [];
+    return itemsData
+      .filter((item) => {
+        const hay = `${item.filename} ${item.performers.join(' ')} ${item.studio} ${item.dateStr}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 8);
+  }, [itemsData, quickSearchQuery]);
 
   const onThisDayScenes = useMemo(() => {
-    if (itemsData.length === 0) return [];
     const now = new Date();
     const mm = String(now.getMonth() + 1).padStart(2, '0');
     const dd = String(now.getDate()).padStart(2, '0');
     const suffix = `-${mm}-${dd}`;
-    const matches = itemsData.filter((item) => item.dateStr.endsWith(suffix));
-    return sortItemsList(matches, 'date_desc').slice(0, 8);
+    return itemsData.filter((item) => item.dateStr.endsWith(suffix)).slice(0, 8);
   }, [itemsData]);
 
+  const watchlistItems = useMemo(() => {
+    const byLink = new Map(itemsData.filter((i) => i.link).map((i) => [i.link, i]));
+    const mapped = favorites
+      .map((link) => byLink.get(link))
+      .filter((item) => Boolean(item) && (listStudioFilter === 'all' || item.studio === listStudioFilter));
+    return sortItemsList(mapped, watchlistSort, favorites);
+  }, [itemsData, favorites, listStudioFilter, watchlistSort]);
+
+  const watchLaterItems = useMemo(() => {
+    const byLink = new Map(itemsData.filter((i) => i.link).map((i) => [i.link, i]));
+    const mapped = watchLater
+      .map((link) => byLink.get(link))
+      .filter((item) => Boolean(item) && (listStudioFilter === 'all' || item.studio === listStudioFilter));
+    return sortItemsList(mapped, watchLaterSort, watchLater);
+  }, [itemsData, watchLater, listStudioFilter, watchLaterSort]);
+
   const homeFilteredItems = useMemo(() => {
+    const parsedQuery = parsePowerSearchQuery(debouncedSearch);
     const filtered = itemsData.filter((item) => {
-      if (!matchesSmartChip(item)) return false;
       if (advStudio !== 'all' && item.studio !== advStudio) return false;
       if (advPerformer !== 'all' && !item.performers.includes(advPerformer)) return false;
       if (advYear !== 'all') {
-        const itemYear = item.dateStr.substring(0, 4);
+        const yr = item.dateStr.slice(0, 4);
         if (advYear === 'older') {
-          if (parseInt(itemYear, 10) > 2021) return false;
-        } else if (itemYear !== advYear) {
+          if (parseInt(yr, 10) > 2021) return false;
+        } else if (yr !== advYear) {
           return false;
         }
       }
-      if (advMonth !== 'all' && advYear !== 'all' && advYear !== 'older') {
-        if (item.dateStr.substring(5, 7) !== advMonth) return false;
-      }
-      if (debouncedSearch.length > 0) {
-        const ratingScore = sceneRatings[item.link || item.id] || 0;
-        if (!matchesPowerSearch(item, parsedHomeSearch, ratingScore)) return false;
-      }
-      return true;
+      if (advMonth !== 'all' && item.dateStr.slice(5, 7) !== advMonth) return false;
+      if (!matchesSmartChip(item)) return false;
+      const ratingScore = sceneRatings[item.link || item.id] || 0;
+      return matchesPowerSearch(item, parsedQuery, ratingScore);
     });
     return sortItemsList(filtered, advSort);
   }, [
     itemsData,
-    matchesSmartChip,
+    debouncedSearch,
     advStudio,
     advPerformer,
     advYear,
     advMonth,
-    debouncedSearch,
-    parsedHomeSearch,
-    sceneRatings,
-    advSort
+    advSort,
+    matchesSmartChip,
+    sceneRatings
   ]);
-
-  const quickSearchResults = useMemo(() => {
-    const trimmed = quickSearchQuery.trim();
-    if (!trimmed) return [];
-    const parsedQuick = parsePowerSearchQuery(trimmed);
-    const matches = itemsData.filter((item) => {
-      const ratingScore = sceneRatings[item.link || item.id] || 0;
-      return matchesPowerSearch(item, parsedQuick, ratingScore);
-    });
-    return sortItemsList(matches, 'date_desc').slice(0, 5);
-  }, [itemsData, quickSearchQuery, sceneRatings]);
-
-  const watchlistItems = useMemo(() => {
-    const matched = itemsData.filter(
-      (i) =>
-        favorites.includes(i.link) &&
-        (listStudioFilter === 'all' || i.studio === listStudioFilter)
-    );
-    return sortItemsList(matched, watchlistSort, favorites);
-  }, [itemsData, favorites, watchlistSort, listStudioFilter]);
-
-  const watchLaterItems = useMemo(() => {
-    const matched = itemsData.filter(
-      (i) =>
-        watchLater.includes(i.link) &&
-        (listStudioFilter === 'all' || i.studio === listStudioFilter)
-    );
-    return sortItemsList(matched, watchLaterSort, watchLater);
-  }, [itemsData, watchLater, watchLaterSort, listStudioFilter]);
 
   const luckyScenes = useMemo(() => {
     void luckySeed;
-    return getRandomSubarray(itemsData, 16);
+    return getRandomSubarray(itemsData, 12);
   }, [itemsData, luckySeed]);
 
-  const groupedSceneRequests = useMemo(() => {
-    const filtered =
-      sceneRequestListFilter === 'all'
-        ? sceneRequests
-        : sceneRequests.filter((r) => (r.studio || 'any') === sceneRequestListFilter);
-    const groups = {};
-    filtered.forEach((req) => {
-      const st = req.studio || 'any';
-      if (!groups[st]) groups[st] = [];
-      groups[st].push(req);
-    });
-    return groups;
-  }, [sceneRequests, sceneRequestListFilter]);
+  const directoryPerformers = useMemo(() => {
+    const q = perfSearchQuery.toLowerCase().trim();
+    const list = sortedPerformersList
+      .map((name) => {
+        const meta = performerMeta[name] || {};
+        const rank = meta.rank || '';
+        const followed = followedPerformers.includes(name);
+        const count = (performersMap[name] || []).length;
+        return { name, rank, followed, count };
+      })
+      .filter((p) => {
+        if (q && !p.name.toLowerCase().includes(q)) return false;
+        if (perfTierFilter !== 'all' && p.rank !== perfTierFilter) return false;
+        return true;
+      });
 
-  const studioTimelineStats = useMemo(() => {
-    if (!STUDIO_IDS.includes(currentTab)) return { years: [], months: [] };
-    const yearCounts = {};
-    const monthCounts = {};
-
-    itemsData.forEach((item) => {
-      if (item.studio !== currentTab) return;
-      const yr = item.dateStr.substring(0, 4);
-      if (yr && yr !== '2000') {
-        yearCounts[yr] = (yearCounts[yr] || 0) + 1;
-        if (studioYearFilter !== 'all' && yr === studioYearFilter) {
-          const mo = item.dateStr.substring(5, 7);
-          if (mo) monthCounts[mo] = (monthCounts[mo] || 0) + 1;
-        }
+    list.sort((a, b) => {
+      if (perfSort === 'followed') {
+        if (a.followed !== b.followed) return a.followed ? -1 : 1;
+        return b.count - a.count;
       }
+      if (perfSort === 'count_desc') return b.count - a.count;
+      if (perfSort === 'count_asc') return a.count - b.count;
+      return a.name.localeCompare(b.name);
     });
-
-    const years = Object.entries(yearCounts)
-      .sort((a, b) => Number(b[0]) - Number(a[0]))
-      .map(([year, count]) => ({ year, count }));
-
-    const months = Object.entries(monthCounts)
-      .sort((a, b) => Number(a[0]) - Number(b[0]))
-      .map(([month, count]) => ({
-        month,
-        label: MONTH_NAMES[Math.max(0, Math.min(11, parseInt(month, 10) - 1))] || month,
-        count
-      }));
-
-    return { years, months };
-  }, [itemsData, currentTab, studioYearFilter]);
+    return list;
+  }, [sortedPerformersList, performerMeta, followedPerformers, performersMap, perfSearchQuery, perfTierFilter, perfSort]);
 
   const studioFilteredItems = useMemo(() => {
-    let workingList = itemsData.filter((i) => i.studio === currentTab && matchesSmartChip(i));
-    if (studioYearFilter !== 'all') {
-      workingList = workingList.filter((item) => item.dateStr.substring(0, 4) === studioYearFilter);
-      if (studioMonthFilter !== 'all') {
-        workingList = workingList.filter((item) => item.dateStr.substring(5, 7) === studioMonthFilter);
+    if (!STUDIO_IDS.includes(currentTab)) return [];
+    const q = studioSearchQuery.toLowerCase().trim();
+    const filtered = itemsData.filter((item) => {
+      if (item.studio !== currentTab) return false;
+      if (studioYearFilter !== 'all' && item.dateStr.slice(0, 4) !== studioYearFilter) return false;
+      if (studioMonthFilter !== 'all' && item.dateStr.slice(5, 7) !== studioMonthFilter) return false;
+      if (q) {
+        const hay = `${item.filename} ${item.performers.join(' ')} ${item.dateStr}`.toLowerCase();
+        if (!hay.includes(q)) return false;
       }
-    }
-    if (studioSearchQuery.trim().length > 0) {
-      const parsedStudioQuery = parsePowerSearchQuery(studioSearchQuery);
-      workingList = workingList.filter((item) => {
-        const ratingScore = sceneRatings[item.link || item.id] || 0;
-        return matchesPowerSearch(item, parsedStudioQuery, ratingScore);
-      });
-    }
-    return sortItemsList(workingList, studioSort);
-  }, [
-    itemsData,
-    currentTab,
-    matchesSmartChip,
-    studioYearFilter,
-    studioMonthFilter,
-    studioSearchQuery,
-    sceneRatings,
-    studioSort
-  ]);
+      return true;
+    });
+    return sortItemsList(filtered, studioSort);
+  }, [itemsData, currentTab, studioSearchQuery, studioYearFilter, studioMonthFilter, studioSort]);
+
+  const studioTimelineStats = useMemo(() => {
+    if (!STUDIO_IDS.includes(currentTab)) return { years: [] };
+    const counts = {};
+    itemsData.forEach((item) => {
+      if (item.studio !== currentTab) return;
+      const yr = item.dateStr.slice(0, 4);
+      if (/^20\d{2}$/.test(yr)) {
+        counts[yr] = (counts[yr] || 0) + 1;
+      }
+    });
+    const years = Object.entries(counts)
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([year, count]) => ({ year, count }));
+    return { years };
+  }, [itemsData, currentTab]);
 
   const activeStudioDiceScenes = useMemo(() => {
-    if (!STUDIO_IDS.includes(currentTab)) return [];
-    const pickEntry = studioDicePicks[currentTab];
-    if (!pickEntry || !Array.isArray(pickEntry.uids) || pickEntry.uids.length === 0) {
-      return [];
-    }
-    const byUid = new Map(itemsData.map((item) => [item.uid, item]));
-    return pickEntry.uids.map((uid) => byUid.get(uid)).filter(Boolean);
-  }, [currentTab, studioDicePicks, itemsData]);
+    const pick = studioDicePicks[currentTab];
+    if (!pick || !Array.isArray(pick.uids) || pick.uids.length === 0) return [];
+    const byUid = new Map(itemsData.map((i) => [i.uid, i]));
+    return pick.uids.map((uid) => byUid.get(uid)).filter(Boolean);
+  }, [studioDicePicks, currentTab, itemsData]);
 
-  const directoryPerformers = useMemo(() => {
-    let list = Object.keys(performersMap).map((p) => ({
-      name: p,
-      count: performersMap[p].length,
-      followed: followedPerformers.includes(p),
-      rank: performerMeta[p]?.rank || ''
-    }));
-    if (perfTierFilter !== 'all') {
-      if (perfTierFilter === 'favourites') list = list.filter((p) => p.followed);
-      else list = list.filter((p) => p.rank === perfTierFilter);
+  const STUDIO_VAULT_PALETTES = {
+    home: {
+      gradient: 'from-rose-400 via-rose-500 to-pink-400',
+      primaryBg: 'bg-gradient-to-r from-rose-500 via-rose-600 to-pink-500 text-white shadow-sm shadow-rose-500/25',
+      primaryHoverBg: 'hover:from-rose-400 hover:via-rose-500 hover:to-pink-400',
+      primaryText: 'text-rose-400',
+      primaryHoverText: 'hover:text-rose-300',
+      accentText: 'text-rose-300 hover:text-rose-200',
+      inputFocus: 'focus:ring-rose-400/35 focus:border-rose-300',
+      borderFocus: 'focus:border-rose-400',
+      badgeClass: 'bg-gradient-to-r from-rose-500/20 via-pink-500/15 to-rose-500/20 text-rose-200 border-rose-400/45',
+      selection: 'selection:bg-rose-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-rose-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(244,63,94,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(244,63,94,0.18),rgba(12,11,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-rose-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#151014] via-[#0e0b0d] to-[#080607] border-rose-500/30 shadow-2xl shadow-black/75 hover:border-rose-300/80 hover:shadow-rose-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#140f13] to-[#0b090b] border-rose-400/35 shadow-2xl shadow-black/70 ring-1 ring-rose-400/10',
+      chipTag: 'bg-rose-500/10 text-rose-300 border-rose-500/35',
+      accentHex: '#fb7185'
+    },
+    live: {
+      gradient: 'from-red-400 via-red-500 to-rose-400',
+      primaryBg: 'bg-gradient-to-r from-red-500 via-red-600 to-rose-500 text-white shadow-sm shadow-red-500/25',
+      primaryHoverBg: 'hover:from-red-400 hover:via-red-500 hover:to-rose-400',
+      primaryText: 'text-red-400',
+      primaryHoverText: 'hover:text-red-300',
+      accentText: 'text-red-300 hover:text-red-200',
+      inputFocus: 'focus:ring-red-400/35 focus:border-red-300',
+      borderFocus: 'focus:border-red-400',
+      badgeClass: 'bg-gradient-to-r from-red-500/20 via-rose-500/15 to-red-500/20 text-red-200 border-red-400/45',
+      selection: 'selection:bg-red-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-red-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(239,68,68,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(239,68,68,0.18),rgba(12,11,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-red-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#161011] via-[#0e0b0c] to-[#080607] border-red-500/30 shadow-2xl shadow-black/75 hover:border-red-300/80 hover:shadow-red-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#150f10] to-[#0b090a] border-red-400/35 shadow-2xl shadow-black/70 ring-1 ring-red-400/10',
+      chipTag: 'bg-red-500/10 text-red-300 border-red-500/35',
+      accentHex: '#f87171'
+    },
+    lucky: {
+      gradient: 'from-emerald-400 via-teal-400 to-cyan-300',
+      primaryBg: 'bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-300 text-zinc-950 shadow-sm shadow-emerald-500/25',
+      primaryHoverBg: 'hover:from-emerald-300 hover:via-teal-300 hover:to-cyan-200',
+      primaryText: 'text-emerald-400',
+      primaryHoverText: 'hover:text-emerald-300',
+      accentText: 'text-emerald-300 hover:text-cyan-200',
+      inputFocus: 'focus:ring-emerald-400/35 focus:border-emerald-300',
+      borderFocus: 'focus:border-emerald-400',
+      badgeClass: 'bg-gradient-to-r from-emerald-500/20 via-teal-500/15 to-emerald-500/20 text-emerald-200 border-emerald-400/45',
+      selection: 'selection:bg-emerald-400 selection:text-zinc-950',
+      pageShell: 'bg-[#050507] text-emerald-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(16,185,129,0.15),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.17),rgba(10,14,15,0.96)_62%,rgba(5,5,7,1)_100%)] border-emerald-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#0e1614] via-[#0a0f0e] to-[#060908] border-emerald-500/30 shadow-2xl shadow-black/75 hover:border-emerald-300/80 hover:shadow-emerald-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#0d1513] to-[#080c0b] border-emerald-400/35 shadow-2xl shadow-black/70 ring-1 ring-emerald-400/10',
+      chipTag: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/35',
+      accentHex: '#34d399'
+    },
+    vixen: {
+      gradient: 'from-fuchsia-400 via-pink-500 to-rose-400',
+      primaryBg: 'bg-gradient-to-r from-fuchsia-500 via-pink-500 to-rose-400 text-white shadow-sm shadow-fuchsia-500/25',
+      primaryHoverBg: 'hover:from-fuchsia-400 hover:via-pink-400 hover:to-rose-300',
+      primaryText: 'text-fuchsia-400',
+      primaryHoverText: 'hover:text-fuchsia-300',
+      accentText: 'text-fuchsia-300 hover:text-pink-200',
+      inputFocus: 'focus:ring-fuchsia-400/35 focus:border-fuchsia-300',
+      borderFocus: 'focus:border-fuchsia-400',
+      badgeClass: 'bg-gradient-to-r from-fuchsia-500/20 via-pink-500/15 to-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/45',
+      selection: 'selection:bg-fuchsia-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-fuchsia-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(217,70,239,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(217,70,239,0.18),rgba(13,10,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-fuchsia-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#160f17] via-[#0e0a0f] to-[#080609] border-fuchsia-500/30 shadow-2xl shadow-black/75 hover:border-fuchsia-300/80 hover:shadow-fuchsia-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#150e16] to-[#0b080c] border-fuchsia-400/35 shadow-2xl shadow-black/70 ring-1 ring-fuchsia-400/10',
+      chipTag: 'bg-fuchsia-500/10 text-fuchsia-300 border-fuchsia-500/35',
+      accentHex: '#e879f9'
+    },
+    tushy: {
+      gradient: 'from-cyan-400 via-sky-400 to-blue-400',
+      primaryBg: 'bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-500 text-zinc-950 shadow-sm shadow-cyan-500/25',
+      primaryHoverBg: 'hover:from-cyan-300 hover:via-sky-400 hover:to-blue-400',
+      primaryText: 'text-cyan-400',
+      primaryHoverText: 'hover:text-cyan-300',
+      accentText: 'text-cyan-300 hover:text-sky-200',
+      inputFocus: 'focus:ring-cyan-400/35 focus:border-cyan-300',
+      borderFocus: 'focus:border-cyan-400',
+      badgeClass: 'bg-gradient-to-r from-cyan-500/20 via-sky-500/15 to-cyan-500/20 text-cyan-200 border-cyan-400/45',
+      selection: 'selection:bg-cyan-400 selection:text-zinc-950',
+      pageShell: 'bg-[#050507] text-cyan-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(6,182,212,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(6,182,212,0.18),rgba(10,13,17,0.96)_62%,rgba(5,5,7,1)_100%)] border-cyan-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#0d151a] via-[#090e12] to-[#06080a] border-cyan-500/30 shadow-2xl shadow-black/75 hover:border-cyan-300/80 hover:shadow-cyan-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#0c1418] to-[#080c0f] border-cyan-400/35 shadow-2xl shadow-black/70 ring-1 ring-cyan-400/10',
+      chipTag: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/35',
+      accentHex: '#22d3ee'
+    },
+    tushyraw: {
+      gradient: 'from-orange-400 via-red-400 to-rose-400',
+      primaryBg: 'bg-gradient-to-r from-orange-500 via-red-500 to-rose-500 text-white shadow-sm shadow-orange-500/25',
+      primaryHoverBg: 'hover:from-orange-400 hover:via-red-400 hover:to-rose-400',
+      primaryText: 'text-orange-400',
+      primaryHoverText: 'hover:text-orange-300',
+      accentText: 'text-orange-300 hover:text-red-200',
+      inputFocus: 'focus:ring-orange-400/35 focus:border-orange-300',
+      borderFocus: 'focus:border-orange-400',
+      badgeClass: 'bg-gradient-to-r from-orange-500/20 via-red-500/15 to-orange-500/20 text-orange-200 border-orange-400/45',
+      selection: 'selection:bg-orange-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-orange-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(249,115,22,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(249,115,22,0.18),rgba(14,11,10,0.96)_62%,rgba(5,5,7,1)_100%)] border-orange-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#17120d] via-[#0f0c09] to-[#080706] border-orange-500/30 shadow-2xl shadow-black/75 hover:border-orange-300/80 hover:shadow-orange-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#16110c] to-[#0c0907] border-orange-400/35 shadow-2xl shadow-black/70 ring-1 ring-orange-400/10',
+      chipTag: 'bg-orange-500/10 text-orange-300 border-orange-500/35',
+      accentHex: '#fb923c'
+    },
+    blacked: {
+      gradient: 'from-violet-400 via-purple-500 to-indigo-400',
+      primaryBg: 'bg-gradient-to-r from-violet-500 via-purple-600 to-indigo-500 text-white shadow-sm shadow-violet-500/25',
+      primaryHoverBg: 'hover:from-violet-400 hover:via-purple-500 hover:to-indigo-400',
+      primaryText: 'text-violet-400',
+      primaryHoverText: 'hover:text-violet-300',
+      accentText: 'text-violet-300 hover:text-purple-200',
+      inputFocus: 'focus:ring-violet-400/35 focus:border-violet-300',
+      borderFocus: 'focus:border-violet-400',
+      badgeClass: 'bg-gradient-to-r from-violet-500/20 via-purple-500/15 to-violet-500/20 text-violet-200 border-violet-400/45',
+      selection: 'selection:bg-violet-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-violet-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(139,92,246,0.17),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(139,92,246,0.19),rgba(11,10,17,0.96)_62%,rgba(5,5,7,1)_100%)] border-violet-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#120f1a] via-[#0c0a12] to-[#07060a] border-violet-500/30 shadow-2xl shadow-black/75 hover:border-violet-300/80 hover:shadow-violet-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#110e18] to-[#09080e] border-violet-400/35 shadow-2xl shadow-black/70 ring-1 ring-violet-400/10',
+      chipTag: 'bg-violet-500/10 text-violet-300 border-violet-500/35',
+      accentHex: '#a78bfa'
+    },
+    blackedraw: {
+      gradient: 'from-indigo-400 via-blue-500 to-sky-400',
+      primaryBg: 'bg-gradient-to-r from-indigo-500 via-blue-600 to-sky-500 text-white shadow-sm shadow-indigo-500/25',
+      primaryHoverBg: 'hover:from-indigo-400 hover:via-blue-500 hover:to-sky-400',
+      primaryText: 'text-indigo-400',
+      primaryHoverText: 'hover:text-indigo-300',
+      accentText: 'text-indigo-300 hover:text-sky-200',
+      inputFocus: 'focus:ring-indigo-400/35 focus:border-indigo-300',
+      borderFocus: 'focus:border-indigo-400',
+      badgeClass: 'bg-gradient-to-r from-indigo-500/20 via-blue-500/15 to-indigo-500/20 text-indigo-200 border-indigo-400/45',
+      selection: 'selection:bg-indigo-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-indigo-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(99,102,241,0.17),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(99,102,241,0.19),rgba(10,12,19,0.96)_62%,rgba(5,5,7,1)_100%)] border-indigo-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#0e121c] via-[#090c13] to-[#06070b] border-indigo-500/30 shadow-2xl shadow-black/75 hover:border-indigo-300/80 hover:shadow-indigo-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#0d111a] to-[#080a10] border-indigo-400/35 shadow-2xl shadow-black/70 ring-1 ring-indigo-400/10',
+      chipTag: 'bg-indigo-500/10 text-indigo-300 border-indigo-500/35',
+      accentHex: '#818cf8'
+    },
+    performers: {
+      gradient: 'from-rose-400 via-fuchsia-400 to-pink-400',
+      primaryBg: 'bg-gradient-to-r from-rose-500 via-fuchsia-500 to-pink-500 text-white shadow-sm shadow-rose-500/25',
+      primaryHoverBg: 'hover:from-rose-400 hover:via-fuchsia-400 hover:to-pink-400',
+      primaryText: 'text-rose-400',
+      primaryHoverText: 'hover:text-rose-300',
+      accentText: 'text-rose-300 hover:text-fuchsia-200',
+      inputFocus: 'focus:ring-rose-400/35 focus:border-rose-300',
+      borderFocus: 'focus:border-rose-400',
+      badgeClass: 'bg-gradient-to-r from-rose-500/20 via-fuchsia-500/15 to-rose-500/20 text-rose-200 border-rose-400/45',
+      selection: 'selection:bg-rose-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-rose-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(244,63,94,0.15),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(244,63,94,0.17),rgba(13,10,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-rose-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#161015] via-[#0e0a0d] to-[#080608] border-rose-500/30 shadow-2xl shadow-black/75 hover:border-rose-300/80 hover:shadow-rose-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#150f14] to-[#0b080b] border-rose-400/35 shadow-2xl shadow-black/70 ring-1 ring-rose-400/10',
+      chipTag: 'bg-rose-500/10 text-rose-300 border-rose-500/35',
+      accentHex: '#fb7185'
+    },
+    leaderboard: {
+      gradient: 'from-teal-400 via-emerald-400 to-cyan-300',
+      primaryBg: 'bg-gradient-to-r from-teal-400 via-emerald-400 to-cyan-300 text-zinc-950 shadow-sm shadow-teal-500/25',
+      primaryHoverBg: 'hover:from-teal-300 hover:via-emerald-300 hover:to-cyan-200',
+      primaryText: 'text-teal-400',
+      primaryHoverText: 'hover:text-teal-300',
+      accentText: 'text-teal-300 hover:text-cyan-200',
+      inputFocus: 'focus:ring-teal-400/35 focus:border-teal-300',
+      borderFocus: 'focus:border-teal-400',
+      badgeClass: 'bg-gradient-to-r from-teal-500/20 via-emerald-500/15 to-teal-500/20 text-teal-200 border-teal-400/45',
+      selection: 'selection:bg-teal-400 selection:text-zinc-950',
+      pageShell: 'bg-[#050507] text-teal-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(20,184,166,0.15),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(20,184,166,0.17),rgba(10,14,15,0.96)_62%,rgba(5,5,7,1)_100%)] border-teal-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#0d1616] via-[#090f0f] to-[#060909] border-teal-500/30 shadow-2xl shadow-black/75 hover:border-teal-300/80 hover:shadow-teal-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#0c1515] to-[#080c0c] border-teal-400/35 shadow-2xl shadow-black/70 ring-1 ring-teal-400/10',
+      chipTag: 'bg-teal-500/10 text-teal-300 border-teal-500/35',
+      accentHex: '#2dd4bf'
+    },
+    watchlist: {
+      gradient: 'from-rose-400 via-pink-500 to-fuchsia-400',
+      primaryBg: 'bg-gradient-to-r from-rose-500 via-pink-500 to-fuchsia-500 text-white shadow-sm shadow-rose-500/25',
+      primaryHoverBg: 'hover:from-rose-400 hover:via-pink-400 hover:to-fuchsia-400',
+      primaryText: 'text-rose-400',
+      primaryHoverText: 'hover:text-rose-300',
+      accentText: 'text-rose-300 hover:text-pink-200',
+      inputFocus: 'focus:ring-rose-400/35 focus:border-rose-300',
+      borderFocus: 'focus:border-rose-400',
+      badgeClass: 'bg-gradient-to-r from-rose-500/20 via-pink-500/15 to-rose-500/20 text-rose-200 border-rose-400/45',
+      selection: 'selection:bg-rose-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-rose-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(244,63,94,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(244,63,94,0.18),rgba(13,10,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-rose-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#161015] via-[#0e0a0d] to-[#080608] border-rose-500/30 shadow-2xl shadow-black/75 hover:border-rose-300/80 hover:shadow-rose-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#150f14] to-[#0b080b] border-rose-400/35 shadow-2xl shadow-black/70 ring-1 ring-rose-400/10',
+      chipTag: 'bg-rose-500/10 text-rose-300 border-rose-500/35',
+      accentHex: '#fb7185'
+    },
+    watchlater: {
+      gradient: 'from-sky-400 via-cyan-400 to-blue-400',
+      primaryBg: 'bg-gradient-to-r from-sky-500 via-cyan-500 to-blue-500 text-zinc-950 shadow-sm shadow-sky-500/25',
+      primaryHoverBg: 'hover:from-sky-400 hover:via-cyan-400 hover:to-blue-400',
+      primaryText: 'text-sky-400',
+      primaryHoverText: 'hover:text-sky-300',
+      accentText: 'text-sky-300 hover:text-cyan-200',
+      inputFocus: 'focus:ring-sky-400/35 focus:border-sky-300',
+      borderFocus: 'focus:border-sky-400',
+      badgeClass: 'bg-gradient-to-r from-sky-500/20 via-cyan-500/15 to-sky-500/20 text-sky-200 border-sky-400/45',
+      selection: 'selection:bg-sky-400 selection:text-zinc-950',
+      pageShell: 'bg-[#050507] text-sky-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(14,165,233,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(14,165,233,0.18),rgba(10,13,18,0.96)_62%,rgba(5,5,7,1)_100%)] border-sky-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#0d141c] via-[#090d13] to-[#06080b] border-sky-500/30 shadow-2xl shadow-black/75 hover:border-sky-300/80 hover:shadow-sky-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#0c131a] to-[#080b10] border-sky-400/35 shadow-2xl shadow-black/70 ring-1 ring-sky-400/10',
+      chipTag: 'bg-sky-500/10 text-sky-300 border-sky-500/35',
+      accentHex: '#38bdf8'
     }
-    if (perfSearchQuery.trim().length > 0) {
-      const q = perfSearchQuery.toLowerCase().trim();
-      list = list.filter((p) => p.name.toLowerCase().includes(q));
-    }
-    if (perfSort === 'followed') {
-      list.sort(
-        (a, b) =>
-          Number(b.followed) - Number(a.followed) ||
-          b.count - a.count ||
-          a.name.localeCompare(b.name)
-      );
-    } else if (perfSort === 'count_desc') list.sort((a, b) => b.count - a.count);
-    else if (perfSort === 'count_asc') list.sort((a, b) => a.count - b.count);
-    else if (perfSort === 'az') list.sort((a, b) => a.name.localeCompare(b.name));
-    return list;
-  }, [performersMap, followedPerformers, performerMeta, perfTierFilter, perfSearchQuery, perfSort]);
+  };
+
+  const publicPalette = STUDIO_VAULT_PALETTES[currentTab] || STUDIO_VAULT_PALETTES.home;
+  const isLightMode = !isPrivateTokenActive && !darkMode;
+
+  // Vault keeps its signature gold/amber aesthetic; dark public uses the obsidian/gradient shell; light mode uses a cohesive soft slate/studio-tinted shell.
+  const brandPrimaryBg = isPrivateTokenActive
+    ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-400 text-zinc-950 shadow-sm shadow-amber-500/25'
+    : publicPalette.primaryBg;
+  const brandPrimaryHoverBg = isPrivateTokenActive
+    ? 'hover:from-amber-300 hover:via-amber-400 hover:to-yellow-300'
+    : publicPalette.primaryHoverBg;
+  const brandPrimaryText = isPrivateTokenActive ? 'text-amber-400' : publicPalette.primaryText;
+  const brandPrimaryHoverText = isPrivateTokenActive
+    ? 'hover:text-amber-300'
+    : publicPalette.primaryHoverText;
+  const brandAccentText = isPrivateTokenActive
+    ? 'text-amber-300 hover:text-yellow-200'
+    : publicPalette.accentText;
+  const brandInputFocus = isPrivateTokenActive
+    ? 'focus:ring-amber-400/35 focus:border-amber-300'
+    : publicPalette.inputFocus;
+  const brandBorderFocus = isPrivateTokenActive
+    ? 'focus:border-amber-400'
+    : publicPalette.borderFocus;
+  const brandBadgeClass = isPrivateTokenActive
+    ? 'bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-amber-500/20 text-amber-200 border-amber-400/45 shadow-inner shadow-amber-400/10'
+    : publicPalette.badgeClass;
+  const brandSelectionClass = isPrivateTokenActive
+    ? 'selection:bg-amber-400 selection:text-zinc-950'
+    : publicPalette.selection;
+
+  const pageShellSurface = isPrivateTokenActive
+    ? 'bg-[#050507] text-amber-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(245,158,11,0.16),transparent)]'
+    : isLightMode
+    ? 'bg-[#f4f6f9] text-slate-900 bg-[radial-gradient(ellipse_80%_45%_at_50%_-10%,rgba(15,23,42,0.06),transparent)]'
+    : publicPalette.pageShell;
+
+  const headerShellSurface = isPrivateTokenActive
+    ? 'bg-[#07070b]/95 border-amber-400/30 shadow-xl shadow-amber-950/35 ring-1 ring-amber-400/10'
+    : isLightMode
+    ? 'bg-white/90 border-slate-200/90 shadow-sm ring-1 ring-slate-900/5'
+    : 'bg-[#07070b]/95 border-white/15 shadow-xl shadow-black/50 ring-1 ring-white/5';
+
+  const heroShellSurface = isPrivateTokenActive
+    ? 'bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.18),rgba(12,11,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-amber-400/25'
+    : isLightMode
+    ? 'bg-gradient-to-b from-white via-[#f8fafc] to-[#f4f6f9] border-slate-200/85'
+    : publicPalette.heroShell;
+
+  const cardSurfaceDefault = isPrivateTokenActive
+    ? 'bg-gradient-to-b from-[#15120d] via-[#0e0c09] to-[#080706] border-amber-500/30 shadow-2xl shadow-black/75 hover:border-amber-300/80 hover:shadow-amber-500/15'
+    : isLightMode
+    ? 'bg-white border-slate-200/90 shadow-sm hover:border-slate-300 hover:shadow-md'
+    : publicPalette.cardSurface;
+
+  const panelSurface = isPrivateTokenActive
+    ? 'bg-gradient-to-b from-[#14110c] to-[#0b0a08] border-amber-400/35 shadow-2xl shadow-black/70 ring-1 ring-amber-400/10'
+    : isLightMode
+    ? 'bg-white border-slate-200/90 shadow-sm ring-1 ring-slate-900/5'
+    : publicPalette.panelSurface;
+
+  const lightInputSurface =
+    'bg-slate-50/90 border-slate-200/90 text-slate-900 placeholder-slate-400 focus:bg-white';
+
+  const lightDividerBorder = isLightMode ? 'border-slate-200/85' : 'border-slate-800';
+  const headingTextClass = isPrivateTokenActive
+    ? 'text-amber-100'
+    : isLightMode
+    ? 'text-slate-900'
+    : 'text-white';
+  const secondaryButtonClass = isLightMode
+    ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100 shadow-2xs'
+    : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800';
 
   const performerRecapSummary = useMemo(() => {
-    const allPerformers = Object.keys(performersMap).sort((a, b) => a.localeCompare(b));
+    const allPerformers = sortedPerformersList;
     const groups = [
       {
         id: 'favourites',
-        label: 'My Favourites',
+        label: 'Favourites',
         captionPhrase: 'my favourites are',
-        stars: allPerformers.filter((name) => followedPerformers.includes(name))
+        stars: followedPerformers
       },
       ...PERFORMER_TIER_RANKS.map((tier) => ({
         id: tier.id,
@@ -2356,7 +2618,38 @@ function CinemaApp() {
         : '';
 
     return { groups, selectedGroups, combinedNames, captionText };
-  }, [performersMap, followedPerformers, performerMeta, recapSelectedAttributes]);
+  }, [sortedPerformersList, followedPerformers, performerMeta, recapSelectedAttributes]);
+
+  const groupedSceneRequests = useMemo(() => {
+    const filtered = sceneRequests.filter((req) => {
+      const studioMatches =
+        sceneRequestListFilter === 'all' || (req.studio || 'any') === sceneRequestListFilter;
+      const isBrokenReport = req.kind === 'broken_link' || /^\[(Broken Link|Incorrect Gallery Link)\]/i.test(req.text || '');
+      const kindMatches =
+        sceneRequestKindFilter === 'all' ||
+        (sceneRequestKindFilter === 'reports' && isBrokenReport) ||
+        (sceneRequestKindFilter === 'suggestions' && !isBrokenReport);
+      return studioMatches && kindMatches;
+    });
+
+    const groups = {};
+    filtered.forEach((req) => {
+      const key = req.studio || 'any';
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(req);
+    });
+    return groups;
+  }, [sceneRequests, sceneRequestListFilter, sceneRequestKindFilter]);
+
+  const vaultReportCount = useMemo(
+    () =>
+      sceneRequests.filter(
+        (req) =>
+          req.kind === 'broken_link' ||
+          /^\[(Broken Link|Incorrect Gallery Link)\]/i.test(req.text || '')
+      ).length,
+    [sceneRequests]
+  );
 
   const performerInsights = useMemo(() => {
     if (!selectedPerformerFilter) return null;
@@ -2499,16 +2792,13 @@ function CinemaApp() {
                 className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border tracking-wider ${
                   isPrivateTokenActive
                     ? 'bg-amber-500/10 text-amber-300 border-amber-500/35'
+                    : isLightMode
+                    ? 'bg-slate-100 text-slate-700 border-slate-200/90'
                     : badgeInfo.badgeClass
                 }`}
               >
                 {item.studio.toUpperCase()}
               </span>
-              {isSpotlight && (
-                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-400 border border-amber-400/40 flex items-center gap-1">
-                  <Sparkles className="w-2.5 h-2.5" /> Pick
-                </span>
-              )}
             </div>
 
             <div className="flex items-center gap-1">
@@ -2642,7 +2932,9 @@ function CinemaApp() {
             className={`flex items-center justify-between gap-2 pt-2 border-t ${
               isPrivateTokenActive
                 ? 'border-amber-500/20'
-                : 'border-slate-200/50 dark:border-slate-800/70'
+                : isLightMode
+                ? 'border-slate-200/75'
+                : 'border-slate-800/70'
             }`}
           >
             <div
@@ -2842,7 +3134,7 @@ function CinemaApp() {
       label: 'Performers',
       icon: (
         <Users
-          className={`w-3.5 h-3.5 ${isPrivateTokenActive ? 'text-amber-400' : activeTheme.accentText}`}
+          className={`w-3.5 h-3.5 ${isPrivateTokenActive ? 'text-amber-400' : publicPalette.primaryText}`}
         />
       )
     },
@@ -3220,12 +3512,8 @@ function CinemaApp() {
 
         {mobileMenuOpen && (
           <div
-            className={`lg:hidden px-4 pb-3 pt-2 border-t grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-semibold ${
-              isPrivateTokenActive
-                ? 'bg-[#09090d] border-amber-500/25 text-amber-100'
-                : darkMode
-                ? 'bg-[#0b0f19] border-slate-800/80 text-slate-300'
-                : 'bg-white border-slate-200 text-slate-700'
+            className={`pt-2 border-t space-y-2 ${
+              isLightMode ? 'border-slate-200/75' : 'border-violet-500/20'
             }`}
           >
             {navTabs.map((tab) => (
@@ -3308,12 +3596,14 @@ function CinemaApp() {
                         advancedOpen
                           ? `${brandPrimaryBg}`
                           : isPrivateTokenActive
-                          ? 'bg-zinc-800 hover:bg-zinc-700 text-amber-200'
+                          ? 'bg-zinc-900 text-amber-200 border border-amber-500/30 hover:bg-zinc-800'
+                          : isLightMode
+                          ? 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                           : darkMode
-                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                          : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+                          ? 'bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                       }`}
-                      title="Toggle Advanced Filters"
+                      title="Toggle Granular Filters"
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Filters</span>
@@ -3358,6 +3648,8 @@ function CinemaApp() {
                             ? `${brandPrimaryBg} border-transparent shadow-2xs`
                             : isPrivateTokenActive
                             ? 'bg-zinc-900 text-amber-100/80 border-amber-500/25 hover:border-amber-400/60'
+                            : isLightMode
+                            ? 'bg-white/90 text-slate-600 border-slate-200/90 hover:bg-slate-100 hover:text-slate-900'
                             : darkMode
                             ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
                             : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -3521,31 +3813,18 @@ function CinemaApp() {
                     <div className="flex items-center justify-between">
                       <h3
                         style={displayTitleStyle}
-                        className={`text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2 ${
-                          isPrivateTokenActive
-                            ? 'text-amber-100'
-                            : darkMode
-                            ? 'text-white'
-                            : 'text-slate-900'
-                        }`}
+                        className={`text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2 ${headingTextClass}`}
                       >
                         <span
                           className={`w-7 h-7 rounded-lg flex items-center justify-center ${
                             isPrivateTokenActive || darkMode
-                              ? 'bg-amber-500/15 text-amber-400'
-                              : 'bg-amber-100 text-amber-700'
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : 'bg-amber-50 text-amber-700'
                           }`}
                         >
                           <Calendar className="w-4 h-4" />
                         </span>
                         <span>On This Day</span>
-                        <span
-                          className={`text-xs font-semibold ${
-                            isPrivateTokenActive || darkMode ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          ({onThisDayScenes.length})
-                        </span>
                       </h3>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
@@ -3554,30 +3833,20 @@ function CinemaApp() {
                   </div>
                 )}
 
-                {watchlistItems.length > 0 && (
+                {watchlistItems.length > 0 && canAccessBookmarkLists && (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
                       <h3
                         style={displayTitleStyle}
-                        className={`text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2 ${
-                          isPrivateTokenActive
-                            ? 'text-amber-100'
-                            : darkMode
-                            ? 'text-white'
-                            : 'text-slate-900'
-                        }`}
+                        className={`text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2 ${headingTextClass}`}
                       >
-                        <span
-                          className={`w-2 h-5 ${
-                            isPrivateTokenActive ? 'bg-amber-400' : brandPrimaryBg
-                          } rounded-full`}
-                        />
-                        <span>Watchlist Highlights</span>
+                        <Heart className="w-5 h-5 text-rose-500 fill-rose-500" />
+                        <span>Recent Watchlist</span>
                       </h3>
                       <button
                         type="button"
                         onClick={() => switchTab('watchlist')}
-                        className={`text-xs ${brandPrimaryText} hover:underline font-bold`}
+                        className={`text-xs font-bold hover:underline ${brandAccentText}`}
                       >
                         View All ({watchlistItems.length})
                       </button>
@@ -3589,98 +3858,195 @@ function CinemaApp() {
                 )}
 
                 {isPublicTokenMode ? (
-                  <div
-                    className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${
-                      darkMode
-                        ? 'bg-gradient-to-br from-cyan-950/45 via-[#131c2e] to-indigo-950/35 border-cyan-500/35 shadow-lg shadow-cyan-950/20'
-                        : 'bg-gradient-to-br from-cyan-50/90 via-white to-indigo-50/70 border-cyan-200 shadow-2xs'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h3
-                        style={displayTitleStyle}
-                        className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${
-                          darkMode ? 'text-cyan-200' : 'text-cyan-950'
-                        }`}
-                      >
-                        <Sparkles className="w-4 h-4 text-cyan-500" />
-                        <span>Suggest a Scene</span>
-                      </h3>
-                      <span
-                        className={`text-[11px] font-semibold ${
-                          darkMode ? 'text-cyan-300/75' : 'text-cyan-700/80'
-                        }`}
-                      >
-                        Sent privately to the owner
-                      </span>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div
+                      className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${panelSurface}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          style={displayTitleStyle}
+                          className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${brandAccentText}`}
+                        >
+                          <Sparkles className={`w-4 h-4 ${brandPrimaryText}`} />
+                          <span>Suggest a Scene</span>
+                        </h3>
+                        <span className="text-[11px] font-semibold text-slate-400">
+                          Sent privately to the owner
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <select
+                          value={sceneRequestStudioDraft}
+                          onChange={(e) => setSceneRequestStudioDraft(e.target.value)}
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
+                            isLightMode ? lightInputSurface : 'bg-zinc-950/90 border-white/15 text-white'
+                          } ${brandInputFocus}`}
+                        >
+                          <option value="vixen">Vixen</option>
+                          <option value="tushy">Tushy</option>
+                          <option value="tushyraw">TushyRaw</option>
+                          <option value="blacked">Blacked</option>
+                          <option value="blackedraw">BlackedRaw</option>
+                          <option value="any">Any Studio</option>
+                        </select>
+
+                        <input
+                          type="text"
+                          value={sceneRequestDraft}
+                          onChange={(e) => setSceneRequestDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft);
+                            }
+                          }}
+                          placeholder="Describe the scene, performer, or title..."
+                          className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${
+                            isLightMode
+                              ? lightInputSurface
+                              : 'bg-zinc-950/80 border-white/15 text-white placeholder-slate-400'
+                          } ${brandInputFocus}`}
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft)}
+                          disabled={!sceneRequestDraft.trim()}
+                          className={`px-5 py-2.5 rounded-xl text-xs font-extrabold transition shrink-0 ${
+                            sceneRequestDraft.trim()
+                              ? `${brandPrimaryBg} ${brandPrimaryHoverBg}`
+                              : isLightMode
+                              ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                              : 'bg-zinc-900 text-slate-500 border border-white/10 cursor-not-allowed'
+                          }`}
+                        >
+                          Send
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                      <select
-                        value={sceneRequestStudioDraft}
-                        onChange={(e) => setSceneRequestStudioDraft(e.target.value)}
-                        className={`px-3 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
-                          darkMode
-                            ? 'bg-cyan-950/50 border-cyan-500/35 text-cyan-100 focus:ring-cyan-500/30 focus:border-cyan-400'
-                            : 'bg-cyan-50/80 border-cyan-200 text-cyan-950 focus:ring-cyan-500/20 focus:border-cyan-400'
-                        }`}
-                      >
-                        <option value="vixen">Vixen</option>
-                        <option value="tushy">Tushy</option>
-                        <option value="tushyraw">TushyRaw</option>
-                        <option value="blacked">Blacked</option>
-                        <option value="blackedraw">BlackedRaw</option>
-                        <option value="any">Any Studio</option>
-                      </select>
+                    <div
+                      className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${panelSurface}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          style={displayTitleStyle}
+                          className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${brandAccentText}`}
+                        >
+                          <ExternalLink className={`w-4 h-4 ${brandPrimaryText}`} />
+                          <span>Report Broken / Incorrect Gallery Link</span>
+                        </h3>
+                        <span className="text-[11px] font-semibold text-slate-400">
+                          Flag a fix
+                        </span>
+                      </div>
 
-                      <input
-                        type="text"
-                        value={sceneRequestDraft}
-                        onChange={(e) => setSceneRequestDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft);
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <select
+                          value={brokenLinkTypeDraft}
+                          onChange={(e) => setBrokenLinkTypeDraft(e.target.value)}
+                          className={`px-2.5 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
+                            isLightMode ? lightInputSurface : 'bg-zinc-950/90 border-white/15 text-white'
+                          } ${brandInputFocus}`}
+                        >
+                          <option value="broken_watch">Broken Link</option>
+                          <option value="wrong_gallery">Wrong Gallery</option>
+                        </select>
+
+                        <select
+                          value={brokenLinkStudioDraft}
+                          onChange={(e) => setBrokenLinkStudioDraft(e.target.value)}
+                          className={`px-2.5 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
+                            isLightMode ? lightInputSurface : 'bg-zinc-950/90 border-white/15 text-white'
+                          } ${brandInputFocus}`}
+                        >
+                          <option value="vixen">Vixen</option>
+                          <option value="tushy">Tushy</option>
+                          <option value="tushyraw">TushyRaw</option>
+                          <option value="blacked">Blacked</option>
+                          <option value="blackedraw">BlackedRaw</option>
+                          <option value="any">Any</option>
+                        </select>
+
+                        <input
+                          type="text"
+                          value={brokenLinkDraft}
+                          onChange={(e) => setBrokenLinkDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              submitBrokenLinkReport(
+                                brokenLinkDraft,
+                                brokenLinkTypeDraft,
+                                brokenLinkStudioDraft
+                              );
+                            }
+                          }}
+                          placeholder="Scene title or URL with issue..."
+                          className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${
+                            isLightMode
+                              ? lightInputSurface
+                              : 'bg-zinc-950/80 border-white/15 text-white placeholder-slate-400'
+                          } ${brandInputFocus}`}
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            submitBrokenLinkReport(
+                              brokenLinkDraft,
+                              brokenLinkTypeDraft,
+                              brokenLinkStudioDraft
+                            )
                           }
-                        }}
-                        placeholder="Describe the scene, performer, or title you want added..."
-                        className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${
-                          darkMode
-                            ? 'bg-cyan-950/40 border-cyan-500/35 text-cyan-50 placeholder-cyan-300/50 focus:ring-cyan-500/30 focus:border-cyan-400'
-                            : 'bg-cyan-50/70 border-cyan-200 text-cyan-950 placeholder-cyan-600/60 focus:ring-cyan-500/20 focus:border-cyan-400'
-                        }`}
-                      />
-
-                      <button
-                        type="button"
-                        onClick={() => submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft)}
-                        disabled={!sceneRequestDraft.trim()}
-                        className={`px-5 py-2.5 rounded-xl text-xs font-extrabold transition shrink-0 ${
-                          sceneRequestDraft.trim()
-                            ? 'bg-cyan-600 hover:bg-cyan-700 text-white shadow-2xs'
-                            : darkMode
-                            ? 'bg-cyan-950/40 text-cyan-400/40 border border-cyan-500/20 cursor-not-allowed'
-                            : 'bg-cyan-100/70 text-cyan-400 border border-cyan-200/70 cursor-not-allowed'
-                        }`}
-                      >
-                        Send
-                      </button>
+                          disabled={!brokenLinkDraft.trim()}
+                          className={`px-4 py-2.5 rounded-xl text-xs font-extrabold transition shrink-0 ${
+                            brokenLinkDraft.trim()
+                              ? `${brandPrimaryBg} ${brandPrimaryHoverBg}`
+                              : isLightMode
+                              ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                              : 'bg-zinc-900 text-slate-500 border border-white/10 cursor-not-allowed'
+                          }`}
+                        >
+                          Report
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : (
                   <div className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${panelSurface}`}>
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <h3
-                        style={displayTitleStyle}
-                        className="text-base sm:text-lg font-extrabold flex items-center gap-2 text-amber-100"
-                      >
-                        <Sparkles className="w-4 h-4 text-amber-400" />
-                        <span>Scene Suggestion Lists</span>
-                        <span className="text-xs font-semibold text-amber-200/60">
-                          ({sceneRequests.length})
-                        </span>
-                      </h3>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <h3
+                          style={displayTitleStyle}
+                          className="text-base sm:text-lg font-extrabold flex items-center gap-2 text-amber-100"
+                        >
+                          <Sparkles className="w-4 h-4 text-amber-400" />
+                          <span>Scene Suggestions &amp; Link Reports</span>
+                          <span className="text-xs font-semibold text-amber-200/60">
+                            ({sceneRequests.length})
+                          </span>
+                        </h3>
+                        {vaultReportCount > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-500/20 text-rose-300 border border-rose-500/40 animate-pulse">
+                            <ExternalLink className="w-3 h-3" />
+                            {vaultReportCount} Link Report{vaultReportCount === 1 ? '' : 's'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <select
+                          value={sceneRequestKindFilter}
+                          onChange={(e) => setSceneRequestKindFilter(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold bg-zinc-900 border-amber-500/30 text-amber-100"
+                        >
+                          <option value="all">All ({sceneRequests.length})</option>
+                          <option value="reports">Link Reports ({vaultReportCount})</option>
+                          <option value="suggestions">
+                            Suggestions ({sceneRequests.length - vaultReportCount})
+                          </option>
+                        </select>
                         <select
                           value={sceneRequestListFilter}
                           onChange={(e) => setSceneRequestListFilter(e.target.value)}
@@ -3699,7 +4065,11 @@ function CinemaApp() {
 
                     {sceneRequests.length === 0 ? (
                       <p className="text-xs text-amber-200/55">
-                        No scene suggestions yet. Suggestions submitted in public mode will appear here as studio lists.
+                        No scene suggestions or link reports yet. Submissions from public mode will appear here as studio lists.
+                      </p>
+                    ) : Object.keys(groupedSceneRequests).length === 0 ? (
+                      <p className="text-xs text-amber-200/55">
+                        No items match the current filter.
                       </p>
                     ) : (
                       <div className="space-y-4">
@@ -3710,7 +4080,7 @@ function CinemaApp() {
                           >
                             <div className="flex items-center justify-between border-b border-amber-500/20 pb-2">
                               <span className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
-                                {studioKey === 'any' ? 'General Suggestions' : `${studioKey} List`}
+                                {studioKey === 'any' ? 'General Inbox' : `${studioKey} List`}
                               </span>
                               <span className="text-[11px] font-bold text-amber-200/70">
                                 {reqList.length} item{reqList.length === 1 ? '' : 's'}
@@ -3719,14 +4089,30 @@ function CinemaApp() {
                             <ol className="space-y-2 list-decimal list-inside">
                               {reqList.map((req) => {
                                 const reqStatus = req.status || 'new';
+                                const isBrokenReport =
+                                  req.kind === 'broken_link' ||
+                                  /^\[(Broken Link|Incorrect Gallery Link)\]/i.test(req.text || '');
                                 return (
                                   <li
                                     key={req.id}
-                                    className="p-2.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-zinc-900/90 border-amber-500/20 text-amber-50"
+                                    className={`p-2.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                                      isBrokenReport
+                                        ? 'bg-rose-950/35 border-rose-500/40 text-rose-50'
+                                        : 'bg-zinc-900/90 border-amber-500/20 text-amber-50'
+                                    }`}
                                   >
                                     <div className="min-w-0 flex-1 space-y-1">
                                       <div className="flex items-center gap-2 flex-wrap">
-                                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+                                        <span
+                                          className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
+                                            isBrokenReport
+                                              ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                              : 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30'
+                                          }`}
+                                        >
+                                          {isBrokenReport ? 'Link Report' : 'Suggestion'}
+                                        </span>
+                                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
                                           {reqStatus}
                                         </span>
                                       </div>
@@ -3773,21 +4159,13 @@ function CinemaApp() {
               <div className="space-y-6">
                 <div
                   className={`flex flex-col sm:flex-row sm:items-center justify-between border-b pb-4 gap-2 ${
-                    isPrivateTokenActive
-                      ? 'border-amber-500/25'
-                      : darkMode
-                      ? 'border-slate-800'
-                      : 'border-slate-200'
+                    isPrivateTokenActive ? 'border-amber-500/25' : lightDividerBorder
                   }`}
                 >
                   <h3
                     style={displayTitleStyle}
                     className={`text-lg sm:text-xl font-extrabold ${
-                      isPrivateTokenActive
-                        ? 'text-amber-100'
-                        : darkMode
-                        ? 'text-white'
-                        : 'text-slate-900'
+                      isPrivateTokenActive ? 'text-amber-100' : 'text-slate-900'
                     }`}
                   >
                     Matching Scenes{' '}
@@ -3838,22 +4216,12 @@ function CinemaApp() {
             <div className="space-y-6">
               <div
                 className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
-                  isPrivateTokenActive
-                    ? 'border-amber-500/25'
-                    : darkMode
-                    ? 'border-slate-800'
-                    : 'border-slate-200'
+                  isPrivateTokenActive ? 'border-amber-500/25' : lightDividerBorder
                 }`}
               >
                 <h3
                   style={displayTitleStyle}
-                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${
-                    isPrivateTokenActive
-                      ? 'text-amber-100'
-                      : darkMode
-                      ? 'text-white'
-                      : 'text-slate-900'
-                  }`}
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
                 >
                   <Radio className="w-5 h-5 text-red-600 animate-pulse" /> Live Broadcast Hub
                 </h3>
@@ -4013,7 +4381,9 @@ function CinemaApp() {
                               <select
                                 value={assignedId !== undefined ? String(assignedId) : ''}
                                 onChange={(e) => assignStreamToSlot(slotIdx, e.target.value)}
-                                className="border text-xs font-semibold px-2.5 py-1 rounded-xl bg-slate-900 text-slate-200 border-slate-700"
+                                className={`border text-xs font-semibold px-2.5 py-1 rounded-xl ${
+                                  isLightMode ? lightInputSurface : 'bg-slate-900 text-slate-200 border-slate-700'
+                                }`}
                               >
                                 <option value="">+ Choose Stream</option>
                                 {liveChannels.map((ch) => (
@@ -4056,7 +4426,9 @@ function CinemaApp() {
                         value={liveSearchQuery}
                         onChange={(e) => setLiveSearchQuery(e.target.value)}
                         placeholder="Search channel..."
-                        className="w-full pl-8 pr-3 py-1.5 border rounded-xl text-xs font-semibold bg-slate-900 border-slate-700 text-slate-200"
+                        className={`w-full pl-8 pr-3 py-1.5 border rounded-xl text-xs font-semibold ${
+                          isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
+                        }`}
                       />
                     </div>
                     <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
@@ -4072,6 +4444,8 @@ function CinemaApp() {
                             className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-between gap-1.5 ${
                               isActive
                                 ? 'bg-red-600 text-white border-red-600'
+                                : isLightMode
+                                ? 'bg-slate-50/90 hover:bg-slate-100 text-slate-800 border-slate-200/80'
                                 : 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-slate-800'
                             }`}
                           >
@@ -4134,7 +4508,9 @@ function CinemaApp() {
                   >
                     {activeLiveChannel ? (
                       <>
-                        <div className="flex items-center justify-between border-b border-slate-800 pb-3 gap-2">
+                        <div
+                          className={`flex items-center justify-between border-b pb-3 gap-2 ${lightDividerBorder}`}
+                        >
                           <h4
                             style={displayTitleStyle}
                             className="text-sm sm:text-base font-extrabold truncate"
@@ -4184,17 +4560,19 @@ function CinemaApp() {
             </div>
           ) : currentTab === 'lucky' ? (
             <div className="space-y-6">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-4 gap-3">
+              <div
+                className={`flex items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+              >
                 <h3
                   style={displayTitleStyle}
-                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
                 >
                   <Dices className="w-5 h-5 text-amber-500" /> Feeling Lucky Mix
                 </h3>
                 <button
                   type="button"
                   onClick={() => setLuckySeed((s) => s + 1)}
-                  className="px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-xs rounded-xl flex items-center gap-2"
+                  className="px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-xs rounded-xl flex items-center gap-2 shadow-2xs"
                 >
                   <Shuffle className="w-3.5 h-3.5" /> Shuffle Again (R)
                 </button>
@@ -4309,7 +4687,9 @@ function CinemaApp() {
                     value={performerMeta[selectedPerformerFilter]?.description || ''}
                     onChange={(e) => setPerformerDescription(selectedPerformerFilter, e.target.value)}
                     placeholder="Add custom description or note for this performer..."
-                    className={`w-full px-3.5 py-2 rounded-xl border text-xs font-medium bg-slate-950 border-slate-700 text-slate-100 focus:outline-none ${brandBorderFocus}`}
+                    className={`w-full px-3.5 py-2 rounded-xl border text-xs font-medium focus:outline-none ${
+                      isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100'
+                    } ${brandBorderFocus}`}
                   />
                 </div>
 
@@ -4319,14 +4699,16 @@ function CinemaApp() {
               </div>
             ) : (
               <div className="space-y-6">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
+                <div
+                  className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+                >
                   <h3
                     style={displayTitleStyle}
-                    className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                    className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
                   >
                     <Users className={`w-5 h-5 ${brandPrimaryText}`} />
                     <span>Performers</span>
-                    <span className="text-xs sm:text-sm font-semibold text-slate-400">
+                    <span className="text-xs sm:text-sm font-semibold text-slate-500">
                       ({directoryPerformers.length})
                     </span>
                   </h3>
@@ -4335,7 +4717,7 @@ function CinemaApp() {
                     <button
                       type="button"
                       onClick={() => setRecapViewOpen((prev) => !prev)}
-                      className="px-3 py-2 border rounded-xl text-xs font-extrabold flex items-center gap-1.5 border-slate-700"
+                      className={`px-3 py-2 border rounded-xl text-xs font-extrabold flex items-center gap-1.5 ${secondaryButtonClass}`}
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>{recapViewOpen ? 'Hide Recap' : 'Recap & Captions'}</span>
@@ -4343,7 +4725,11 @@ function CinemaApp() {
                     <button
                       type="button"
                       onClick={exportAllTiersAsMessageTxt}
-                      className="px-3 py-2 border rounded-xl text-xs font-extrabold flex items-center gap-1.5 border-amber-500/40 text-amber-400"
+                      className={`px-3 py-2 border rounded-xl text-xs font-extrabold flex items-center gap-1.5 ${
+                        isLightMode
+                          ? 'bg-amber-100 border-amber-300 text-amber-900 hover:bg-amber-200'
+                          : 'border-amber-500/40 text-amber-400'
+                      }`}
                     >
                       <MessageSquareText className="w-3.5 h-3.5" />
                       <span>Export Tiers .TXT</span>
@@ -4353,12 +4739,16 @@ function CinemaApp() {
                       value={perfSearchQuery}
                       onChange={(e) => setPerfSearchQuery(e.target.value)}
                       placeholder="Find performer..."
-                      className="px-3 py-2 border rounded-xl text-xs font-semibold bg-slate-900 border-slate-700 text-slate-200 w-44"
+                      className={`px-3 py-2 border rounded-xl text-xs font-semibold w-44 ${
+                        isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
+                      }`}
                     />
                     <select
                       value={perfSort}
                       onChange={(e) => setPerfSort(e.target.value)}
-                      className="px-3 py-2 border rounded-xl text-xs font-semibold bg-slate-900 border-slate-700 text-slate-200"
+                      className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
+                        isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
+                      }`}
                     >
                       <option value="followed">Favourites First</option>
                       <option value="count_desc">Most Scenes</option>
@@ -4416,14 +4806,19 @@ function CinemaApp() {
                         <Heart className={`w-3.5 h-3.5 ${p.followed ? 'fill-rose-500' : ''}`} />
                       </button>
                       <div
-                        className={`w-10 h-10 rounded-full ${brandPrimaryText} bg-slate-800 flex items-center justify-center font-extrabold`}
+                        className={`w-10 h-10 rounded-full ${brandPrimaryText} ${
+                          isLightMode ? 'bg-slate-100' : 'bg-slate-800'
+                        } flex items-center justify-center font-extrabold`}
                       >
                         {p.name.charAt(0).toUpperCase()}
                       </div>
-                      <h4 style={displayTitleStyle} className="text-xs font-extrabold line-clamp-1">
+                      <h4
+                        style={displayTitleStyle}
+                        className={`text-xs font-extrabold line-clamp-1 ${headingTextClass}`}
+                      >
                         {p.name}
                       </h4>
-                      <span className="text-[10px] text-slate-400">{p.count} scenes</span>
+                      <span className="text-[10px] text-slate-500 font-medium">{p.count} scenes</span>
                     </div>
                   ))}
                 </div>
@@ -4431,10 +4826,12 @@ function CinemaApp() {
             )
           ) : currentTab === 'leaderboard' ? (
             <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+              >
                 <h3
                   style={displayTitleStyle}
-                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
                 >
                   <Trophy className="w-5 h-5 text-amber-500" /> Ratings Leaderboard
                 </h3>
@@ -4442,7 +4839,9 @@ function CinemaApp() {
                   <select
                     value={leaderboardSort}
                     onChange={(e) => setLeaderboardSort(e.target.value)}
-                    className="px-3 py-2 border rounded-xl text-xs font-semibold bg-slate-900 border-slate-700 text-slate-200"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
+                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
+                    }`}
                   >
                     <option value="score_desc">Highest Score</option>
                     <option value="recent_added">Recently Added</option>
@@ -4454,7 +4853,7 @@ function CinemaApp() {
                     className={`px-3.5 py-2 rounded-xl text-xs font-bold border ${
                       leaderboardTab === 'scenes'
                         ? 'bg-amber-500 text-slate-950 border-amber-500'
-                        : 'border-slate-700'
+                        : secondaryButtonClass
                     }`}
                   >
                     Top Scenes ({leaderboardData.ratedScenes.length})
@@ -4465,7 +4864,7 @@ function CinemaApp() {
                     className={`px-3.5 py-2 rounded-xl text-xs font-bold border ${
                       leaderboardTab === 'performers'
                         ? 'bg-amber-500 text-slate-950 border-amber-500'
-                        : 'border-slate-700'
+                        : secondaryButtonClass
                     }`}
                   >
                     Top Performers ({leaderboardData.topPerformers.length})
@@ -4493,10 +4892,10 @@ function CinemaApp() {
                       className={`p-4 rounded-2xl border cursor-pointer flex items-center justify-between gap-3 ${cardSurfaceDefault}`}
                     >
                       <div>
-                        <h4 style={displayTitleStyle} className="text-sm font-extrabold">
+                        <h4 style={displayTitleStyle} className={`text-sm font-extrabold ${headingTextClass}`}>
                           #{idx + 1} {perf.name}
                         </h4>
-                        <p className="text-xs text-slate-400">
+                        <p className="text-xs text-slate-500">
                           {perf.ratedCount} rated &bull; {perf.totalScenes} scenes
                         </p>
                       </div>
@@ -4505,7 +4904,7 @@ function CinemaApp() {
                           <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                           <span>{perf.avgRating}/10</span>
                         </div>
-                        <div className="text-[11px] text-slate-400">{perf.totalPoints} pts</div>
+                        <div className="text-[11px] text-slate-500">{perf.totalPoints} pts</div>
                       </div>
                     </div>
                   ))}
@@ -4514,10 +4913,12 @@ function CinemaApp() {
             </div>
           ) : currentTab === 'watchlist' ? (
             <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+              >
                 <h3
                   style={displayTitleStyle}
-                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
                 >
                   <Heart className="w-5 h-5 fill-rose-600 text-rose-600" />
                   <span>Saved Watchlist ({watchlistItems.length})</span>
@@ -4526,7 +4927,9 @@ function CinemaApp() {
                   <select
                     value={listStudioFilter}
                     onChange={(e) => setListStudioFilter(e.target.value)}
-                    className="px-3 py-2 border rounded-xl text-xs font-semibold bg-slate-900 border-slate-700 text-slate-200"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
+                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
+                    }`}
                   >
                     <option value="all">All Studios</option>
                     {STUDIO_IDS.map((st) => (
@@ -4538,7 +4941,9 @@ function CinemaApp() {
                   <select
                     value={watchlistSort}
                     onChange={(e) => setWatchlistSort(e.target.value)}
-                    className="px-3 py-2 border rounded-xl text-xs font-semibold bg-slate-900 border-slate-700 text-slate-200"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
+                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
+                    }`}
                   >
                     <option value="recent_added">Recently Added</option>
                     <option value="title_asc">Alphabetical (A–Z)</option>
@@ -4554,21 +4959,21 @@ function CinemaApp() {
                   <button
                     type="button"
                     onClick={() => importFileInputRef.current?.click()}
-                    className="px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 border-slate-700"
+                    className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 ${secondaryButtonClass}`}
                   >
                     <Upload className="w-3.5 h-3.5 text-amber-500" /> Import
                   </button>
                   <button
                     type="button"
                     onClick={() => exportWatchlist('txt')}
-                    className="px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 border-slate-700"
+                    className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 ${secondaryButtonClass}`}
                   >
                     <Download className="w-3.5 h-3.5 text-rose-500" /> .TXT
                   </button>
                   <button
                     type="button"
                     onClick={() => exportWatchlist('json')}
-                    className="px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 border-slate-700"
+                    className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 ${secondaryButtonClass}`}
                   >
                     <Download className="w-3.5 h-3.5 text-indigo-500" /> .JSON
                   </button>
@@ -4587,10 +4992,12 @@ function CinemaApp() {
             </div>
           ) : currentTab === 'watchlater' ? (
             <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+              >
                 <h3
                   style={displayTitleStyle}
-                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
                 >
                   <Clock className="w-5 h-5 text-sky-500" />
                   <span>Watch Later Queue ({watchLaterItems.length})</span>
@@ -4600,7 +5007,7 @@ function CinemaApp() {
                     <button
                       type="button"
                       onClick={moveAllWatchLaterToWatchlist}
-                      className="px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1 border-slate-700 text-rose-400"
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1 text-rose-600 ${secondaryButtonClass}`}
                     >
                       <Heart className="w-3.5 h-3.5" /> Move All to Watchlist
                     </button>
@@ -4620,16 +5027,21 @@ function CinemaApp() {
             </div>
           ) : (
             <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+              >
                 <div className="flex items-center gap-2.5">
-                  <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold uppercase">
+                  <h3
+                    style={displayTitleStyle}
+                    className={`text-lg sm:text-xl font-extrabold uppercase ${headingTextClass}`}
+                  >
                     {currentTab} Archive ({studioFilteredItems.length})
                   </h3>
                   {STUDIO_IDS.includes(currentTab) && (
                     <button
                       type="button"
                       onClick={() => rollStudioDice(currentTab)}
-                      className="p-2 rounded-xl border bg-amber-400 text-slate-950 border-amber-500"
+                      className="p-2 rounded-xl border bg-amber-400 text-slate-950 border-amber-500 shadow-2xs"
                     >
                       <Dices className="w-4 h-4" />
                     </button>
@@ -4644,12 +5056,16 @@ function CinemaApp() {
                       setStudioVisibleCount(PAGE_BATCH_SIZE);
                     }}
                     placeholder={`Filter ${currentTab}...`}
-                    className="px-3 py-2 border rounded-xl text-xs font-semibold bg-slate-900 border-slate-700 text-slate-200 w-56"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold w-56 ${
+                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
+                    }`}
                   />
                   <select
                     value={studioSort}
                     onChange={(e) => setStudioSort(e.target.value)}
-                    className="px-3 py-2 border rounded-xl text-xs font-semibold bg-slate-900 border-slate-700 text-slate-200"
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
+                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
+                    }`}
                   >
                     <option value="date_desc">Newest First</option>
                     <option value="date_asc">Oldest First</option>
@@ -4670,7 +5086,7 @@ function CinemaApp() {
                     className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
                       studioYearFilter === 'all'
                         ? `${brandPrimaryBg} border-transparent`
-                        : 'border-slate-700'
+                        : secondaryButtonClass
                     }`}
                   >
                     All Years
@@ -4687,7 +5103,7 @@ function CinemaApp() {
                       className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
                         studioYearFilter === year
                           ? `${brandPrimaryBg} border-transparent`
-                          : 'border-slate-700'
+                          : secondaryButtonClass
                       }`}
                     >
                       {year} &bull; {count}
@@ -4697,11 +5113,13 @@ function CinemaApp() {
               )}
 
               {activeStudioDiceScenes.length > 0 && (
-                <section className="rounded-3xl p-4 sm:p-6 border-2 border-amber-400/50 bg-amber-500/10 space-y-4">
+                <section className="rounded-3xl p-4 sm:p-6 border-2 border-amber-400/60 bg-amber-500/10 space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <h4
                       style={displayTitleStyle}
-                      className="text-sm sm:text-base font-extrabold uppercase text-amber-300"
+                      className={`text-sm sm:text-base font-extrabold uppercase ${
+                        isLightMode ? 'text-amber-900' : 'text-amber-300'
+                      }`}
                     >
                       {currentTab} Dice Spotlight
                     </h4>
@@ -4716,7 +5134,7 @@ function CinemaApp() {
                       <button
                         type="button"
                         onClick={() => clearStudioDice(currentTab)}
-                        className="px-3 py-1.5 rounded-xl text-xs font-bold border border-slate-700"
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${secondaryButtonClass}`}
                       >
                         Dismiss
                       </button>
@@ -4738,7 +5156,7 @@ function CinemaApp() {
                   <button
                     type="button"
                     onClick={() => setStudioVisibleCount((c) => c + PAGE_BATCH_SIZE)}
-                    className="px-6 py-2.5 border rounded-xl text-xs font-extrabold border-slate-700"
+                    className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold ${secondaryButtonClass}`}
                   >
                     Show More ({studioFilteredItems.length - studioVisibleCount} remaining)
                   </button>
@@ -4758,7 +5176,7 @@ function CinemaApp() {
             className={`border rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl ${panelSurface}`}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className={`flex items-center justify-between border-b pb-3 ${lightDividerBorder}`}>
               <h3 style={displayTitleStyle} className="text-base font-extrabold flex items-center gap-2">
                 <Keyboard className={`w-4 h-4 ${brandPrimaryText}`} /> Keyboard Shortcuts
               </h3>
@@ -4777,7 +5195,11 @@ function CinemaApp() {
               ].map((s) => (
                 <div key={s.key} className="flex items-center justify-between py-1">
                   <span className="text-slate-400">{s.desc}</span>
-                  <kbd className="px-2 py-1 border rounded-lg font-mono font-bold text-[11px] bg-slate-900 border-slate-700">
+                  <kbd
+                    className={`px-2 py-1 border rounded-lg font-mono font-bold text-[11px] ${
+                      isLightMode ? 'bg-slate-100 border-slate-200 text-slate-800' : 'bg-slate-900 border-slate-700'
+                    }`}
+                  >
                     {s.key}
                   </kbd>
                 </div>
