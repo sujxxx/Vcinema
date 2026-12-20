@@ -821,7 +821,7 @@ function CinemaApp() {
     const urlKey = safeGetUrlSyncParam();
     if (urlKey === PRIVATE_PROFILE_ID) return PRIVATE_PROFILE_ID;
     if (urlKey === PUBLIC_PROFILE_ID) return PUBLIC_PROFILE_ID;
-    const storedMode = safeGetStorage('vxn_d1_mode', safeGetStorage('vxn_supabase_mode', 'public'));
+    const storedMode = safeGetStorage('vxn_d1_mode', 'public');
     return storedMode === 'private' ? PRIVATE_PROFILE_ID : PUBLIC_PROFILE_ID;
   });
 
