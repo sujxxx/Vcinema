@@ -373,6 +373,23 @@ function isD1Configured() {
   return cleanUrl.startsWith('https://') && !cleanUrl.includes('REPLACE_WITH_');
 }
 
+function isLikelyPrivateBrowsing() {
+  if (typeof navigator !== 'undefined' && navigator.webdriver) return false;
+  try {
+    if (typeof indexedDB === 'undefined') return true;
+  } catch {
+    return true;
+  }
+  try {
+    const k = '__vxn_pb_probe__';
+    window.localStorage.setItem(k, '1');
+    window.localStorage.removeItem(k);
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 function buildD1Headers() {
   return {
     'Content-Type': 'application/json',
@@ -818,6 +835,8 @@ function CinemaApp() {
   const dirtySinceLastPushRef = useRef(false);
   const lastLocalEditAtRef = useRef(0);
   const remoteUpdatedAtRef = useRef(0);
+  const isPrivateBrowsingRef = useRef(isLikelyPrivateBrowsing());
+  const d1RetryTimerRef = useRef(null);
 
   const isPrivateMode = activeProfileId === PRIVATE_PROFILE_ID;
   const isPublicTokenMode = !isPrivateMode;
@@ -1074,6 +1093,8 @@ function CinemaApp() {
         const res = await fetch(endpoint, {
           method: 'PUT',
           headers: buildD1Headers(),
+          credentials: 'omit',
+          cache: 'no-store',
           body: JSON.stringify({
             profile_id: targetProfileId,
             state: payload,
@@ -1091,6 +1112,13 @@ function CinemaApp() {
         );
         return true;
       } catch {
+        dirtySinceLastPushRef.current = true;
+        if (typeof window !== 'undefined' && !d1RetryTimerRef.current) {
+          d1RetryTimerRef.current = window.setTimeout(() => {
+            d1RetryTimerRef.current = null;
+            pushStateToD1(undefined, true, targetProfileId);
+          }, 2500);
+        }
         return false;
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
@@ -1110,7 +1138,9 @@ function CinemaApp() {
       if (d1SyncInFlightRef.current && quiet) return false;
       d1SyncInFlightRef.current = true;
 
-      const idbSnapshot = await loadSnapshotFromIdb(targetProfileId);
+      const idbSnapshot = isPrivateBrowsingRef.current
+        ? null
+        : await loadSnapshotFromIdb(targetProfileId);
       const localProfileSnapshot =
         idbSnapshot || loadD1MirrorState(targetProfileId, darkMode);
 
@@ -1130,11 +1160,13 @@ function CinemaApp() {
 
       try {
         const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
-        const endpoint = `${cleanUrl}/state/${encodeURIComponent(targetProfileId)}`;
+        const cacheBust = `t=${Date.now()}`;
+        const endpoint = `${cleanUrl}/state/${encodeURIComponent(targetProfileId)}?${cacheBust}`;
 
         const res = await fetch(endpoint, {
           method: 'GET',
           headers: buildD1Headers(),
+          credentials: 'omit',
           cache: 'no-store',
           signal: controller ? controller.signal : undefined
         });
@@ -1154,7 +1186,12 @@ function CinemaApp() {
             ? buildCurrentSyncPayload()
             : localProfileSnapshot;
 
-          const merged = hasPendingLocalEdit
+          const merged = isPrivateBrowsingRef.current && !hasPendingLocalEdit
+            ? normalizeSnapshot({
+                ...savedState,
+                updatedAt: savedState.updatedAt || new Date().toISOString()
+              })
+            : hasPendingLocalEdit
             ? mergeSnapshotsNonDestructively(savedState, currentSnapshot)
             : normalizeSnapshot({
                 ...mergeSnapshotsNonDestructively(localProfileSnapshot, savedState),
@@ -1172,17 +1209,19 @@ function CinemaApp() {
           remoteUpdatedAtRef.current = Math.max(remoteUpdatedAtRef.current, remoteTs);
           applyParsedSyncState(merged);
           saveD1MirrorState(targetProfileId, merged);
-          await saveSnapshotToIdb(targetProfileId, merged);
+          if (!isPrivateBrowsingRef.current) {
+            await saveSnapshotToIdb(targetProfileId, merged);
+          }
 
           if (hasPendingLocalEdit) {
             await pushStateToD1(merged, true, targetProfileId);
           }
-        } else {
+        } else if (hydratedProfileRef.current !== targetProfileId) {
           applyParsedSyncState(localProfileSnapshot);
         }
         return true;
       } catch {
-        if (seq === d1SyncSeqRef.current) {
+        if (seq === d1SyncSeqRef.current && hydratedProfileRef.current !== targetProfileId) {
           applyParsedSyncState(localProfileSnapshot);
         }
         return false;
@@ -1294,6 +1333,10 @@ function CinemaApp() {
 
   useEffect(() => {
     const flushOnExit = () => {
+      if (d1RetryTimerRef.current) {
+        window.clearTimeout(d1RetryTimerRef.current);
+        d1RetryTimerRef.current = null;
+      }
       if (!activeProfileId || !isD1Configured()) return;
       const payload = buildCurrentSyncPayload();
       const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
@@ -1302,6 +1345,8 @@ function CinemaApp() {
         fetch(endpoint, {
           method: 'PUT',
           headers: buildD1Headers(),
+          credentials: 'omit',
+          cache: 'no-store',
           body: JSON.stringify({
             profile_id: activeProfileId,
             state: payload,
