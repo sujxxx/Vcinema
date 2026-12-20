@@ -1237,10 +1237,14 @@ function CinemaApp() {
         setIsPublicListsUnlocked(true);
         setFooterDotOpen(false);
         setFooterPasscodeInput('');
-        showToast('Watchlist, Watch Later & Note removal unlocked');
+        if (activeProfileId !== PRIVATE_PROFILE_ID) {
+          toggleSyncProfile();
+        } else {
+          showToast('Vault unlocked & synced');
+        }
       }
     },
-    [showToast]
+    [activeProfileId, toggleSyncProfile, showToast]
   );
 
   // Initial D1 hydration on mount.
@@ -4861,14 +4865,6 @@ function CinemaApp() {
                 onClick={() => {
                   if (isPrivateMode) {
                     toggleSyncProfile();
-                  } else if (isPublicListsUnlocked) {
-                    setIsPublicListsUnlocked(false);
-                    setFooterDotOpen(false);
-                    setFooterPasscodeInput('');
-                    if (currentTab === 'watchlist' || currentTab === 'watchlater') {
-                      switchTab('home');
-                    }
-                    showToast('Public mode locked');
                   } else {
                     setFooterDotOpen((prev) => !prev);
                   }
@@ -4876,38 +4872,27 @@ function CinemaApp() {
                 aria-label={
                   isPrivateMode
                     ? 'Exit Private Vault to Public mode'
-                    : isPublicListsUnlocked
-                    ? 'Lock public lists'
-                    : 'Unlock list removal or enter Vault passcode'
+                    : 'Enter Vault passcode'
                 }
                 title={
                   isPrivateMode
                     ? 'Private Vault active — click to return to Public'
-                    : isPublicListsUnlocked
-                    ? 'Public unlocked — click to lock'
-                    : 'Admin lock'
+                    : 'Click to enter Vault'
                 }
-                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full transition ${
+                className={`inline-flex items-center justify-center p-1 rounded-full transition ${
                   isPrivateMode
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/50 opacity-95 hover:opacity-100'
-                    : isPublicListsUnlocked
-                    ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/40 opacity-85 hover:opacity-100'
-                    : 'text-slate-400 hover:text-slate-600 opacity-30 hover:opacity-80'
+                    ? 'bg-amber-500/20 border border-amber-400/50 opacity-95 hover:opacity-100'
+                    : 'opacity-30 hover:opacity-80'
                 }`}
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
-                    isPrivateMode
-                      ? 'bg-amber-400'
-                      : isPublicListsUnlocked
-                      ? 'bg-emerald-500'
-                      : 'bg-slate-400'
+                    isPrivateMode ? 'bg-amber-400' : 'bg-slate-400'
                   }`}
                 />
-                <Feather className="w-3 h-3" />
               </button>
 
-              {footerDotOpen && isPublicTokenMode && !isPublicListsUnlocked && (
+              {footerDotOpen && isPublicTokenMode && (
                 <span className="ml-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border shadow-sm bg-slate-900 border-slate-700">
                   <input
                     type="password"
@@ -4918,19 +4903,6 @@ function CinemaApp() {
                     placeholder="••••••"
                     className="w-16 bg-transparent text-[11px] font-mono tracking-widest focus:outline-none text-white"
                   />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFooterDotOpen(false);
-                      setFooterPasscodeInput('');
-                      toggleSyncProfile();
-                    }}
-                    title="Switch to Private Vault"
-                    aria-label="Switch to Private Vault"
-                    className="text-amber-400 hover:text-amber-300 transition"
-                  >
-                    <Feather className="w-3 h-3" />
-                  </button>
                   <button
                     type="button"
                     onClick={() => {
