@@ -60,7 +60,7 @@ const PERFORMER_TIER_RANKS = [
   { id: 'Underrated', label: 'Underrated', badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' }
 ];
 
-// Cloudflare Worker backed by D1 database for bookmarks, ratings, notes, and requests.
+// Cloudflare Worker backed by D1 database (sole bookmarking/sync mechanism; no Supabase).
 const D1_API_BASE_URL = 'https://vxn-watchlater-api.v-620.workers.dev';
 
 // Two distinct profile IDs in D1 sync:
@@ -194,11 +194,26 @@ function loadProfileLocalState(profileId, fallbackDarkMode = false) {
     ...empty,
     favorites: Array.isArray(favorites) ? favorites : [],
     watchLater: Array.isArray(watchLater) ? watchLater : [],
-    sceneRatings: safeGetJsonStorage(ratingsKey, profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_scene_ratings', {}) : {}),
-    sceneReviews: safeGetJsonStorage(reviewsKey, profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_scene_reviews', {}) : {}),
-    sceneRequests: safeGetJsonStorage(reqsKey, profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_scene_requests', []) : []),
-    followedPerformers: safeGetJsonStorage(followedKey, profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_followed_performers', []) : []),
-    performerMeta: safeGetJsonStorage(metaKey, profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_performer_meta', {}) : {}),
+    sceneRatings: safeGetJsonStorage(
+      ratingsKey,
+      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_scene_ratings', {}) : {}
+    ),
+    sceneReviews: safeGetJsonStorage(
+      reviewsKey,
+      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_scene_reviews', {}) : {}
+    ),
+    sceneRequests: safeGetJsonStorage(
+      reqsKey,
+      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_scene_requests', []) : []
+    ),
+    followedPerformers: safeGetJsonStorage(
+      followedKey,
+      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_followed_performers', []) : []
+    ),
+    performerMeta: safeGetJsonStorage(
+      metaKey,
+      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_performer_meta', {}) : {}
+    ),
     submittedPerformerDescriptions: safeGetJsonStorage(
       subsKey,
       profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_submitted_performer_descriptions', []) : []
@@ -209,9 +224,18 @@ function loadProfileLocalState(profileId, fallbackDarkMode = false) {
         ? safeGetJsonStorage('vxn_deleted_tombstones', empty.deletedTombstones)
         : empty.deletedTombstones
     ),
-    customChannelNames: safeGetJsonStorage(chNamesKey, profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_channel_names', {}) : {}),
-    pinnedChannelIds: safeGetJsonStorage(pinnedKey, profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_pinned_channels', []) : []),
-    savedMultiPresets: safeGetJsonStorage(presetsKey, profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_multistream_presets', []) : [])
+    customChannelNames: safeGetJsonStorage(
+      chNamesKey,
+      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_channel_names', {}) : {}
+    ),
+    pinnedChannelIds: safeGetJsonStorage(
+      pinnedKey,
+      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_pinned_channels', []) : []
+    ),
+    savedMultiPresets: safeGetJsonStorage(
+      presetsKey,
+      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_multistream_presets', []) : []
+    )
   };
 }
 
@@ -831,7 +855,7 @@ function CinemaApp() {
     []
   );
 
-  // Public profile removal lock state (unlocked only when password 300486 is entered).
+  // Public profile removal lock state (unlocked only when passcode 300486 is entered).
   const [isPublicListsUnlocked, setIsPublicListsUnlocked] = useState(false);
   const [footerDotOpen, setFooterDotOpen] = useState(false);
   const [footerPasscodeInput, setFooterPasscodeInput] = useState('');
@@ -849,7 +873,7 @@ function CinemaApp() {
   const [submittedPerformerDescriptions, setSubmittedPerformerDescriptions] = useState(
     initialProfileState.submittedPerformerDescriptions
   );
-  // Tombstones prevent intentional removals from resurrecting during cloud/local merges.
+  // Tombstones prevent intentional removals from resurrecting during D1/local merges.
   const [deletedTombstones, setDeletedTombstones] = useState(initialProfileState.deletedTombstones);
 
   const [recapViewOpen, setRecapViewOpen] = useState(false);
@@ -1390,7 +1414,7 @@ function CinemaApp() {
     [activeProfileId, applyParsedSyncState, darkMode, mergeSnapshotsNonDestructively]
   );
 
-  // Switches strictly between PUBLIC_PROFILE_ID and PRIVATE_PROFILE_ID via the dove icon.
+  // Switches strictly between PUBLIC_PROFILE_ID and PRIVATE_PROFILE_ID via the combined footer control.
   const toggleSyncToken = useCallback(() => {
     const nextProfileId =
       activeProfileId === PRIVATE_PROFILE_ID ? PUBLIC_PROFILE_ID : PRIVATE_PROFILE_ID;
@@ -2250,56 +2274,61 @@ function CinemaApp() {
 
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
 
-  const brandPrimaryBg = isPrivateTokenActive ? 'bg-amber-500 text-zinc-950' : 'bg-rose-600 text-white';
-  const brandPrimaryHoverBg = isPrivateTokenActive ? 'hover:bg-amber-400' : 'hover:bg-rose-700';
+  // Vault gold/obsidian aesthetic tokens when in private mode, with distinct studio/light/dark palettes in public mode.
+  const brandPrimaryBg = isPrivateTokenActive
+    ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-400 text-zinc-950 shadow-sm shadow-amber-500/25'
+    : 'bg-rose-600 text-white';
+  const brandPrimaryHoverBg = isPrivateTokenActive
+    ? 'hover:from-amber-300 hover:via-amber-400 hover:to-yellow-300'
+    : 'hover:bg-rose-700';
   const brandPrimaryText = isPrivateTokenActive ? 'text-amber-400' : 'text-rose-600';
   const brandPrimaryHoverText = isPrivateTokenActive
     ? 'hover:text-amber-300'
     : 'hover:text-rose-500';
   const brandAccentText = isPrivateTokenActive
-    ? 'text-amber-400 hover:text-amber-300'
+    ? 'text-amber-300 hover:text-yellow-200'
     : darkMode
     ? 'text-rose-400/90 hover:text-rose-300'
     : 'text-rose-600 hover:text-rose-700';
   const brandInputFocus = isPrivateTokenActive
-    ? 'focus:ring-amber-500/25 focus:border-amber-400'
+    ? 'focus:ring-amber-400/35 focus:border-amber-300'
     : 'focus:ring-rose-500/20 focus:border-rose-500';
   const brandBorderFocus = isPrivateTokenActive
     ? 'focus:border-amber-400'
     : 'focus:border-rose-500';
   const brandBadgeClass = isPrivateTokenActive
-    ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+    ? 'bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-amber-500/20 text-amber-200 border-amber-400/45 shadow-inner shadow-amber-400/10'
     : activeTheme.badgeClass;
   const brandSelectionClass = isPrivateTokenActive
     ? 'selection:bg-amber-400 selection:text-zinc-950'
     : activeTheme.selection;
 
   const pageShellSurface = isPrivateTokenActive
-    ? 'bg-[#070709] text-amber-50'
+    ? 'bg-[#050507] text-amber-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(245,158,11,0.16),transparent)]'
     : darkMode
     ? 'bg-[#0b0f19] text-slate-100'
     : 'bg-[#f8fafc] text-slate-900';
 
   const headerShellSurface = isPrivateTokenActive
-    ? 'bg-[#09090d]/95 border-amber-500/25 shadow-lg shadow-amber-950/20'
+    ? 'bg-[#07070b]/95 border-amber-400/30 shadow-xl shadow-amber-950/35 ring-1 ring-amber-400/10'
     : darkMode
     ? 'bg-[#0b0f19]/90 border-slate-800/60'
     : 'bg-white/90 border-slate-200/80 shadow-2xs';
 
   const heroShellSurface = isPrivateTokenActive
-    ? 'bg-gradient-to-b from-[#110e0a] via-[#09090d] to-[#070709] border-amber-500/20'
+    ? 'bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.18),rgba(12,11,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-amber-400/25'
     : darkMode
     ? 'bg-[#0b0f19] border-slate-800/70'
     : 'bg-white border-slate-200/80';
 
   const cardSurfaceDefault = isPrivateTokenActive
-    ? 'bg-gradient-to-b from-[#121116] to-[#0c0b10] border-amber-500/25 shadow-xl shadow-black/60 hover:border-amber-400/70'
+    ? 'bg-gradient-to-b from-[#15120d] via-[#0e0c09] to-[#080706] border-amber-500/30 shadow-2xl shadow-black/75 hover:border-amber-300/80 hover:shadow-amber-500/15'
     : darkMode
     ? 'bg-[#131c2e] border-slate-800/80 shadow-lg hover:border-slate-600'
     : 'bg-white border-slate-200 shadow-sm hover:shadow-md hover:border-slate-300';
 
   const panelSurface = isPrivateTokenActive
-    ? 'bg-[#100f14] border-amber-500/25 shadow-xl shadow-black/50'
+    ? 'bg-gradient-to-b from-[#14110c] to-[#0b0a08] border-amber-400/35 shadow-2xl shadow-black/70 ring-1 ring-amber-400/10'
     : darkMode
     ? 'bg-[#131c2e] border-slate-800'
     : 'bg-white border-slate-200 shadow-2xs';
@@ -2582,6 +2611,7 @@ function CinemaApp() {
     return {
       scenes: sortItemsList(filteredScenes, 'date_desc'),
       totalCount: scenes.length,
+      studioCounts,
       activeYears
     };
   }, [selectedPerformerFilter, selectedPerformerStudioFilter, selectedCoStarFilter, performersMap]);
@@ -4432,6 +4462,45 @@ function CinemaApp() {
                     )}
                   </div>
 
+                  {/* Restored Filter by Studio on Performer Profile */}
+                  <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-800/70">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                      Studio:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPerformerStudioFilter('all')}
+                      className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
+                        selectedPerformerStudioFilter === 'all'
+                          ? `${brandPrimaryBg} border-transparent`
+                          : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      All ({performerInsights.totalCount})
+                    </button>
+                    {STUDIO_IDS.map((st) => {
+                      const count = performerInsights.studioCounts?.[st] || 0;
+                      if (count === 0) return null;
+                      const active = selectedPerformerStudioFilter === st;
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() =>
+                            setSelectedPerformerStudioFilter(active ? 'all' : st)
+                          }
+                          className={`px-3 py-1 rounded-full text-xs font-bold uppercase border transition ${
+                            active
+                              ? `${brandPrimaryBg} border-transparent`
+                              : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          {st} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   <div className="flex items-center gap-2 flex-wrap">
                     {PERFORMER_TIER_RANKS.map((tier) => {
                       const active = performerMeta[selectedPerformerFilter]?.rank === tier.id;
@@ -4997,7 +5066,7 @@ function CinemaApp() {
         </div>
       )}
 
-      {/* Footer with Dove Icon Toggle (Only way to switch Public/Private) & Public Unlock Dot */}
+      {/* Footer with Combined Admin Dot + Dove Vault Switch */}
       <footer
         className={`border-t py-6 px-4 text-center text-xs transition-colors duration-300 ${
           isPrivateTokenActive
@@ -5012,68 +5081,96 @@ function CinemaApp() {
             <span style={displayTitleStyle} className="font-extrabold">
               VXN Cinema
             </span>
-            {isPublicTokenMode && (
-              <span className="relative inline-flex items-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isPublicListsUnlocked) {
-                      setIsPublicListsUnlocked(false);
-                      setFooterDotOpen(false);
-                      setFooterPasscodeInput('');
-                      if (currentTab === 'watchlist' || currentTab === 'watchlater') {
-                        switchTab('home');
-                      }
-                      showToast('Public mode locked');
-                    } else {
-                      setFooterDotOpen((prev) => !prev);
+            <span className="relative inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isPrivateMode) {
+                    toggleSyncToken();
+                  } else if (isPublicListsUnlocked) {
+                    setIsPublicListsUnlocked(false);
+                    setFooterDotOpen(false);
+                    setFooterPasscodeInput('');
+                    if (currentTab === 'watchlist' || currentTab === 'watchlater') {
+                      switchTab('home');
                     }
-                  }}
-                  aria-label={isPublicListsUnlocked ? 'Lock public lists' : 'Unlock list removal'}
-                  className={`w-2 h-2 rounded-full transition opacity-25 hover:opacity-75 ${
-                    isPublicListsUnlocked ? 'bg-emerald-500 opacity-75' : 'bg-slate-400'
+                    showToast('Public mode locked');
+                  } else {
+                    setFooterDotOpen((prev) => !prev);
+                  }
+                }}
+                aria-label={
+                  isPrivateMode
+                    ? 'Exit Private Vault to Public mode'
+                    : isPublicListsUnlocked
+                    ? 'Lock public lists'
+                    : 'Unlock list removal or enter Vault passcode'
+                }
+                title={
+                  isPrivateMode
+                    ? 'Private Vault active — click to return to Public'
+                    : isPublicListsUnlocked
+                    ? 'Public unlocked — click to lock'
+                    : 'Admin lock'
+                }
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full transition ${
+                  isPrivateMode
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/50 opacity-95 hover:opacity-100'
+                    : isPublicListsUnlocked
+                    ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/40 opacity-85 hover:opacity-100'
+                    : 'text-slate-400 hover:text-slate-600 opacity-30 hover:opacity-80'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isPrivateMode
+                      ? 'bg-amber-400'
+                      : isPublicListsUnlocked
+                      ? 'bg-emerald-500'
+                      : 'bg-slate-400'
                   }`}
                 />
-                {footerDotOpen && !isPublicListsUnlocked && (
-                  <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border shadow-sm bg-slate-900 border-slate-700">
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      value={footerPasscodeInput}
-                      onChange={(e) => handleFooterPasscodeChange(e.target.value)}
-                      autoFocus
-                      placeholder="••••••"
-                      className="w-16 bg-transparent text-[11px] font-mono tracking-widest focus:outline-none text-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFooterDotOpen(false);
-                        setFooterPasscodeInput('');
-                      }}
-                      className="text-slate-400"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                )}
-              </span>
-            )}
-          </div>
+                <Feather className="w-3 h-3" />
+              </button>
 
-          <div className="flex items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={toggleSyncToken}
-              aria-label={isPrivateMode ? 'Switch to Public Space' : 'Switch to Private Vault'}
-              className={`p-1 rounded-md transition ${
-                isPrivateMode
-                  ? 'text-amber-400 hover:text-amber-300 opacity-85 hover:opacity-100'
-                  : 'text-slate-400 hover:text-slate-600 opacity-30 hover:opacity-80'
-              }`}
-            >
-              <Feather className="w-3.5 h-3.5" />
-            </button>
+              {footerDotOpen && isPublicTokenMode && !isPublicListsUnlocked && (
+                <span className="ml-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border shadow-sm bg-slate-900 border-slate-700">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={footerPasscodeInput}
+                    onChange={(e) => handleFooterPasscodeChange(e.target.value)}
+                    autoFocus
+                    placeholder="••••••"
+                    className="w-16 bg-transparent text-[11px] font-mono tracking-widest focus:outline-none text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFooterDotOpen(false);
+                      setFooterPasscodeInput('');
+                      toggleSyncToken();
+                    }}
+                    title="Switch to Private Vault"
+                    aria-label="Switch to Private Vault"
+                    className="text-amber-400 hover:text-amber-300 transition"
+                  >
+                    <Feather className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFooterDotOpen(false);
+                      setFooterPasscodeInput('');
+                    }}
+                    aria-label="Close passcode prompt"
+                    className="text-slate-400 hover:text-white transition"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+            </span>
           </div>
         </div>
       </footer>
