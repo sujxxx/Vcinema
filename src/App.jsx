@@ -45,15 +45,14 @@ import {
   MessageSquareText
 } from 'lucide-react';
 
-// ============================================================================
-// Global Configuration (Cloudflare D1 is the sole persistence/bookmarking layer)
-// ============================================================================
-
+// --- Global Configuration ---
+// Source catalog URL, fallback embed streams, and Cloudflare D1 Worker sync configuration.
 const GITHUB_RAW_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
 const EMBED_TXT_URL = 'embed.txt';
 const DEFAULT_SEED_WATCH_LATER = [];
 const STUDIO_IDS = ['vixen', 'tushy', 'tushyraw', 'blacked', 'blackedraw'];
 
+// Performer tier ranks available on performer profiles and exportable as a formatted message.
 const PERFORMER_TIER_RANKS = [
   { id: 'GOAT', label: 'GOAT', badge: 'bg-amber-500/20 text-amber-400 border-amber-500/40' },
   { id: 'Generational', label: 'Generational', badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
@@ -63,117 +62,21 @@ const PERFORMER_TIER_RANKS = [
 
 // Cloudflare Worker backed by D1 database (sole bookmarking/sync mechanism; no Supabase).
 const D1_API_BASE_URL = 'https://vxn-watchlater-api.v-620.workers.dev';
+
+// Two distinct profile IDs in D1 sync:
 const PUBLIC_PROFILE_ID = 'public';
 const PRIVATE_PROFILE_ID = 'private';
-const PUBLIC_UNLOCK_PASSCODE = '300486';
 
+const PUBLIC_UNLOCK_PASSCODE = '300486';
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const CLOUD_FETCH_TIMEOUT_MS = 6500;
-const PAGE_BATCH_SIZE = 36;
 
-// IndexedDB local mirror for D1 snapshots (cache only, never a competing backend).
-const IDB_DB_NAME = 'vxn_cinema_d1_mirror_db';
-const IDB_STORE_NAME = 'd1_profiles';
+// IndexedDB constants for durable local mirror across browser storage hiccups.
+const IDB_DB_NAME = 'vxn_cinema_vault_db';
+const IDB_STORE_NAME = 'profiles';
 
-// In-memory cache fallback if Web Storage is blocked in sandboxed/private contexts.
+// In-memory storage fallback used when localStorage is blocked or throws in incognito.
 const memoryStorageFallback = new Map();
-
-const FALLBACK_EMBEDS = `
-<iframe src="https://thedaddy.li/cast/stream-503.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
-<iframe src="https://thedaddy.li/cast/stream-506.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
-<iframe src="https://thedaddy.li/cast/stream-507.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
-<iframe src="https://thedaddy.li/cast/stream-508.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
-<iframe src="https://thedaddy.li/cast/stream-509.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
-<iframe src="https://thedaddy.li/cast/stream-520.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
-<iframe src="https://thedaddy.li/cast/stream-518.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
-<iframe src="https://thedaddy.li/cast/stream-501.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
-<iframe src="https://thedaddy.li/cast/stream-505.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
-`;
-
-const STUDIO_ACCENTS = {
-  home: {
-    heroText: 'Catalog & Discovery',
-    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
-    accentText: 'text-rose-600',
-    selection: 'selection:bg-rose-600 selection:text-white'
-  },
-  live: {
-    heroText: 'Live Broadcast & Multi-Grid',
-    badgeClass: 'bg-red-50 text-red-700 border-red-200',
-    accentText: 'text-red-600',
-    selection: 'selection:bg-red-600 selection:text-white'
-  },
-  lucky: {
-    heroText: 'Random Reel Shuffle',
-    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
-    accentText: 'text-amber-600',
-    selection: 'selection:bg-amber-500 selection:text-slate-950'
-  },
-  vixen: {
-    heroText: 'Vixen Studio Archive',
-    badgeClass: 'bg-pink-50 text-pink-700 border-pink-200',
-    accentText: 'text-pink-600',
-    selection: 'selection:bg-pink-600 selection:text-white'
-  },
-  tushy: {
-    heroText: 'Tushy Studio Archive',
-    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
-    accentText: 'text-amber-600',
-    selection: 'selection:bg-amber-600 selection:text-white'
-  },
-  tushyraw: {
-    heroText: 'TushyRaw Studio Archive',
-    badgeClass: 'bg-orange-50 text-orange-700 border-orange-200',
-    accentText: 'text-orange-600',
-    selection: 'selection:bg-orange-600 selection:text-white'
-  },
-  blacked: {
-    heroText: 'Blacked Studio Archive',
-    badgeClass: 'bg-purple-50 text-purple-700 border-purple-200',
-    accentText: 'text-purple-600',
-    selection: 'selection:bg-purple-600 selection:text-white'
-  },
-  blackedraw: {
-    heroText: 'BlackedRaw Studio Archive',
-    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-    accentText: 'text-indigo-600',
-    selection: 'selection:bg-indigo-600 selection:text-white'
-  },
-  performers: {
-    heroText: 'Performers Directory & Granular Controls',
-    badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/30',
-    accentText: 'text-rose-500',
-    selection: 'selection:bg-rose-600'
-  },
-  leaderboard: {
-    heroText: 'Top Rated Scenes & Performer Leaderboard',
-    badgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/30',
-    accentText: 'text-amber-500',
-    selection: 'selection:bg-amber-600'
-  },
-  watchlist: {
-    heroText: 'My Saved Watchlist',
-    badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/30',
-    accentText: 'text-rose-500',
-    selection: 'selection:bg-rose-600'
-  },
-  watchlater: {
-    heroText: 'Watch Later Queue',
-    badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
-    accentText: 'text-sky-600',
-    selection: 'selection:bg-sky-600 selection:text-white'
-  }
-};
-
-// ============================================================================
-// Storage & D1 Mirror Helpers
-// ============================================================================
-
-function sanitizeSyncKey(raw) {
-  return String(raw || '')
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]/g, '');
-}
 
 function safeGetStorage(key, fallbackValue = null) {
   try {
@@ -182,7 +85,7 @@ function safeGetStorage(key, fallbackValue = null) {
       if (val !== null) return val;
     }
   } catch {
-    // Ignore SecurityError in sandboxed contexts.
+    // Incognito or sandboxed storage may throw SecurityError.
   }
   return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : fallbackValue;
 }
@@ -195,13 +98,13 @@ function safeSetStorage(key, value) {
       window.localStorage.setItem(key, stringVal);
     }
   } catch {
-    // Ignore quota or SecurityError.
+    // Ignore storage quota or SecurityError in private browsing modes.
   }
 }
 
 function safeGetJsonStorage(key, fallbackObj) {
   const raw = safeGetStorage(key, null);
-  if (!raw) return fallbackObj;
+  if (raw === null || raw === undefined || raw === '') return fallbackObj;
   try {
     return JSON.parse(raw);
   } catch {
@@ -209,14 +112,20 @@ function safeGetJsonStorage(key, fallbackObj) {
   }
 }
 
-function getD1MirrorKey(profileId) {
+function sanitizeSyncKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function getProfileStorageKey(profileId, baseKey) {
   const safeProfile = sanitizeSyncKey(profileId) || PUBLIC_PROFILE_ID;
-  return `vxn_d1_mirror__${safeProfile}`;
+  return `${baseKey}__${safeProfile}`;
 }
 
 function createEmptyProfileState(darkMode = false) {
   return {
-    v: 3,
+    v: 2,
     backend: 'd1',
     updatedAt: new Date().toISOString(),
     darkMode,
@@ -243,66 +152,43 @@ function createEmptyProfileState(darkMode = false) {
 function normalizeSnapshot(raw, fallbackDarkMode = false) {
   const base = createEmptyProfileState(fallbackDarkMode);
   if (!raw || typeof raw !== 'object') return base;
-
-  const normalizedReviews = {};
-  if (raw.sceneReviews && typeof raw.sceneReviews === 'object') {
-    Object.entries(raw.sceneReviews).forEach(([k, v]) => {
-      if (Array.isArray(v)) {
-        normalizedReviews[k] = v.map((s) => String(s).trim()).filter(Boolean);
-      } else if (typeof v === 'string' && v.trim()) {
-        normalizedReviews[k] = [v.trim()];
-      }
-    });
-  }
-
-  const tomb = raw.deletedTombstones && typeof raw.deletedTombstones === 'object'
-    ? raw.deletedTombstones
-    : {};
-
   return {
-    v: 3,
+    ...base,
+    ...raw,
+    v: 2,
     backend: 'd1',
-    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
-    darkMode: typeof raw.darkMode === 'boolean' ? raw.darkMode : fallbackDarkMode,
-    favorites: Array.isArray(raw.favorites) ? raw.favorites.filter((x) => typeof x === 'string') : [],
-    watchLater: Array.isArray(raw.watchLater) ? raw.watchLater.filter((x) => typeof x === 'string') : [],
+    favorites: Array.isArray(raw.favorites) ? raw.favorites : [],
+    watchLater: Array.isArray(raw.watchLater) ? raw.watchLater : [],
     sceneRatings: raw.sceneRatings && typeof raw.sceneRatings === 'object' ? raw.sceneRatings : {},
-    sceneReviews: normalizedReviews,
-    sceneRequests: Array.isArray(raw.sceneRequests)
-      ? raw.sceneRequests.map((r) => ({ ...r, status: r.status || 'new' }))
-      : [],
+    sceneReviews: raw.sceneReviews && typeof raw.sceneReviews === 'object' ? raw.sceneReviews : {},
+    sceneRequests: Array.isArray(raw.sceneRequests) ? raw.sceneRequests : [],
     followedPerformers: Array.isArray(raw.followedPerformers) ? raw.followedPerformers : [],
     performerMeta: raw.performerMeta && typeof raw.performerMeta === 'object' ? raw.performerMeta : {},
     submittedPerformerDescriptions: Array.isArray(raw.submittedPerformerDescriptions)
       ? raw.submittedPerformerDescriptions
       : [],
     deletedTombstones: {
-      favorites: tomb.favorites && typeof tomb.favorites === 'object' ? tomb.favorites : {},
-      watchLater: tomb.watchLater && typeof tomb.watchLater === 'object' ? tomb.watchLater : {},
-      followedPerformers:
-        tomb.followedPerformers && typeof tomb.followedPerformers === 'object'
-          ? tomb.followedPerformers
-          : {},
-      ratings: tomb.ratings && typeof tomb.ratings === 'object' ? tomb.ratings : {}
+      favorites: raw.deletedTombstones?.favorites || {},
+      watchLater: raw.deletedTombstones?.watchLater || {},
+      followedPerformers: raw.deletedTombstones?.followedPerformers || {},
+      ratings: raw.deletedTombstones?.ratings || {}
     },
     customChannelNames:
-      raw.customChannelNames && typeof raw.customChannelNames === 'object'
-        ? raw.customChannelNames
-        : {},
+      raw.customChannelNames && typeof raw.customChannelNames === 'object' ? raw.customChannelNames : {},
     pinnedChannelIds: Array.isArray(raw.pinnedChannelIds) ? raw.pinnedChannelIds : [],
     savedMultiPresets: Array.isArray(raw.savedMultiPresets) ? raw.savedMultiPresets : []
   };
 }
 
 function loadD1MirrorState(profileId, fallbackDarkMode = false) {
-  const mirrorKey = getD1MirrorKey(profileId);
-  const stored = safeGetJsonStorage(mirrorKey, null);
-  return normalizeSnapshot(stored, fallbackDarkMode);
+  const key = getProfileStorageKey(profileId, 'vxn_d1_mirror');
+  const saved = safeGetJsonStorage(key, null);
+  return normalizeSnapshot(saved, fallbackDarkMode);
 }
 
-function saveD1MirrorState(profileId, snapshot) {
-  const mirrorKey = getD1MirrorKey(profileId);
-  safeSetStorage(mirrorKey, JSON.stringify(snapshot));
+function saveD1MirrorState(profileId, payload) {
+  const key = getProfileStorageKey(profileId, 'vxn_d1_mirror');
+  safeSetStorage(key, JSON.stringify(payload));
 }
 
 function openVaultIdb() {
@@ -335,7 +221,7 @@ async function saveSnapshotToIdb(profileId, payload) {
     });
     db.close();
   } catch {
-    // Non-fatal mirror error.
+    // Non-fatal fallback; localStorage & memory map remain active.
   }
 }
 
@@ -368,26 +254,15 @@ function safeGetUrlSyncParam() {
   }
 }
 
+function cleanTrailingHyphens(rawTitle) {
+  return String(rawTitle || '')
+    .replace(/[\s\u00A0]*[-–—]+[\s\u00A0]*$/g, '')
+    .trim();
+}
+
 function isD1Configured() {
   const cleanUrl = String(D1_API_BASE_URL || '').trim();
   return cleanUrl.startsWith('https://') && !cleanUrl.includes('REPLACE_WITH_');
-}
-
-function isLikelyPrivateBrowsing() {
-  if (typeof navigator !== 'undefined' && navigator.webdriver) return false;
-  try {
-    if (typeof indexedDB === 'undefined') return true;
-  } catch {
-    return true;
-  }
-  try {
-    const k = '__vxn_pb_probe__';
-    window.localStorage.setItem(k, '1');
-    window.localStorage.removeItem(k);
-  } catch {
-    return true;
-  }
-  return false;
 }
 
 function buildD1Headers() {
@@ -411,16 +286,6 @@ function extractStateFromD1Response(data) {
     return data;
   }
   return null;
-}
-
-// ============================================================================
-// Catalog, Search & Formatting Helpers
-// ============================================================================
-
-function cleanTrailingHyphens(rawTitle) {
-  return String(rawTitle || '')
-    .replace(/[\s\u00A0]*[-–—]+[\s\u00A0]*$/g, '')
-    .trim();
 }
 
 function parsePowerSearchQuery(rawQuery) {
@@ -525,6 +390,95 @@ function matchesPowerSearch(item, parsedQuery, ratingScore) {
   return true;
 }
 
+const FALLBACK_EMBEDS = `
+<iframe src="https://thedaddy.li/cast/stream-503.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-506.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-507.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-508.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-509.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-520.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-518.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-501.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-505.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+`;
+
+const STUDIO_ACCENTS = {
+  home: {
+    heroText: 'Catalog & Discovery',
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    accentText: 'text-rose-600',
+    selection: 'selection:bg-rose-600 selection:text-white'
+  },
+  live: {
+    heroText: 'Live Broadcast & Multi-Grid',
+    badgeClass: 'bg-red-50 text-red-700 border-red-200',
+    accentText: 'text-red-600',
+    selection: 'selection:bg-red-600 selection:text-white'
+  },
+  lucky: {
+    heroText: 'Random Reel Shuffle',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    accentText: 'text-amber-600',
+    selection: 'selection:bg-amber-500 selection:text-slate-950'
+  },
+  vixen: {
+    heroText: 'Vixen Studio Archive',
+    badgeClass: 'bg-pink-50 text-pink-700 border-pink-200',
+    accentText: 'text-pink-600',
+    selection: 'selection:bg-pink-600 selection:text-white'
+  },
+  tushy: {
+    heroText: 'Tushy Studio Archive',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    accentText: 'text-amber-600',
+    selection: 'selection:bg-amber-600 selection:text-white'
+  },
+  tushyraw: {
+    heroText: 'TushyRaw Studio Archive',
+    badgeClass: 'bg-orange-50 text-orange-700 border-orange-200',
+    accentText: 'text-orange-600',
+    selection: 'selection:bg-orange-600 selection:text-white'
+  },
+  blacked: {
+    heroText: 'Blacked Studio Archive',
+    badgeClass: 'bg-purple-50 text-purple-700 border-purple-200',
+    accentText: 'text-purple-600',
+    selection: 'selection:bg-purple-600 selection:text-white'
+  },
+  blackedraw: {
+    heroText: 'BlackedRaw Studio Archive',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    accentText: 'text-indigo-600',
+    selection: 'selection:bg-indigo-600 selection:text-white'
+  },
+  performers: {
+    heroText: 'Performers Directory & Granular Controls',
+    badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/30',
+    accentText: 'text-rose-500',
+    selection: 'selection:bg-rose-600'
+  },
+  leaderboard: {
+    heroText: 'Top Rated Scenes & Performer Leaderboard',
+    badgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/30',
+    accentText: 'text-amber-500',
+    selection: 'selection:bg-amber-600'
+  },
+  watchlist: {
+    heroText: 'My Saved Watchlist',
+    badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/30',
+    accentText: 'text-rose-500',
+    selection: 'selection:bg-rose-600'
+  },
+  watchlater: {
+    heroText: 'Watch Later Queue',
+    badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+    accentText: 'text-sky-600',
+    selection: 'selection:bg-sky-600 selection:text-white'
+  }
+};
+
+const PAGE_BATCH_SIZE = 36;
+
 function parseEmbedText(rawText) {
   const channels = [];
   const lines = String(rawText || '')
@@ -623,7 +577,10 @@ function parseCatalogText(rawText) {
       if (cleanMiddle.includes(' - ')) {
         const segments = cleanMiddle.split(' - ');
         if (segments[0]) {
-          performers = segments[0].split(',').map((p) => p.trim()).filter(Boolean);
+          performers = segments[0]
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
         }
         if (segments.length > 1) {
           sceneTitle = segments.slice(1).join(' - ').trim();
@@ -631,7 +588,10 @@ function parseCatalogText(rawText) {
       } else if (cleanMiddle.includes(' — ')) {
         const segments = cleanMiddle.split(' — ');
         if (segments[0]) {
-          performers = segments[0].split(',').map((p) => p.trim()).filter(Boolean);
+          performers = segments[0]
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
         }
         if (segments.length > 1) {
           sceneTitle = segments.slice(1).join(' — ').trim();
@@ -640,7 +600,10 @@ function parseCatalogText(rawText) {
         const firstSpace = cleanMiddle.indexOf(' ');
         if (firstSpace !== -1) {
           const rawPerformers = cleanMiddle.substring(0, firstSpace);
-          performers = rawPerformers.split(',').map((p) => p.trim()).filter(Boolean);
+          performers = rawPerformers
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
           sceneTitle = cleanMiddle.substring(firstSpace + 1).trim();
         }
       }
@@ -683,10 +646,18 @@ function sortItemsList(list, sortOrder, orderedLinks = null) {
       const idxB = orderedLinks.indexOf(b.link);
       return (idxB === -1 ? -1 : idxB) - (idxA === -1 ? -1 : idxA);
     }
-    if (sortOrder === 'date_desc') return new Date(b.dateStr) - new Date(a.dateStr);
-    if (sortOrder === 'date_asc') return new Date(a.dateStr) - new Date(b.dateStr);
-    if (sortOrder === 'title_asc') return a.sceneTitle.localeCompare(b.sceneTitle);
-    if (sortOrder === 'title_desc') return b.sceneTitle.localeCompare(a.sceneTitle);
+    if (sortOrder === 'date_desc') {
+      return new Date(b.dateStr) - new Date(a.dateStr);
+    }
+    if (sortOrder === 'date_asc') {
+      return new Date(a.dateStr) - new Date(b.dateStr);
+    }
+    if (sortOrder === 'title_asc') {
+      return a.sceneTitle.localeCompare(b.sceneTitle);
+    }
+    if (sortOrder === 'title_desc') {
+      return b.sceneTitle.localeCompare(a.sceneTitle);
+    }
     return 0;
   });
 }
@@ -706,17 +677,13 @@ function getRandomSubarray(arr, size) {
   return shuffled.slice(min);
 }
 
-// ============================================================================
-// Main Application Component
-// ============================================================================
-
 function CinemaApp() {
   const [darkMode, setDarkMode] = useState(() => {
     const saved = safeGetStorage('vxn_dark_mode', null);
     return saved === null ? false : saved === 'true';
   });
 
-  // Active D1 profile ('public' or 'private').
+  // Active D1 profile ID defaults to PUBLIC_PROFILE_ID (or PRIVATE_PROFILE_ID when toggled).
   const [activeProfileId, setActiveProfileId] = useState(() => {
     const urlKey = safeGetUrlSyncParam();
     if (urlKey === PRIVATE_PROFILE_ID) return PRIVATE_PROFILE_ID;
@@ -736,40 +703,20 @@ function CinemaApp() {
   const [footerPasscodeInput, setFooterPasscodeInput] = useState('');
   const [copiedFlag, setCopiedFlag] = useState('');
 
-  // D1-backed bookmark & user state.
-  const [favorites, setFavorites] = useState(initialProfileState.favorites);
-  const [watchLater, setWatchLater] = useState(initialProfileState.watchLater);
   const [sceneRatings, setSceneRatings] = useState(initialProfileState.sceneRatings);
   const [sceneReviews, setSceneReviews] = useState(initialProfileState.sceneReviews);
   const [reviewDrafts, setReviewDrafts] = useState({});
   const [sceneRequests, setSceneRequests] = useState(initialProfileState.sceneRequests);
   const [sceneRequestDraft, setSceneRequestDraft] = useState('');
   const [sceneRequestStudioDraft, setSceneRequestStudioDraft] = useState('vixen');
+  const [sceneRequestListFilter, setSceneRequestListFilter] = useState('all');
   const [followedPerformers, setFollowedPerformers] = useState(initialProfileState.followedPerformers);
   const [performerMeta, setPerformerMeta] = useState(initialProfileState.performerMeta);
   const [submittedPerformerDescriptions, setSubmittedPerformerDescriptions] = useState(
     initialProfileState.submittedPerformerDescriptions
   );
   const [deletedTombstones, setDeletedTombstones] = useState(initialProfileState.deletedTombstones);
-  const [customChannelNames, setCustomChannelNames] = useState(initialProfileState.customChannelNames);
-  const [pinnedChannelIds, setPinnedChannelIds] = useState(initialProfileState.pinnedChannelIds);
-  const [savedMultiPresets, setSavedMultiPresets] = useState(initialProfileState.savedMultiPresets);
 
-  // Catalog & live broadcast state.
-  const [itemsData, setItemsData] = useState([]);
-  const [performersMap, setPerformersMap] = useState({});
-  const [liveChannels, setLiveChannels] = useState([]);
-  const [isLoadingData, setIsLoadingData] = useState(true);
-
-  // Navigation & filter state.
-  const [currentTab, setCurrentTab] = useState('home');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [selectedPerformerFilter, setSelectedPerformerFilter] = useState(null);
-  const [selectedPerformerStudioFilter, setSelectedPerformerStudioFilter] = useState('all');
-  const [selectedCoStarFilter, setSelectedCoStarFilter] = useState(null);
-  const [watchlistSort, setWatchlistSort] = useState('recent_added');
-  const [watchLaterSort, setWatchLaterSort] = useState('recent_added');
-  const [studioDicePicks, setStudioDicePicks] = useState({});
   const [recapViewOpen, setRecapViewOpen] = useState(false);
   const [recapSelectedAttributes, setRecapSelectedAttributes] = useState([
     'favourites',
@@ -782,6 +729,25 @@ function CinemaApp() {
   const [listStudioFilter, setListStudioFilter] = useState('all');
   const [leaderboardTab, setLeaderboardTab] = useState('scenes');
   const [leaderboardSort, setLeaderboardSort] = useState('score_desc');
+
+  const [itemsData, setItemsData] = useState([]);
+  const [performersMap, setPerformersMap] = useState({});
+  const [liveChannels, setLiveChannels] = useState([]);
+  const [isLoadingData, setIsLoadingData] = useState(true);
+
+  const [currentTab, setCurrentTab] = useState('home');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [selectedPerformerFilter, setSelectedPerformerFilter] = useState(null);
+  const [selectedPerformerStudioFilter, setSelectedPerformerStudioFilter] = useState('all');
+  const [selectedCoStarFilter, setSelectedCoStarFilter] = useState(null);
+
+  const [favorites, setFavorites] = useState(initialProfileState.favorites);
+  const [watchlistSort, setWatchlistSort] = useState('recent_added');
+
+  const [watchLater, setWatchLater] = useState(initialProfileState.watchLater);
+  const [watchLaterSort, setWatchLaterSort] = useState('recent_added');
+
+  const [studioDicePicks, setStudioDicePicks] = useState({});
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -797,6 +763,7 @@ function CinemaApp() {
 
   const [homeVisibleCount, setHomeVisibleCount] = useState(PAGE_BATCH_SIZE);
   const [studioVisibleCount, setStudioVisibleCount] = useState(PAGE_BATCH_SIZE);
+
   const [studioSearchQuery, setStudioSearchQuery] = useState('');
   const [studioYearFilter, setStudioYearFilter] = useState('all');
   const [studioMonthFilter, setStudioMonthFilter] = useState('all');
@@ -806,7 +773,6 @@ function CinemaApp() {
   const [perfTierFilter, setPerfTierFilter] = useState('all');
   const [liveSearchQuery, setLiveSearchQuery] = useState('');
 
-  // Live player state.
   const [currentLiveChannelIndex, setCurrentLiveChannelIndex] = useState(0);
   const [isTheaterMode, setIsTheaterMode] = useState(false);
   const [isMultiStreamMode, setIsMultiStreamMode] = useState(false);
@@ -814,10 +780,13 @@ function CinemaApp() {
   const [multiStreamSlots, setMultiStreamSlots] = useState({});
   const [slotReloadTokens, setSlotReloadTokens] = useState({});
   const [soloSlotIndex, setSoloSlotIndex] = useState(null);
+
+  const [customChannelNames, setCustomChannelNames] = useState(initialProfileState.customChannelNames);
+  const [pinnedChannelIds, setPinnedChannelIds] = useState(initialProfileState.pinnedChannelIds);
+  const [savedMultiPresets, setSavedMultiPresets] = useState(initialProfileState.savedMultiPresets);
   const [editingChannelId, setEditingChannelId] = useState(null);
   const [editingChannelDraft, setEditingChannelDraft] = useState('');
 
-  // Modals, toast & scroll state.
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [luckySeed, setLuckySeed] = useState(0);
   const [toastMessage, setToastMessage] = useState(null);
@@ -830,19 +799,27 @@ function CinemaApp() {
   const hydratedProfileRef = useRef('');
   const lastPushedSnapshotRef = useRef('');
   const initialMountHandledRef = useRef(false);
-  const d1SyncInFlightRef = useRef(false);
-  const d1SyncSeqRef = useRef(0);
   const dirtySinceLastPushRef = useRef(false);
   const lastLocalEditAtRef = useRef(0);
   const remoteUpdatedAtRef = useRef(0);
-  const isPrivateBrowsingRef = useRef(isLikelyPrivateBrowsing());
-  const d1RetryTimerRef = useRef(null);
+  const isPrivateBrowsingRef = useRef(false);
 
   const isPrivateMode = activeProfileId === PRIVATE_PROFILE_ID;
   const isPublicTokenMode = !isPrivateMode;
   const isPublicRemovalLocked = isPublicTokenMode && !isPublicListsUnlocked;
   const canAccessBookmarkLists = isPrivateMode || isPublicListsUnlocked;
   const isPrivateTokenActive = activeProfileId === PRIVATE_PROFILE_ID;
+
+  useEffect(() => {
+    try {
+      const testKey = '__vxn_ls_test__';
+      window.localStorage.setItem(testKey, '1');
+      window.localStorage.removeItem(testKey);
+      isPrivateBrowsingRef.current = false;
+    } catch {
+      isPrivateBrowsingRef.current = true;
+    }
+  }, []);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -858,6 +835,11 @@ function CinemaApp() {
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
+  }, []);
+
+  const markLocalEdit = useCallback(() => {
+    dirtySinceLastPushRef.current = true;
+    lastLocalEditAtRef.current = Date.now();
   }, []);
 
   useEffect(() => {
@@ -889,7 +871,7 @@ function CinemaApp() {
 
   const buildCurrentSyncPayload = useCallback(
     () => ({
-      v: 3,
+      v: 2,
       backend: 'd1',
       updatedAt: new Date().toISOString(),
       darkMode,
@@ -923,45 +905,40 @@ function CinemaApp() {
     ]
   );
 
-  // Persist local D1 mirror (cache) + IndexedDB whenever state changes.
+  // Persist local D1 mirror (cache) + IndexedDB whenever state changes (only after hydration).
   useEffect(() => {
     safeSetStorage('vxn_dark_mode', String(darkMode));
     safeSetStorage('vxn_d1_mode', isPrivateMode ? 'private' : 'public');
     if (!activeProfileId) return;
+    if (hydratedProfileRef.current !== activeProfileId) return;
 
     const snapshot = buildCurrentSyncPayload();
     saveD1MirrorState(activeProfileId, snapshot);
-    saveSnapshotToIdb(activeProfileId, snapshot);
+    if (!isPrivateBrowsingRef.current) {
+      saveSnapshotToIdb(activeProfileId, snapshot);
+    }
   }, [activeProfileId, isPrivateMode, darkMode, buildCurrentSyncPayload]);
-
-  const markLocalEdit = useCallback(() => {
-    dirtySinceLastPushRef.current = true;
-    lastLocalEditAtRef.current = Date.now();
-  }, []);
 
   const mergeSnapshotsNonDestructively = useCallback((remote, local) => {
     const r = normalizeSnapshot(remote);
     const l = normalizeSnapshot(local);
 
+    const mergeTombMap = (key) => ({
+      ...(r.deletedTombstones[key] || {}),
+      ...(l.deletedTombstones[key] || {})
+    });
+
     const tombstones = {
-      favorites: { ...r.deletedTombstones.favorites, ...l.deletedTombstones.favorites },
-      watchLater: { ...r.deletedTombstones.watchLater, ...l.deletedTombstones.watchLater },
-      followedPerformers: {
-        ...r.deletedTombstones.followedPerformers,
-        ...l.deletedTombstones.followedPerformers
-      },
-      ratings: { ...r.deletedTombstones.ratings, ...l.deletedTombstones.ratings }
+      favorites: mergeTombMap('favorites'),
+      watchLater: mergeTombMap('watchLater'),
+      followedPerformers: mergeTombMap('followedPerformers'),
+      ratings: mergeTombMap('ratings')
     };
 
-    const unionWithTombstones = (arrA, arrB, tombMap) =>
-      Array.from(new Set([...arrB, ...arrA])).filter((id) => !tombMap[id]);
-
-    const mergeListWithOrder = (remoteList, localList, tombMap) => {
-      const rTime = Date.parse(r.updatedAt || '') || 0;
-      const lTime = Date.parse(l.updatedAt || '') || 0;
-      const primary = rTime > lTime ? remoteList : localList;
-      const secondary = rTime > lTime ? localList : remoteList;
-      return Array.from(new Set([...primary, ...secondary])).filter((id) => !tombMap[id]);
+    const unionWithTombstones = (arrA, arrB, tombMap) => {
+      const a = Array.isArray(arrA) ? arrA : [];
+      const b = Array.isArray(arrB) ? arrB : [];
+      return Array.from(new Set([...b, ...a])).filter((id) => !tombMap[id]);
     };
 
     const mergedRatings = { ...r.sceneRatings, ...l.sceneRatings };
@@ -971,7 +948,11 @@ function CinemaApp() {
 
     const mergedReviews = { ...r.sceneReviews };
     Object.entries(l.sceneReviews).forEach(([k, val]) => {
-      const combined = Array.from(new Set([...(mergedReviews[k] || []), ...val]));
+      const remoteList = Array.isArray(mergedReviews[k]) ? mergedReviews[k] : [];
+      const localList = Array.isArray(val) ? val : val ? [String(val)] : [];
+      const combined = Array.from(
+        new Set([...remoteList, ...localList].map((s) => String(s).trim()).filter(Boolean))
+      );
       if (combined.length > 0) mergedReviews[k] = combined;
     });
 
@@ -998,12 +979,12 @@ function CinemaApp() {
     });
 
     return {
-      v: 3,
+      v: 2,
       backend: 'd1',
       updatedAt: new Date().toISOString(),
-      darkMode: typeof l.darkMode === 'boolean' ? l.darkMode : r.darkMode,
-      favorites: mergeListWithOrder(r.favorites, l.favorites, tombstones.favorites),
-      watchLater: mergeListWithOrder(r.watchLater, l.watchLater, tombstones.watchLater),
+      darkMode: typeof l.darkMode === 'boolean' ? l.darkMode : Boolean(r.darkMode),
+      favorites: unionWithTombstones(r.favorites, l.favorites, tombstones.favorites),
+      watchLater: unionWithTombstones(r.watchLater, l.watchLater, tombstones.watchLater),
       followedPerformers: unionWithTombstones(
         r.followedPerformers,
         l.followedPerformers,
@@ -1022,35 +1003,46 @@ function CinemaApp() {
     };
   }, []);
 
-  const applyParsedSyncState = useCallback((parsed) => {
-    const clean = normalizeSnapshot(parsed);
-    setFavorites(clean.favorites);
-    setWatchLater(clean.watchLater);
-    setSceneRatings(clean.sceneRatings);
-    setSceneReviews(clean.sceneReviews);
-    setSceneRequests(clean.sceneRequests);
-    setFollowedPerformers(clean.followedPerformers);
-    setPerformerMeta(clean.performerMeta);
-    setSubmittedPerformerDescriptions(clean.submittedPerformerDescriptions);
-    setDeletedTombstones(clean.deletedTombstones);
-    setDarkMode(clean.darkMode);
-    setCustomChannelNames(clean.customChannelNames);
-    setPinnedChannelIds(clean.pinnedChannelIds);
-    setSavedMultiPresets(clean.savedMultiPresets);
+  const applyParsedSyncState = useCallback((raw) => {
+    const parsed = normalizeSnapshot(raw);
+    setFavorites(parsed.favorites);
+    setWatchLater(parsed.watchLater);
+    setSceneRatings(parsed.sceneRatings);
+
+    const normalizedReviews = {};
+    Object.entries(parsed.sceneReviews).forEach(([k, v]) => {
+      if (Array.isArray(v)) {
+        normalizedReviews[k] = v.map((s) => String(s).trim()).filter(Boolean);
+      } else if (typeof v === 'string' && v.trim()) {
+        normalizedReviews[k] = [v.trim()];
+      }
+    });
+    setSceneReviews(normalizedReviews);
+
+    setSceneRequests(parsed.sceneRequests.map((r) => ({ ...r, status: r.status || 'new' })));
+    setFollowedPerformers(parsed.followedPerformers);
+    setPerformerMeta(parsed.performerMeta);
+    setSubmittedPerformerDescriptions(parsed.submittedPerformerDescriptions);
+    setDeletedTombstones(parsed.deletedTombstones);
+
+    if (typeof raw?.darkMode === 'boolean') setDarkMode(raw.darkMode);
+    setCustomChannelNames(parsed.customChannelNames);
+    setPinnedChannelIds(parsed.pinnedChannelIds);
+    setSavedMultiPresets(parsed.savedMultiPresets);
 
     lastPushedSnapshotRef.current = JSON.stringify({
-      darkMode: clean.darkMode,
-      favorites: clean.favorites,
-      watchLater: clean.watchLater,
-      sceneRatings: clean.sceneRatings,
-      sceneReviews: clean.sceneReviews,
-      sceneRequests: clean.sceneRequests,
-      followedPerformers: clean.followedPerformers,
-      performerMeta: clean.performerMeta,
-      submittedPerformerDescriptions: clean.submittedPerformerDescriptions,
-      customChannelNames: clean.customChannelNames,
-      pinnedChannelIds: clean.pinnedChannelIds,
-      savedMultiPresets: clean.savedMultiPresets
+      darkMode: Boolean(parsed.darkMode),
+      favorites: parsed.favorites,
+      watchLater: parsed.watchLater,
+      sceneRatings: parsed.sceneRatings,
+      sceneReviews: normalizedReviews,
+      sceneRequests: parsed.sceneRequests,
+      followedPerformers: parsed.followedPerformers,
+      performerMeta: parsed.performerMeta,
+      submittedPerformerDescriptions: parsed.submittedPerformerDescriptions,
+      customChannelNames: parsed.customChannelNames,
+      pinnedChannelIds: parsed.pinnedChannelIds,
+      savedMultiPresets: parsed.savedMultiPresets
     });
     return true;
   }, []);
@@ -1060,6 +1052,11 @@ function CinemaApp() {
     async (overridePayload, isManual = false, explicitProfileId) => {
       const targetProfileId =
         sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
+      // Never write to D1 before the active profile has finished its initial D1 pull,
+      // otherwise an empty initial state can wipe the real remote watchLater/favorites queue.
+      if (!isManual && hydratedProfileRef.current !== targetProfileId) {
+        return false;
+      }
       const payload = overridePayload || buildCurrentSyncPayload();
 
       const comparable = JSON.stringify({
@@ -1076,10 +1073,13 @@ function CinemaApp() {
         savedMultiPresets: payload.savedMultiPresets
       });
 
-      if (!isManual && !dirtySinceLastPushRef.current && comparable === lastPushedSnapshotRef.current) {
+      if (!isManual && comparable === lastPushedSnapshotRef.current) {
         return true;
       }
-      if (!isD1Configured()) return false;
+
+      if (!isD1Configured()) {
+        return false;
+      }
 
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timeoutId = controller
@@ -1089,36 +1089,26 @@ function CinemaApp() {
       try {
         const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
         const endpoint = `${cleanUrl}/state/${encodeURIComponent(targetProfileId)}`;
-
         const res = await fetch(endpoint, {
           method: 'PUT',
           headers: buildD1Headers(),
           credentials: 'omit',
-          cache: 'no-store',
           body: JSON.stringify({
             profile_id: targetProfileId,
             state: payload,
-            updated_at: payload.updatedAt || new Date().toISOString()
+            updated_at: new Date().toISOString()
           }),
           signal: controller ? controller.signal : undefined
         });
 
-        if (!res.ok) throw new Error(`D1 write failed (${res.status})`);
+        if (!res.ok) {
+          throw new Error(`D1 write failed (${res.status})`);
+        }
+
         lastPushedSnapshotRef.current = comparable;
         dirtySinceLastPushRef.current = false;
-        remoteUpdatedAtRef.current = Math.max(
-          remoteUpdatedAtRef.current,
-          Date.parse(payload.updatedAt || '') || Date.now()
-        );
         return true;
       } catch {
-        dirtySinceLastPushRef.current = true;
-        if (typeof window !== 'undefined' && !d1RetryTimerRef.current) {
-          d1RetryTimerRef.current = window.setTimeout(() => {
-            d1RetryTimerRef.current = null;
-            pushStateToD1(undefined, true, targetProfileId);
-          }, 2500);
-        }
         return false;
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
@@ -1127,29 +1117,19 @@ function CinemaApp() {
     [activeProfileId, buildCurrentSyncPayload]
   );
 
-  // D1 Read (sole bookmarking read path, with local D1 mirror fallback).
+  // D1 Read (sole bookmarking read path).
   const pullStateFromD1 = useCallback(
-    async (explicitProfileId, options = {}) => {
-      const { quiet = false } = options;
+    async (explicitProfileId) => {
       const targetProfileId =
         sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
-      const seq = ++d1SyncSeqRef.current;
-
-      if (d1SyncInFlightRef.current && quiet) return false;
-      d1SyncInFlightRef.current = true;
-
       const idbSnapshot = isPrivateBrowsingRef.current
         ? null
         : await loadSnapshotFromIdb(targetProfileId);
-      const localProfileSnapshot =
-        idbSnapshot || loadD1MirrorState(targetProfileId, darkMode);
+      const localProfileSnapshot = idbSnapshot || loadD1MirrorState(targetProfileId, darkMode);
 
       if (!isD1Configured()) {
-        if (seq === d1SyncSeqRef.current) {
-          applyParsedSyncState(localProfileSnapshot);
-          hydratedProfileRef.current = targetProfileId;
-        }
-        d1SyncInFlightRef.current = false;
+        applyParsedSyncState(localProfileSnapshot);
+        hydratedProfileRef.current = targetProfileId;
         return false;
       }
 
@@ -1160,22 +1140,21 @@ function CinemaApp() {
 
       try {
         const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
-        const cacheBust = `t=${Date.now()}`;
-        const endpoint = `${cleanUrl}/state/${encodeURIComponent(targetProfileId)}?${cacheBust}`;
-
+        const endpoint = `${cleanUrl}/state/${encodeURIComponent(targetProfileId)}?t=${Date.now()}`;
         const res = await fetch(endpoint, {
           method: 'GET',
           headers: buildD1Headers(),
-          credentials: 'omit',
           cache: 'no-store',
+          credentials: 'omit',
           signal: controller ? controller.signal : undefined
         });
 
-        if (!res.ok) throw new Error(`D1 read failed (${res.status})`);
+        if (!res.ok) {
+          throw new Error(`D1 read failed (${res.status})`);
+        }
+
         const data = await res.json();
         const savedState = extractStateFromD1Response(data);
-
-        if (seq !== d1SyncSeqRef.current) return false;
 
         if (savedState && typeof savedState === 'object') {
           const remoteTs = Date.parse(savedState.updatedAt || data?.updated_at || '') || 0;
@@ -1186,25 +1165,15 @@ function CinemaApp() {
             ? buildCurrentSyncPayload()
             : localProfileSnapshot;
 
-          const merged = isPrivateBrowsingRef.current && !hasPendingLocalEdit
-            ? normalizeSnapshot({
-                ...savedState,
-                updatedAt: savedState.updatedAt || new Date().toISOString()
-              })
-            : hasPendingLocalEdit
-            ? mergeSnapshotsNonDestructively(savedState, currentSnapshot)
-            : normalizeSnapshot({
-                ...mergeSnapshotsNonDestructively(localProfileSnapshot, savedState),
-                favorites:
-                  remoteTs >= remoteUpdatedAtRef.current
-                    ? savedState.favorites || localProfileSnapshot.favorites
-                    : mergeSnapshotsNonDestructively(savedState, localProfileSnapshot).favorites,
-                watchLater:
-                  remoteTs >= remoteUpdatedAtRef.current
-                    ? savedState.watchLater || localProfileSnapshot.watchLater
-                    : mergeSnapshotsNonDestructively(savedState, localProfileSnapshot).watchLater,
-                updatedAt: savedState.updatedAt || new Date().toISOString()
-              });
+          // Always non-destructively merge remote + local with tombstones so a stale/empty
+          // snapshot can never silently wipe watchLater or favorites.
+          const merged = normalizeSnapshot({
+            ...mergeSnapshotsNonDestructively(savedState, currentSnapshot),
+            updatedAt:
+              hasPendingLocalEdit || remoteTs === 0
+                ? new Date().toISOString()
+                : savedState.updatedAt
+          });
 
           remoteUpdatedAtRef.current = Math.max(remoteUpdatedAtRef.current, remoteTs);
           applyParsedSyncState(merged);
@@ -1221,16 +1190,13 @@ function CinemaApp() {
         }
         return true;
       } catch {
-        if (seq === d1SyncSeqRef.current && hydratedProfileRef.current !== targetProfileId) {
+        if (hydratedProfileRef.current !== targetProfileId) {
           applyParsedSyncState(localProfileSnapshot);
         }
         return false;
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
-        if (seq === d1SyncSeqRef.current) {
-          hydratedProfileRef.current = targetProfileId;
-        }
-        d1SyncInFlightRef.current = false;
+        hydratedProfileRef.current = targetProfileId;
       }
     },
     [
@@ -1243,9 +1209,11 @@ function CinemaApp() {
     ]
   );
 
+  // Switch between public and private D1 profiles cleanly.
   const toggleSyncProfile = useCallback(() => {
     const nextProfileId =
       activeProfileId === PRIVATE_PROFILE_ID ? PUBLIC_PROFILE_ID : PRIVATE_PROFILE_ID;
+    dirtySinceLastPushRef.current = false;
     hydratedProfileRef.current = '';
     setActiveProfileId(nextProfileId);
     safeSetStorage('vxn_d1_mode', nextProfileId === PRIVATE_PROFILE_ID ? 'private' : 'public');
@@ -1275,38 +1243,35 @@ function CinemaApp() {
     [showToast]
   );
 
+  // Initial D1 hydration on mount.
   useEffect(() => {
     if (initialMountHandledRef.current) return;
     initialMountHandledRef.current = true;
     pullStateFromD1(activeProfileId);
   }, [activeProfileId, pullStateFromD1]);
 
-  // Keep cross-device state fresh when switching tabs/windows or returning from background.
+  // Cross-device re-sync on tab focus, visibility return, and every 15s.
   useEffect(() => {
-    if (!activeProfileId) return;
-
-    const syncNow = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (dirtySinceLastPushRef.current) {
-        pushStateToD1(undefined, true, activeProfileId).then(() => {
-          pullStateFromD1(activeProfileId, { quiet: true });
-        });
-      } else {
-        pullStateFromD1(activeProfileId, { quiet: true });
+    const onFocusOrVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        pullStateFromD1(activeProfileId);
       }
     };
-
-    const intervalId = window.setInterval(syncNow, 15000);
-    window.addEventListener('focus', syncNow);
-    document.addEventListener('visibilitychange', syncNow);
-
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        pullStateFromD1(activeProfileId);
+      }
+    }, 15000);
     return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', syncNow);
-      document.removeEventListener('visibilitychange', syncNow);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      clearInterval(intervalId);
     };
-  }, [activeProfileId, pullStateFromD1, pushStateToD1]);
+  }, [activeProfileId, pullStateFromD1]);
 
+  // Debounced auto-push to D1 (350ms) guarded by hydratedProfileRef.
   useEffect(() => {
     if (!activeProfileId || hydratedProfileRef.current !== activeProfileId) return;
     const timer = setTimeout(() => {
@@ -1331,13 +1296,11 @@ function CinemaApp() {
     pushStateToD1
   ]);
 
+  // Best-effort exit flush to D1.
   useEffect(() => {
     const flushOnExit = () => {
-      if (d1RetryTimerRef.current) {
-        window.clearTimeout(d1RetryTimerRef.current);
-        d1RetryTimerRef.current = null;
-      }
       if (!activeProfileId || !isD1Configured()) return;
+      if (hydratedProfileRef.current !== activeProfileId) return;
       const payload = buildCurrentSyncPayload();
       const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
       const endpoint = `${cleanUrl}/state/${encodeURIComponent(activeProfileId)}`;
@@ -1346,7 +1309,6 @@ function CinemaApp() {
           method: 'PUT',
           headers: buildD1Headers(),
           credentials: 'omit',
-          cache: 'no-store',
           body: JSON.stringify({
             profile_id: activeProfileId,
             state: payload,
@@ -1371,7 +1333,7 @@ function CinemaApp() {
     (text, labelKey, successMsg) => {
       if (!text) return;
       try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard
             .writeText(text)
             .then(() => {
@@ -1404,7 +1366,7 @@ function CinemaApp() {
     [showToast]
   );
 
-  // Load catalog and live streams.
+  // Load catalog and live streams non-blockingly.
   useEffect(() => {
     let cancelled = false;
     setIsLoadingData(false);
@@ -1421,7 +1383,7 @@ function CinemaApp() {
           }
         }
       } catch {
-        // Keep empty fallback on network failure.
+        // Fallback to empty catalog on network failure.
       }
 
       try {
@@ -1447,10 +1409,6 @@ function CinemaApp() {
       cancelled = true;
     };
   }, []);
-
-  // ============================================================================
-  // Bookmark & Mutation Handlers (D1-backed)
-  // ============================================================================
 
   const switchTab = useCallback((tabId) => {
     setCurrentTab(tabId);
@@ -1502,7 +1460,7 @@ function CinemaApp() {
           delete nextFav[link];
           return { ...prev, favorites: nextFav };
         });
-        setFavorites((prev) => [link, ...prev]);
+        setFavorites((prev) => [link, ...prev.filter((l) => l !== link)]);
         showToast('Added to Watchlist');
       }
     },
@@ -1531,7 +1489,7 @@ function CinemaApp() {
           delete nextWL[link];
           return { ...prev, watchLater: nextWL };
         });
-        setWatchLater((prev) => [link, ...prev]);
+        setWatchLater((prev) => [link, ...prev.filter((l) => l !== link)]);
         showToast('Added to Watch Later');
       }
     },
@@ -1541,6 +1499,7 @@ function CinemaApp() {
   const rateScene = useCallback(
     (ratingKey, scoreVal) => {
       if (!ratingKey) return;
+      markLocalEdit();
       const clampedScore = Math.max(1, Math.min(10, Number(scoreVal)));
       setSceneRatings((prev) => {
         const next = { ...prev };
@@ -1563,7 +1522,7 @@ function CinemaApp() {
         return next;
       });
     },
-    [showToast]
+    [markLocalEdit, showToast]
   );
 
   const addSceneReview = useCallback(
@@ -1571,14 +1530,18 @@ function CinemaApp() {
       if (!ratingKey) return;
       const cleanPhrase = String(rawPhrase || '').trim();
       if (!cleanPhrase) return;
+      markLocalEdit();
       setSceneReviews((prev) => {
         const existing = Array.isArray(prev[ratingKey]) ? prev[ratingKey] : [];
-        return { ...prev, [ratingKey]: [...existing, cleanPhrase] };
+        return {
+          ...prev,
+          [ratingKey]: [...existing, cleanPhrase]
+        };
       });
       setReviewDrafts((prev) => ({ ...prev, [ratingKey]: '' }));
       showToast('Added review note');
     },
-    [showToast]
+    [markLocalEdit, showToast]
   );
 
   const removeSceneReview = useCallback(
@@ -1588,6 +1551,7 @@ function CinemaApp() {
         showToast('Removing review notes is locked in public mode');
         return;
       }
+      markLocalEdit();
       setSceneReviews((prev) => {
         const existing = Array.isArray(prev[ratingKey]) ? prev[ratingKey] : [];
         const updated = existing.filter((_, idx) => idx !== indexToRemove);
@@ -1598,13 +1562,14 @@ function CinemaApp() {
       });
       showToast('Removed review note');
     },
-    [isPublicRemovalLocked, showToast]
+    [isPublicRemovalLocked, markLocalEdit, showToast]
   );
 
   const submitSceneRequest = useCallback(
     async (rawRequest, studioTag) => {
       const text = String(rawRequest || '').trim();
       if (!text) return;
+      markLocalEdit();
 
       const newRequest = {
         id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1622,10 +1587,11 @@ function CinemaApp() {
         try {
           const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
           const endpoint = `${cleanUrl}/state/${encodeURIComponent(PRIVATE_PROFILE_ID)}`;
-          const getRes = await fetch(endpoint, {
+          const getRes = await fetch(`${endpoint}?t=${Date.now()}`, {
             method: 'GET',
             headers: buildD1Headers(),
-            cache: 'no-store'
+            cache: 'no-store',
+            credentials: 'omit'
           });
           let existingPrivateState = {};
           if (getRes.ok) {
@@ -1640,7 +1606,7 @@ function CinemaApp() {
             : [];
           const mergedPrivatePayload = {
             ...existingPrivateState,
-            v: 3,
+            v: 2,
             backend: 'd1',
             updatedAt: new Date().toISOString(),
             sceneRequests: [newRequest, ...existingPrivateRequests]
@@ -1648,6 +1614,7 @@ function CinemaApp() {
           await fetch(endpoint, {
             method: 'PUT',
             headers: buildD1Headers(),
+            credentials: 'omit',
             body: JSON.stringify({
               profile_id: PRIVATE_PROFILE_ID,
               state: mergedPrivatePayload,
@@ -1655,35 +1622,38 @@ function CinemaApp() {
             })
           });
         } catch {
-          // Local D1 mirror retains the submission if offline.
+          // Local state retains the submission if network is offline.
         }
       }
-      showToast('Scene request sent privately to D1!');
+      showToast('Scene suggestion sent to private list!');
     },
-    [sceneRequests, showToast]
+    [markLocalEdit, sceneRequests, showToast]
   );
 
   const updateSceneRequestStatus = useCallback(
     (requestId, nextStatus) => {
+      markLocalEdit();
       setSceneRequests((prev) =>
         prev.map((req) => (req.id === requestId ? { ...req, status: nextStatus } : req))
       );
       showToast(`Marked request as ${nextStatus}`);
     },
-    [showToast]
+    [markLocalEdit, showToast]
   );
 
   const dismissSceneRequest = useCallback(
     (requestId) => {
+      markLocalEdit();
       setSceneRequests((prev) => prev.filter((req) => req.id !== requestId));
       showToast('Removed scene request');
     },
-    [showToast]
+    [markLocalEdit, showToast]
   );
 
   const toggleFollowPerformer = useCallback(
     (perfName) => {
       if (!perfName) return;
+      markLocalEdit();
       const exists = followedPerformers.includes(perfName);
       if (exists) {
         setDeletedTombstones((prev) => ({
@@ -1702,29 +1672,39 @@ function CinemaApp() {
         showToast(`Following ${perfName}`);
       }
     },
-    [followedPerformers, showToast]
+    [followedPerformers, markLocalEdit, showToast]
   );
 
   const setPerformerRank = useCallback(
     (perfName, rankValue) => {
       if (!perfName) return;
+      markLocalEdit();
       setPerformerMeta((prev) => {
         const current = prev[perfName] || { rank: '', description: '' };
         const nextRank = current.rank === rankValue ? '' : rankValue;
-        showToast(nextRank ? `Set ${perfName} tier to ${nextRank}` : `Cleared ${perfName} tier rank`);
-        return { ...prev, [perfName]: { ...current, rank: nextRank } };
+        showToast(
+          nextRank ? `Set ${perfName} tier to ${nextRank}` : `Cleared ${perfName} tier rank`
+        );
+        return {
+          ...prev,
+          [perfName]: { ...current, rank: nextRank }
+        };
       });
     },
-    [showToast]
+    [markLocalEdit, showToast]
   );
 
   const setPerformerDescription = useCallback(
     (perfName, desc) => {
       if (!perfName) return;
+      markLocalEdit();
       const cleanDesc = String(desc || '');
       setPerformerMeta((prev) => {
         const current = prev[perfName] || { rank: '', description: '' };
-        return { ...prev, [perfName]: { ...current, description: cleanDesc } };
+        return {
+          ...prev,
+          [perfName]: { ...current, description: cleanDesc }
+        };
       });
 
       const trimmed = cleanDesc.trim();
@@ -1743,7 +1723,7 @@ function CinemaApp() {
         });
       }
     },
-    [isPrivateTokenActive]
+    [isPrivateTokenActive, markLocalEdit]
   );
 
   const exportAllTiersAsMessageTxt = useCallback(() => {
@@ -1752,7 +1732,6 @@ function CinemaApp() {
       `Generated on ${new Date().toLocaleDateString()}`,
       ''
     ];
-
     let anyFound = false;
     PERFORMER_TIER_RANKS.forEach((tier) => {
       const members = Object.keys(performersMap).filter(
@@ -1769,12 +1748,10 @@ function CinemaApp() {
         lines.push('');
       }
     });
-
     if (!anyFound) {
       showToast('Assign at least one performer rank before exporting tiers');
       return;
     }
-
     lines.push('— Shared via VXN Cinema');
     const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -1788,6 +1765,7 @@ function CinemaApp() {
 
   const moveAllWatchLaterToWatchlist = useCallback(() => {
     if (watchLater.length === 0) return;
+    markLocalEdit();
     setDeletedTombstones((prev) => {
       const nextFav = { ...(prev.favorites || {}) };
       watchLater.forEach((l) => delete nextFav[l]);
@@ -1795,7 +1773,7 @@ function CinemaApp() {
     });
     setFavorites((prev) => Array.from(new Set([...watchLater, ...prev])));
     showToast(`Added ${watchLater.length} Watch Later scenes to Watchlist`);
-  }, [watchLater, showToast]);
+  }, [markLocalEdit, watchLater, showToast]);
 
   const matchesSmartChip = useCallback(
     (item) => {
@@ -1858,14 +1836,14 @@ function CinemaApp() {
     setHomeVisibleCount(PAGE_BATCH_SIZE);
   }, []);
 
-  // Live player helpers.
   const getChannelDisplayName = useCallback(
-    (ch) => (ch ? customChannelNames[ch.id] || ch.defaultName : 'Live Stream'),
+    (ch) => (!ch ? 'Live Stream' : customChannelNames[ch.id] || ch.defaultName),
     [customChannelNames]
   );
 
   const saveChannelRename = useCallback(
     (channelId) => {
+      markLocalEdit();
       const trimmed = editingChannelDraft.trim();
       setCustomChannelNames((prev) => {
         const next = { ...prev };
@@ -1876,14 +1854,18 @@ function CinemaApp() {
       setEditingChannelId(null);
       setEditingChannelDraft('');
     },
-    [editingChannelDraft]
+    [editingChannelDraft, markLocalEdit]
   );
 
-  const togglePinChannel = useCallback((channelId) => {
-    setPinnedChannelIds((prev) =>
-      prev.includes(channelId) ? prev.filter((id) => id !== channelId) : [channelId, ...prev]
-    );
-  }, []);
+  const togglePinChannel = useCallback(
+    (channelId) => {
+      markLocalEdit();
+      setPinnedChannelIds((prev) =>
+        prev.includes(channelId) ? prev.filter((id) => id !== channelId) : [channelId, ...prev]
+      );
+    },
+    [markLocalEdit]
+  );
 
   const assignStreamToSlot = useCallback((slotIdx, rawVal) => {
     setMultiStreamSlots((prev) => {
@@ -1938,7 +1920,10 @@ function CinemaApp() {
   }, []);
 
   const reloadMultiStreamSlot = useCallback((slotKey) => {
-    setSlotReloadTokens((prev) => ({ ...prev, [slotKey]: (prev[slotKey] || 0) + 1 }));
+    setSlotReloadTokens((prev) => ({
+      ...prev,
+      [slotKey]: (prev[slotKey] || 0) + 1
+    }));
   }, []);
 
   const promoteSlotToSinglePlayer = useCallback((channelId) => {
@@ -1948,6 +1933,7 @@ function CinemaApp() {
   }, []);
 
   const saveCurrentMultiPreset = useCallback(() => {
+    markLocalEdit();
     const newPreset = {
       id: `preset-${Date.now()}`,
       name: `Grid ${activeMultiLayout} (${savedMultiPresets.length + 1})`,
@@ -1956,9 +1942,8 @@ function CinemaApp() {
     };
     setSavedMultiPresets((prev) => [...prev, newPreset]);
     showToast(`Saved ${newPreset.name}`);
-  }, [activeMultiLayout, savedMultiPresets.length, multiStreamSlots, showToast]);
+  }, [activeMultiLayout, markLocalEdit, savedMultiPresets.length, multiStreamSlots, showToast]);
 
-  // Watchlist file export / import (updates D1-backed state).
   const exportWatchlist = useCallback(
     (format) => {
       if (favorites.length === 0) {
@@ -1994,15 +1979,19 @@ function CinemaApp() {
               imported = parsed.filter((x) => typeof x === 'string' && x.trim().length > 0);
             }
           } else {
-            imported = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+            imported = raw
+              .split('\n')
+              .map((l) => l.trim())
+              .filter(Boolean);
           }
+          markLocalEdit();
           setDeletedTombstones((prev) => {
             const nextFav = { ...(prev.favorites || {}) };
             imported.forEach((l) => delete nextFav[l]);
             return { ...prev, favorites: nextFav };
           });
           setFavorites((prev) => Array.from(new Set([...imported, ...prev])));
-          showToast(`Imported ${imported.length} items to Watchlist (D1)`);
+          showToast(`Imported ${imported.length} items to Watchlist`);
         } catch {
           showToast('Invalid watchlist file');
         } finally {
@@ -2011,10 +2000,9 @@ function CinemaApp() {
       };
       reader.readAsText(file);
     },
-    [showToast]
+    [markLocalEdit, showToast]
   );
 
-  // Keyboard shortcuts.
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -2070,10 +2058,6 @@ function CinemaApp() {
     switchTab
   ]);
 
-  // ============================================================================
-  // Theme & Derived Data
-  // ============================================================================
-
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
 
   const brandPrimaryBg = isPrivateTokenActive
@@ -2092,9 +2076,7 @@ function CinemaApp() {
   const brandInputFocus = isPrivateTokenActive
     ? 'focus:ring-amber-400/35 focus:border-amber-300'
     : 'focus:ring-rose-500/20 focus:border-rose-500';
-  const brandBorderFocus = isPrivateTokenActive
-    ? 'focus:border-amber-400'
-    : 'focus:border-rose-500';
+  const brandBorderFocus = isPrivateTokenActive ? 'focus:border-amber-400' : 'focus:border-rose-500';
   const brandBadgeClass = isPrivateTokenActive
     ? 'bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-amber-500/20 text-amber-200 border-amber-400/45 shadow-inner shadow-amber-400/10'
     : activeTheme.badgeClass;
@@ -2147,10 +2129,8 @@ function CinemaApp() {
     const mm = String(now.getMonth() + 1).padStart(2, '0');
     const dd = String(now.getDate()).padStart(2, '0');
     const suffix = `-${mm}-${dd}`;
-    return sortItemsList(
-      itemsData.filter((item) => item.dateStr.endsWith(suffix)),
-      'date_desc'
-    ).slice(0, 8);
+    const matches = itemsData.filter((item) => item.dateStr.endsWith(suffix));
+    return sortItemsList(matches, 'date_desc').slice(0, 8);
   }, [itemsData]);
 
   const homeFilteredItems = useMemo(() => {
@@ -2223,6 +2203,20 @@ function CinemaApp() {
     return getRandomSubarray(itemsData, 16);
   }, [itemsData, luckySeed]);
 
+  const groupedSceneRequests = useMemo(() => {
+    const filtered =
+      sceneRequestListFilter === 'all'
+        ? sceneRequests
+        : sceneRequests.filter((r) => (r.studio || 'any') === sceneRequestListFilter);
+    const groups = {};
+    filtered.forEach((req) => {
+      const st = req.studio || 'any';
+      if (!groups[st]) groups[st] = [];
+      groups[st].push(req);
+    });
+    return groups;
+  }, [sceneRequests, sceneRequestListFilter]);
+
   const studioTimelineStats = useMemo(() => {
     if (!STUDIO_IDS.includes(currentTab)) return { years: [], months: [] };
     const yearCounts = {};
@@ -2285,7 +2279,9 @@ function CinemaApp() {
   const activeStudioDiceScenes = useMemo(() => {
     if (!STUDIO_IDS.includes(currentTab)) return [];
     const pickEntry = studioDicePicks[currentTab];
-    if (!pickEntry?.uids?.length) return [];
+    if (!pickEntry || !Array.isArray(pickEntry.uids) || pickEntry.uids.length === 0) {
+      return [];
+    }
     const byUid = new Map(itemsData.map((item) => [item.uid, item]));
     return pickEntry.uids.map((uid) => byUid.get(uid)).filter(Boolean);
   }, [currentTab, studioDicePicks, itemsData]);
@@ -2298,10 +2294,8 @@ function CinemaApp() {
       rank: performerMeta[p]?.rank || ''
     }));
     if (perfTierFilter !== 'all') {
-      list =
-        perfTierFilter === 'favourites'
-          ? list.filter((p) => p.followed)
-          : list.filter((p) => p.rank === perfTierFilter);
+      if (perfTierFilter === 'favourites') list = list.filter((p) => p.followed);
+      else list = list.filter((p) => p.rank === perfTierFilter);
     }
     if (perfSearchQuery.trim().length > 0) {
       const q = perfSearchQuery.toLowerCase().trim();
@@ -2418,7 +2412,8 @@ function CinemaApp() {
       .map((item) => {
         const ratingKey = item.link || item.id;
         const rating = sceneRatings[ratingKey] || 0;
-        return { item, rating, ratedOrderIdx: ratingKeysOrder.indexOf(ratingKey) };
+        const ratedOrderIdx = ratingKeysOrder.indexOf(ratingKey);
+        return { item, rating, ratedOrderIdx };
       })
       .filter((entry) => entry.rating > 0)
       .sort((a, b) => {
@@ -2455,7 +2450,10 @@ function CinemaApp() {
     });
 
     const topPerformers = Object.values(performerStats)
-      .map((p) => ({ ...p, avgRating: Number((p.totalPoints / p.ratedCount).toFixed(2)) }))
+      .map((p) => ({
+        ...p,
+        avgRating: Number((p.totalPoints / p.ratedCount).toFixed(2))
+      }))
       .sort((a, b) => {
         if (leaderboardSort === 'recent_added') return b.latestRatedIdx - a.latestRatedIdx;
         if (leaderboardSort === 'title_asc') return a.name.localeCompare(b.name);
@@ -2465,10 +2463,6 @@ function CinemaApp() {
 
     return { ratedScenes, topPerformers };
   }, [itemsData, sceneRatings, performersMap, leaderboardSort]);
-
-  // ============================================================================
-  // Render Helpers
-  // ============================================================================
 
   const renderSceneCard = (item, isSpotlight = false) => {
     const ratingKey = item.link || item.id;
@@ -2535,7 +2529,6 @@ function CinemaApp() {
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
-
               {canAccessBookmarkLists && (
                 <>
                   <button
@@ -2648,7 +2641,11 @@ function CinemaApp() {
                 : 'border-slate-200/50 dark:border-slate-800/70'
             }`}
           >
-            <div className="flex items-center gap-1 flex-wrap" role="group" aria-label={`Rate ${cleanTitle}`}>
+            <div
+              className="flex items-center gap-1 flex-wrap"
+              role="group"
+              aria-label={`Rate ${cleanTitle} from 1 to 10`}
+            >
               {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((scoreVal) => {
                 const isSelected = scoreVal === currentRating;
                 const isFilled = currentRating > 0 && scoreVal <= currentRating;
@@ -2750,7 +2747,10 @@ function CinemaApp() {
                 )}
                 value={draftText}
                 onChange={(e) =>
-                  setReviewDrafts((prev) => ({ ...prev, [ratingKey]: e.target.value }))
+                  setReviewDrafts((prev) => ({
+                    ...prev,
+                    [ratingKey]: e.target.value
+                  }))
                 }
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -2857,7 +2857,6 @@ function CinemaApp() {
     <div
       className={`min-h-screen flex flex-col justify-between ${pageShellSurface} ${brandSelectionClass} transition-colors duration-300`}
     >
-      {/* Top Bar */}
       <header
         className={`sticky top-0 z-50 backdrop-blur-md border-b transition-all duration-300 ${headerShellSurface}`}
       >
@@ -3073,7 +3072,6 @@ function CinemaApp() {
                                     </button>
                                   </>
                                 )}
-
                                 <select
                                   value={currentRating > 0 ? String(currentRating) : ''}
                                   onChange={(e) => {
@@ -3093,7 +3091,6 @@ function CinemaApp() {
                                     </option>
                                   ))}
                                 </select>
-
                                 <a
                                   href={item.link || '#'}
                                   target="_blank"
@@ -3158,7 +3155,7 @@ function CinemaApp() {
                       ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                       : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
                   }`}
-                  title="Watch Later (D1)"
+                  title="Watch Later"
                 >
                   <Clock className="w-3.5 h-3.5" />
                   <span>({watchLater.length})</span>
@@ -3169,14 +3166,14 @@ function CinemaApp() {
                   onClick={() => switchTab('watchlist')}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
                     currentTab === 'watchlist'
-                      ? brandPrimaryBg
+                      ? `${brandPrimaryBg}`
                       : isPrivateTokenActive
                       ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35'
                       : darkMode
                       ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                       : `${brandPrimaryBg} ${brandPrimaryHoverBg}`
                   }`}
-                  title="Watchlist (D1)"
+                  title="Watchlist"
                 >
                   <Heart className="w-3.5 h-3.5" />
                   <span>({favorites.length})</span>
@@ -3250,7 +3247,6 @@ function CinemaApp() {
         )}
       </header>
 
-      {/* Main Content */}
       <main className="flex-grow pb-20">
         <section className={`relative border-b pt-9 pb-9 px-4 sm:px-6 overflow-hidden ${heroShellSurface}`}>
           <div className="max-w-4xl mx-auto text-center space-y-5">
@@ -3260,7 +3256,7 @@ function CinemaApp() {
               >
                 {isPrivateTokenActive && <Crown className="w-3.5 h-3.5 text-amber-400" />}
                 <span>
-                  {isPrivateTokenActive ? `Private D1 Vault • ${activeTheme.heroText}` : activeTheme.heroText}
+                  {isPrivateTokenActive ? `Private Vault • ${activeTheme.heroText}` : activeTheme.heroText}
                 </span>
               </div>
               <h2
@@ -3301,13 +3297,12 @@ function CinemaApp() {
                           : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
                       }`}
                     />
-
                     <button
                       type="button"
                       onClick={() => setAdvancedOpen((prev) => !prev)}
                       className={`absolute right-3 p-2 rounded-xl transition flex items-center gap-1 text-xs font-bold ${
                         advancedOpen
-                          ? brandPrimaryBg
+                          ? `${brandPrimaryBg}`
                           : isPrivateTokenActive
                           ? 'bg-zinc-800 hover:bg-zinc-700 text-amber-200'
                           : darkMode
@@ -3319,7 +3314,6 @@ function CinemaApp() {
                       <SlidersHorizontal className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Filters</span>
                     </button>
-
                     {searchInput.length > 0 && (
                       <button
                         type="button"
@@ -3606,14 +3600,14 @@ function CinemaApp() {
                         }`}
                       >
                         <Sparkles className="w-4 h-4 text-cyan-500" />
-                        <span>Request a Scene</span>
+                        <span>Suggest a Scene</span>
                       </h3>
                       <span
                         className={`text-[11px] font-semibold ${
                           darkMode ? 'text-cyan-300/75' : 'text-cyan-700/80'
                         }`}
                       >
-                        Sent privately to D1
+                        Sent privately to the owner
                       </span>
                     </div>
 
@@ -3670,72 +3664,102 @@ function CinemaApp() {
                     </div>
                   </div>
                 ) : (
-                  <div className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${panelSurface}`}>
-                    <div className="flex items-center justify-between gap-2">
+                  <div className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${panelSurface}`}>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <h3
                         style={displayTitleStyle}
                         className="text-base sm:text-lg font-extrabold flex items-center gap-2 text-amber-100"
                       >
                         <Sparkles className="w-4 h-4 text-amber-400" />
-                        <span>Scene Requests</span>
+                        <span>Scene Suggestion Lists</span>
                         <span className="text-xs font-semibold text-amber-200/60">
                           ({sceneRequests.length})
                         </span>
                       </h3>
-                      <span className="text-[11px] font-bold text-amber-400">Private D1 Inbox</span>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={sceneRequestListFilter}
+                          onChange={(e) => setSceneRequestListFilter(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold bg-zinc-900 border-amber-500/30 text-amber-100"
+                        >
+                          <option value="all">All Lists</option>
+                          <option value="vixen">Vixen</option>
+                          <option value="tushy">Tushy</option>
+                          <option value="tushyraw">TushyRaw</option>
+                          <option value="blacked">Blacked</option>
+                          <option value="blackedraw">BlackedRaw</option>
+                          <option value="any">Any Studio</option>
+                        </select>
+                      </div>
                     </div>
 
                     {sceneRequests.length === 0 ? (
                       <p className="text-xs text-amber-200/55">
-                        No scene requests yet. Requests submitted in public mode will appear here.
+                        No scene suggestions yet. Suggestions submitted in public mode will appear here as studio lists.
                       </p>
                     ) : (
-                      <div className="space-y-2">
-                        {sceneRequests.map((req) => {
-                          const reqStatus = req.status || 'new';
-                          return (
-                            <div
-                              key={req.id}
-                              className="p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-900/90 border-amber-500/25 text-amber-50"
-                            >
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35">
-                                    {req.studio || 'any'}
-                                  </span>
-                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
-                                    {reqStatus}
-                                  </span>
-                                </div>
-                                <p className="text-xs sm:text-sm font-semibold break-words">{req.text}</p>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                                {['added', 'queued', 'unavailable'].map((st) => (
-                                  <button
-                                    key={st}
-                                    type="button"
-                                    onClick={() => updateSceneRequestStatus(req.id, st)}
-                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase border transition ${
-                                      reqStatus === st
-                                        ? 'bg-amber-400 text-zinc-950 border-amber-400'
-                                        : 'bg-zinc-950 border-amber-500/30 text-amber-100 hover:bg-zinc-800'
-                                    }`}
-                                  >
-                                    {st}
-                                  </button>
-                                ))}
-                                <button
-                                  type="button"
-                                  onClick={() => dismissSceneRequest(req.id)}
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition"
-                                  title="Remove request"
-                                >
-                                  <X className="w-4 h-4" />
-                                </button>
-                              </div>
+                      <div className="space-y-4">
+                        {Object.entries(groupedSceneRequests).map(([studioKey, reqList]) => (
+                          <div
+                            key={studioKey}
+                            className="rounded-xl border border-amber-500/25 bg-zinc-950/60 p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between border-b border-amber-500/20 pb-2">
+                              <span className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                                {studioKey === 'any' ? 'General Suggestions' : `${studioKey} List`}
+                              </span>
+                              <span className="text-[11px] font-bold text-amber-200/70">
+                                {reqList.length} item{reqList.length === 1 ? '' : 's'}
+                              </span>
                             </div>
-                          );
-                        })}
+                            <ol className="space-y-2 list-decimal list-inside">
+                              {reqList.map((req) => {
+                                const reqStatus = req.status || 'new';
+                                return (
+                                  <li
+                                    key={req.id}
+                                    className="p-2.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-zinc-900/90 border-amber-500/20 text-amber-50"
+                                  >
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+                                          {reqStatus}
+                                        </span>
+                                      </div>
+                                      <p className="text-xs sm:text-sm font-semibold break-words">
+                                        {req.text}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                                      {['added', 'queued', 'unavailable'].map((st) => (
+                                        <button
+                                          key={st}
+                                          type="button"
+                                          onClick={() => updateSceneRequestStatus(req.id, st)}
+                                          className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase border transition ${
+                                            reqStatus === st
+                                              ? 'bg-amber-400 text-zinc-950 border-amber-400'
+                                              : 'bg-zinc-950 border-amber-500/30 text-amber-100 hover:bg-zinc-800'
+                                          }`}
+                                        >
+                                          {st}
+                                        </button>
+                                      ))}
+                                      <button
+                                        type="button"
+                                        onClick={() => dismissSceneRequest(req.id)}
+                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition"
+                                        title="Remove request"
+                                      >
+                                        <X className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ol>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -4107,7 +4131,10 @@ function CinemaApp() {
                     {activeLiveChannel ? (
                       <>
                         <div className="flex items-center justify-between border-b border-slate-800 pb-3 gap-2">
-                          <h4 style={displayTitleStyle} className="text-sm sm:text-base font-extrabold truncate">
+                          <h4
+                            style={displayTitleStyle}
+                            className="text-sm sm:text-base font-extrabold truncate"
+                          >
                             Now Playing:{' '}
                             <span className="text-red-500">
                               {getChannelDisplayName(activeLiveChannel)}
@@ -4154,7 +4181,10 @@ function CinemaApp() {
           ) : currentTab === 'lucky' ? (
             <div className="space-y-6">
               <div className="flex items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
+                <h3
+                  style={displayTitleStyle}
+                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                >
                   <Dices className="w-5 h-5 text-amber-500" /> Feeling Lucky Mix
                 </h3>
                 <button
@@ -4200,7 +4230,9 @@ function CinemaApp() {
                       >
                         <Heart
                           className={`w-4 h-4 ${
-                            followedPerformers.includes(selectedPerformerFilter) ? 'fill-rose-500' : ''
+                            followedPerformers.includes(selectedPerformerFilter)
+                              ? 'fill-rose-500'
+                              : ''
                           }`}
                         />
                       </button>
@@ -4284,7 +4316,10 @@ function CinemaApp() {
             ) : (
               <div className="space-y-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                  <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
+                  <h3
+                    style={displayTitleStyle}
+                    className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                  >
                     <Users className={`w-5 h-5 ${brandPrimaryText}`} />
                     <span>Performers</span>
                     <span className="text-xs sm:text-sm font-semibold text-slate-400">
@@ -4393,7 +4428,10 @@ function CinemaApp() {
           ) : currentTab === 'leaderboard' ? (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
+                <h3
+                  style={displayTitleStyle}
+                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                >
                   <Trophy className="w-5 h-5 text-amber-500" /> Ratings Leaderboard
                 </h3>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -4473,7 +4511,10 @@ function CinemaApp() {
           ) : currentTab === 'watchlist' ? (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
+                <h3
+                  style={displayTitleStyle}
+                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                >
                   <Heart className="w-5 h-5 fill-rose-600 text-rose-600" />
                   <span>Saved Watchlist ({watchlistItems.length})</span>
                 </h3>
@@ -4543,7 +4584,10 @@ function CinemaApp() {
           ) : currentTab === 'watchlater' ? (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
+                <h3
+                  style={displayTitleStyle}
+                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
+                >
                   <Clock className="w-5 h-5 text-sky-500" />
                   <span>Watch Later Queue ({watchLaterItems.length})</span>
                 </h3>
@@ -4620,7 +4664,9 @@ function CinemaApp() {
                       setStudioVisibleCount(PAGE_BATCH_SIZE);
                     }}
                     className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
-                      studioYearFilter === 'all' ? `${brandPrimaryBg} border-transparent` : 'border-slate-700'
+                      studioYearFilter === 'all'
+                        ? `${brandPrimaryBg} border-transparent`
+                        : 'border-slate-700'
                     }`}
                   >
                     All Years
@@ -4635,7 +4681,9 @@ function CinemaApp() {
                         setStudioVisibleCount(PAGE_BATCH_SIZE);
                       }}
                       className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
-                        studioYearFilter === year ? `${brandPrimaryBg} border-transparent` : 'border-slate-700'
+                        studioYearFilter === year
+                          ? `${brandPrimaryBg} border-transparent`
+                          : 'border-slate-700'
                       }`}
                     >
                       {year} &bull; {count}
@@ -4697,7 +4745,6 @@ function CinemaApp() {
         </div>
       </main>
 
-      {/* Keyboard Shortcuts Modal */}
       {shortcutsModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
@@ -4736,7 +4783,6 @@ function CinemaApp() {
         </div>
       )}
 
-      {/* Theater Mode Overlay */}
       {isTheaterMode && activeLiveChannel && (
         <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col">
           <div className="h-14 px-6 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
@@ -4763,7 +4809,6 @@ function CinemaApp() {
         </div>
       )}
 
-      {/* Scroll to Top */}
       {showScrollTopBtn && (
         <button
           type="button"
@@ -4781,7 +4826,6 @@ function CinemaApp() {
         </button>
       )}
 
-      {/* Toast */}
       {toastMessage && (
         <div
           className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl text-xs font-bold shadow-2xl border flex items-center gap-2 ${
@@ -4797,7 +4841,6 @@ function CinemaApp() {
         </div>
       )}
 
-      {/* Footer */}
       <footer
         className={`border-t py-6 px-4 text-center text-xs transition-colors duration-300 ${
           isPrivateTokenActive
@@ -4839,7 +4882,7 @@ function CinemaApp() {
                 }
                 title={
                   isPrivateMode
-                    ? 'Private D1 Vault active — click to return to Public'
+                    ? 'Private Vault active — click to return to Public'
                     : isPublicListsUnlocked
                     ? 'Public unlocked — click to lock'
                     : 'Admin lock'
@@ -4882,8 +4925,8 @@ function CinemaApp() {
                       setFooterPasscodeInput('');
                       toggleSyncProfile();
                     }}
-                    title="Switch to Private D1 Vault"
-                    aria-label="Switch to Private D1 Vault"
+                    title="Switch to Private Vault"
+                    aria-label="Switch to Private Vault"
                     className="text-amber-400 hover:text-amber-300 transition"
                   >
                     <Feather className="w-3 h-3" />
