@@ -45,14 +45,15 @@ import {
   MessageSquareText
 } from 'lucide-react';
 
-// --- Global Configuration ---
-// Source catalog URL, fallback embed streams, and Cloudflare D1 Worker sync configuration.
+// ============================================================================
+// Global Configuration (Cloudflare D1 is the sole persistence/bookmarking layer)
+// ============================================================================
+
 const GITHUB_RAW_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
 const EMBED_TXT_URL = 'embed.txt';
 const DEFAULT_SEED_WATCH_LATER = [];
 const STUDIO_IDS = ['vixen', 'tushy', 'tushyraw', 'blacked', 'blackedraw'];
 
-// Performer tier ranks available on performer profiles and exportable as a formatted message.
 const PERFORMER_TIER_RANKS = [
   { id: 'GOAT', label: 'GOAT', badge: 'bg-amber-500/20 text-amber-400 border-amber-500/40' },
   { id: 'Generational', label: 'Generational', badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
@@ -62,469 +63,20 @@ const PERFORMER_TIER_RANKS = [
 
 // Cloudflare Worker backed by D1 database (sole bookmarking/sync mechanism; no Supabase).
 const D1_API_BASE_URL = 'https://vxn-watchlater-api.v-620.workers.dev';
-
 const PUBLIC_PROFILE_ID = 'public';
-const PRIVATE_PROFILE_ID = 'vxn_vault_839204_k9m2';
-
+const PRIVATE_PROFILE_ID = 'private';
 const PUBLIC_UNLOCK_PASSCODE = '300486';
+
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const CLOUD_FETCH_TIMEOUT_MS = 6500;
+const PAGE_BATCH_SIZE = 36;
 
-// IndexedDB constants for durable local mirror across browser storage hiccups.
-const IDB_DB_NAME = 'vxn_cinema_vault_db';
-const IDB_STORE_NAME = 'profiles';
+// IndexedDB local mirror for D1 snapshots (cache only, never a competing backend).
+const IDB_DB_NAME = 'vxn_cinema_d1_mirror_db';
+const IDB_STORE_NAME = 'd1_profiles';
 
-// In-memory storage fallback used when localStorage is blocked or throws in incognito.
+// In-memory cache fallback if Web Storage is blocked in sandboxed/private contexts.
 const memoryStorageFallback = new Map();
-
-/**
- * Safely reads a value from localStorage, falling back to an in-memory map if restricted or unavailable.
- */
-function safeGetStorage(key, fallbackValue = null) {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const val = window.localStorage.getItem(key);
-      if (val !== null) return val;
-    }
-  } catch {
-    // Incognito or sandboxed storage may throw SecurityError.
-  }
-  return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : fallbackValue;
-}
-
-/**
- * Safely writes a value to localStorage, falling back to an in-memory map if restricted or unavailable.
- */
-function safeSetStorage(key, value) {
-  const stringVal = String(value);
-  memoryStorageFallback.set(key, stringVal);
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(key, stringVal);
-    }
-  } catch {
-    // Ignore storage quota or SecurityError in private browsing modes.
-  }
-}
-
-/**
- * Safely reads and parses JSON from storage with a guaranteed fallback value.
- */
-function safeGetJsonStorage(key, fallbackObj) {
-  const raw = safeGetStorage(key, null);
-  if (raw === null || raw === undefined || raw === '') return fallbackObj;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return fallbackObj;
-  }
-}
-
-/**
- * Returns a profile-scoped storage key so public and private bookmarks never collide.
- */
-function getProfileStorageKey(profileId, baseKey) {
-  const safeProfile = sanitizeSyncKey(profileId) || PUBLIC_PROFILE_ID;
-  return `${baseKey}__${safeProfile}`;
-}
-
-/**
- * Creates a clean empty state object for a profile.
- */
-function createEmptyProfileState(darkMode = false) {
-  return {
-    v: 2,
-    backend: 'd1',
-    updatedAt: new Date().toISOString(),
-    darkMode,
-    favorites: [],
-    watchLater: [...DEFAULT_SEED_WATCH_LATER],
-    sceneRatings: {},
-    sceneReviews: {},
-    sceneRequests: [],
-    followedPerformers: [],
-    performerMeta: {},
-    submittedPerformerDescriptions: [],
-    deletedTombstones: {
-      favorites: {},
-      watchLater: {},
-      followedPerformers: {},
-      ratings: {}
-    },
-    customChannelNames: {},
-    pinnedChannelIds: [],
-    savedMultiPresets: []
-  };
-}
-
-/**
- * Loads a profile's state from profile-scoped localStorage keys (with legacy fallback only for public).
- */
-function loadProfileLocalState(profileId, fallbackDarkMode = false) {
-  const empty = createEmptyProfileState(fallbackDarkMode);
-  const favKey = getProfileStorageKey(profileId, 'vxn_favorites');
-  const wlKey = getProfileStorageKey(profileId, 'vxn_watch_later');
-  const ratingsKey = getProfileStorageKey(profileId, 'vxn_scene_ratings');
-  const reviewsKey = getProfileStorageKey(profileId, 'vxn_scene_reviews');
-  const reqsKey = getProfileStorageKey(profileId, 'vxn_scene_requests');
-  const followedKey = getProfileStorageKey(profileId, 'vxn_followed_performers');
-  const metaKey = getProfileStorageKey(profileId, 'vxn_performer_meta');
-  const subsKey = getProfileStorageKey(profileId, 'vxn_submitted_performer_descriptions');
-  const tombKey = getProfileStorageKey(profileId, 'vxn_deleted_tombstones');
-  const chNamesKey = getProfileStorageKey(profileId, 'vxn_channel_names');
-  const pinnedKey = getProfileStorageKey(profileId, 'vxn_pinned_channels');
-  const presetsKey = getProfileStorageKey(profileId, 'vxn_multistream_presets');
-
-  const hasScopedFavorites = safeGetStorage(favKey, null) !== null;
-  const favorites = hasScopedFavorites
-    ? safeGetJsonStorage(favKey, [])
-    : profileId === PUBLIC_PROFILE_ID
-    ? safeGetJsonStorage('vxn_favorites', [])
-    : [];
-
-  const hasScopedWL = safeGetStorage(wlKey, null) !== null;
-  const watchLater = hasScopedWL
-    ? safeGetJsonStorage(wlKey, [])
-    : profileId === PUBLIC_PROFILE_ID
-    ? safeGetJsonStorage('vxn_watch_later', [])
-    : [];
-
-  return {
-    ...empty,
-    favorites: Array.isArray(favorites) ? favorites : [],
-    watchLater: Array.isArray(watchLater) ? watchLater : [],
-    sceneRatings: safeGetJsonStorage(
-      ratingsKey,
-      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_scene_ratings', {}) : {}
-    ),
-    sceneReviews: safeGetJsonStorage(
-      reviewsKey,
-      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_scene_reviews', {}) : {}
-    ),
-    sceneRequests: safeGetJsonStorage(
-      reqsKey,
-      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_scene_requests', []) : []
-    ),
-    followedPerformers: safeGetJsonStorage(
-      followedKey,
-      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_followed_performers', []) : []
-    ),
-    performerMeta: safeGetJsonStorage(
-      metaKey,
-      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_performer_meta', {}) : {}
-    ),
-    submittedPerformerDescriptions: safeGetJsonStorage(
-      subsKey,
-      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_submitted_performer_descriptions', []) : []
-    ),
-    deletedTombstones: safeGetJsonStorage(
-      tombKey,
-      profileId === PUBLIC_PROFILE_ID
-        ? safeGetJsonStorage('vxn_deleted_tombstones', empty.deletedTombstones)
-        : empty.deletedTombstones
-    ),
-    customChannelNames: safeGetJsonStorage(
-      chNamesKey,
-      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_channel_names', {}) : {}
-    ),
-    pinnedChannelIds: safeGetJsonStorage(
-      pinnedKey,
-      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_pinned_channels', []) : []
-    ),
-    savedMultiPresets: safeGetJsonStorage(
-      presetsKey,
-      profileId === PUBLIC_PROFILE_ID ? safeGetJsonStorage('vxn_multistream_presets', []) : []
-    )
-  };
-}
-
-/**
- * Opens the IndexedDB database used to mirror profile snapshots locally.
- */
-function openVaultIdb() {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB unavailable'));
-      return;
-    }
-    const req = indexedDB.open(IDB_DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
-        db.createObjectStore(IDB_STORE_NAME, { keyPath: 'profileId' });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
-  });
-}
-
-/**
- * Persists a profile snapshot into IndexedDB as a durable local mirror.
- */
-async function saveSnapshotToIdb(profileId, payload) {
-  try {
-    const db = await openVaultIdb();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
-      const store = tx.objectStore(IDB_STORE_NAME);
-      store.put({ profileId, payload, savedAt: Date.now() });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
-  } catch {
-    // Non-fatal fallback; localStorage & memory map remain active.
-  }
-}
-
-/**
- * Reads a profile snapshot from IndexedDB if available.
- */
-async function loadSnapshotFromIdb(profileId) {
-  try {
-    const db = await openVaultIdb();
-    const record = await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
-      const store = tx.objectStore(IDB_STORE_NAME);
-      const req = store.get(profileId);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
-    return record?.payload || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Safely reads URL search parameters without throwing in restricted environments.
- */
-function safeGetUrlSyncParam() {
-  try {
-    if (typeof window === 'undefined' || !window.location || !window.location.search) {
-      return '';
-    }
-    const params = new URLSearchParams(window.location.search);
-    return sanitizeSyncKey(params.get('sync') || params.get('profile') || '');
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Safely reads a #vxn= compact sync code from the URL hash if present.
- */
-function safeGetUrlHashSyncCode() {
-  try {
-    if (typeof window === 'undefined' || !window.location || !window.location.hash) {
-      return '';
-    }
-    const hash = window.location.hash.replace(/^#/, '');
-    if (!hash) return '';
-    const hashParams = new URLSearchParams(hash);
-    const code = hashParams.get('vxn');
-    if (code) return decodeURIComponent(code).trim();
-    if (hash.startsWith('vxn=')) {
-      return decodeURIComponent(hash.slice(4)).trim();
-    }
-    return '';
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Sanitizes sync keys / profile IDs so only URL-safe identifier characters remain.
- */
-function sanitizeSyncKey(raw) {
-  return String(raw || '')
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]/g, '');
-}
-
-/**
- * Strips any trailing hyphen/dash markers (e.g. " -", "-", " —") from scene titles.
- */
-function cleanTrailingHyphens(rawTitle) {
-  return String(rawTitle || '')
-    .replace(/[\s\u00A0]*[-–—]+[\s\u00A0]*$/g, '')
-    .trim();
-}
-
-/**
- * Checks whether the Cloudflare D1 Worker endpoint is configured.
- */
-function isD1Configured() {
-  const cleanUrl = String(D1_API_BASE_URL || '').trim();
-  return cleanUrl.startsWith('https://') && !cleanUrl.includes('REPLACE_WITH_');
-}
-
-/**
- * Builds standard JSON headers for Cloudflare D1 Worker requests.
- */
-function buildD1Headers() {
-  return {
-    'Content-Type': 'application/json',
-    Accept: 'application/json'
-  };
-}
-
-/**
- * Extracts a state snapshot object from a D1 Worker response payload.
- */
-function extractStateFromD1Response(data) {
-  if (!data || typeof data !== 'object') return null;
-  if (data.state && typeof data.state === 'object') return data.state;
-  if (data.data?.state && typeof data.data.state === 'object') return data.data.state;
-  if (Array.isArray(data.rows) && data.rows[0]?.state && typeof data.rows[0].state === 'object') {
-    return data.rows[0].state;
-  }
-  if (Array.isArray(data) && data[0]?.state && typeof data[0].state === 'object') {
-    return data[0].state;
-  }
-  if (Array.isArray(data.favorites) || Array.isArray(data.watchLater) || data.sceneRatings) {
-    return data;
-  }
-  return null;
-}
-
-/**
- * Parses power-user search tokens alongside free-text keywords.
- */
-function parsePowerSearchQuery(rawQuery) {
-  const tokens = String(rawQuery || '')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-
-  const parsed = {
-    includeStudios: [],
-    excludeStudios: [],
-    includePerformers: [],
-    excludePerformers: [],
-    ratingFilter: null,
-    unratedOnly: false,
-    ratedOnly: false,
-    soloOnly: false,
-    collabOnly: false,
-    freeTerms: []
-  };
-
-  for (const token of tokens) {
-    const lower = token.toLowerCase();
-
-    if (lower.startsWith('-studio:')) {
-      const val = lower.slice(8).trim();
-      if (val) parsed.excludeStudios.push(val);
-    } else if (lower.startsWith('studio:')) {
-      const val = lower.slice(7).trim();
-      if (val) parsed.includeStudios.push(val);
-    } else if (lower.startsWith('-performer:') || lower.startsWith('-cast:')) {
-      const val = lower.replace(/^-(performer|cast):/, '').replace(/_/g, ' ').trim();
-      if (val) parsed.excludePerformers.push(val);
-    } else if (lower.startsWith('performer:') || lower.startsWith('cast:')) {
-      const val = lower.replace(/^(performer|cast):/, '').replace(/_/g, ' ').trim();
-      if (val) parsed.includePerformers.push(val);
-    } else if (lower === 'unrated:true' || lower === 'unrated:1') {
-      parsed.unratedOnly = true;
-    } else if (lower === 'unrated:false' || lower === 'rated:true') {
-      parsed.ratedOnly = true;
-    } else if (lower === 'solo:true' || lower === 'solo:1') {
-      parsed.soloOnly = true;
-    } else if (lower === 'solo:false') {
-      parsed.collabOnly = true;
-    } else if (lower.startsWith('rating:')) {
-      const expr = lower.slice(7).trim();
-      const match = expr.match(/^(>=|<=|>|<|=)?(\d+(?:\.\d+)?)$/);
-      if (match) {
-        parsed.ratingFilter = {
-          op: match[1] || '=',
-          val: parseFloat(match[2])
-        };
-      } else {
-        parsed.freeTerms.push(lower);
-      }
-    } else {
-      parsed.freeTerms.push(lower);
-    }
-  }
-
-  return parsed;
-}
-
-/**
- * Evaluates a parsed power-search query against a scene item and its numeric rating.
- */
-function matchesPowerSearch(item, parsedQuery, ratingScore) {
-  if (parsedQuery.includeStudios.length > 0 && !parsedQuery.includeStudios.includes(item.studio)) {
-    return false;
-  }
-  if (parsedQuery.excludeStudios.includes(item.studio)) {
-    return false;
-  }
-
-  const lowerPerfs = item.performers.map((p) => p.toLowerCase());
-  for (const incPerf of parsedQuery.includePerformers) {
-    if (!lowerPerfs.some((p) => p.includes(incPerf))) return false;
-  }
-  for (const excPerf of parsedQuery.excludePerformers) {
-    if (lowerPerfs.some((p) => p.includes(excPerf))) return false;
-  }
-
-  if (parsedQuery.unratedOnly && ratingScore > 0) return false;
-  if (parsedQuery.ratedOnly && ratingScore <= 0) return false;
-  if (parsedQuery.soloOnly && item.performers.length !== 1) return false;
-  if (parsedQuery.collabOnly && item.performers.length <= 1) return false;
-
-  if (parsedQuery.ratingFilter) {
-    if (ratingScore <= 0) return false;
-    const { op, val } = parsedQuery.ratingFilter;
-    if (op === '>' && !(ratingScore > val)) return false;
-    if (op === '>=' && !(ratingScore >= val)) return false;
-    if (op === '<' && !(ratingScore < val)) return false;
-    if (op === '<=' && !(ratingScore <= val)) return false;
-    if (op === '=' && !(ratingScore === val)) return false;
-  }
-
-  if (parsedQuery.freeTerms.length > 0) {
-    const fullText = `${item.filename} ${item.link} ${item.galleryLink || ''}`.toLowerCase();
-    if (!parsedQuery.freeTerms.every((t) => fullText.includes(t))) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-/**
- * Decodes a VXN1: or VXN0: compact sync code back into a state object.
- */
-async function decodeCompactSyncCode(codeStr) {
-  const trimmed = String(codeStr || '').trim();
-  const isCompressed = trimmed.startsWith('VXN1:');
-  const isPlain = trimmed.startsWith('VXN0:');
-  if (!isCompressed && !isPlain) {
-    throw new Error('Invalid sync code format (expected VXN1: or VXN0:)');
-  }
-  const b64url = trimmed.slice(5).replace(/-/g, '+').replace(/_/g, '/');
-  const padded = b64url + '='.repeat((4 - (b64url.length % 4)) % 4);
-  const bin = atob(padded);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  if (isCompressed && typeof DecompressionStream !== 'undefined') {
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    writer.write(bytes);
-    writer.close();
-    const buf = await new Response(ds.readable).arrayBuffer();
-    return JSON.parse(new TextDecoder().decode(buf));
-  }
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
 
 const FALLBACK_EMBEDS = `
 <iframe src="https://thedaddy.li/cast/stream-503.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
@@ -538,7 +90,6 @@ const FALLBACK_EMBEDS = `
 <iframe src="https://thedaddy.li/cast/stream-505.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
 `;
 
-// Accent metadata per view and studio tab.
 const STUDIO_ACCENTS = {
   home: {
     heroText: 'Catalog & Discovery',
@@ -614,11 +165,349 @@ const STUDIO_ACCENTS = {
   }
 };
 
-const PAGE_BATCH_SIZE = 36;
+// ============================================================================
+// Storage & D1 Mirror Helpers
+// ============================================================================
 
-/**
- * Parses raw embed markup or URLs into structured live channel objects.
- */
+function sanitizeSyncKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function safeGetStorage(key, fallbackValue = null) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const val = window.localStorage.getItem(key);
+      if (val !== null) return val;
+    }
+  } catch {
+    // Ignore SecurityError in sandboxed contexts.
+  }
+  return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : fallbackValue;
+}
+
+function safeSetStorage(key, value) {
+  const stringVal = String(value);
+  memoryStorageFallback.set(key, stringVal);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, stringVal);
+    }
+  } catch {
+    // Ignore quota or SecurityError.
+  }
+}
+
+function safeGetJsonStorage(key, fallbackObj) {
+  const raw = safeGetStorage(key, null);
+  if (!raw) return fallbackObj;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallbackObj;
+  }
+}
+
+function getD1MirrorKey(profileId) {
+  const safeProfile = sanitizeSyncKey(profileId) || PUBLIC_PROFILE_ID;
+  return `vxn_d1_mirror__${safeProfile}`;
+}
+
+function createEmptyProfileState(darkMode = false) {
+  return {
+    v: 3,
+    backend: 'd1',
+    updatedAt: new Date().toISOString(),
+    darkMode,
+    favorites: [],
+    watchLater: [...DEFAULT_SEED_WATCH_LATER],
+    sceneRatings: {},
+    sceneReviews: {},
+    sceneRequests: [],
+    followedPerformers: [],
+    performerMeta: {},
+    submittedPerformerDescriptions: [],
+    deletedTombstones: {
+      favorites: {},
+      watchLater: {},
+      followedPerformers: {},
+      ratings: {}
+    },
+    customChannelNames: {},
+    pinnedChannelIds: [],
+    savedMultiPresets: []
+  };
+}
+
+function normalizeSnapshot(raw, fallbackDarkMode = false) {
+  const base = createEmptyProfileState(fallbackDarkMode);
+  if (!raw || typeof raw !== 'object') return base;
+
+  const normalizedReviews = {};
+  if (raw.sceneReviews && typeof raw.sceneReviews === 'object') {
+    Object.entries(raw.sceneReviews).forEach(([k, v]) => {
+      if (Array.isArray(v)) {
+        normalizedReviews[k] = v.map((s) => String(s).trim()).filter(Boolean);
+      } else if (typeof v === 'string' && v.trim()) {
+        normalizedReviews[k] = [v.trim()];
+      }
+    });
+  }
+
+  const tomb = raw.deletedTombstones && typeof raw.deletedTombstones === 'object'
+    ? raw.deletedTombstones
+    : {};
+
+  return {
+    v: 3,
+    backend: 'd1',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+    darkMode: typeof raw.darkMode === 'boolean' ? raw.darkMode : fallbackDarkMode,
+    favorites: Array.isArray(raw.favorites) ? raw.favorites.filter((x) => typeof x === 'string') : [],
+    watchLater: Array.isArray(raw.watchLater) ? raw.watchLater.filter((x) => typeof x === 'string') : [],
+    sceneRatings: raw.sceneRatings && typeof raw.sceneRatings === 'object' ? raw.sceneRatings : {},
+    sceneReviews: normalizedReviews,
+    sceneRequests: Array.isArray(raw.sceneRequests)
+      ? raw.sceneRequests.map((r) => ({ ...r, status: r.status || 'new' }))
+      : [],
+    followedPerformers: Array.isArray(raw.followedPerformers) ? raw.followedPerformers : [],
+    performerMeta: raw.performerMeta && typeof raw.performerMeta === 'object' ? raw.performerMeta : {},
+    submittedPerformerDescriptions: Array.isArray(raw.submittedPerformerDescriptions)
+      ? raw.submittedPerformerDescriptions
+      : [],
+    deletedTombstones: {
+      favorites: tomb.favorites && typeof tomb.favorites === 'object' ? tomb.favorites : {},
+      watchLater: tomb.watchLater && typeof tomb.watchLater === 'object' ? tomb.watchLater : {},
+      followedPerformers:
+        tomb.followedPerformers && typeof tomb.followedPerformers === 'object'
+          ? tomb.followedPerformers
+          : {},
+      ratings: tomb.ratings && typeof tomb.ratings === 'object' ? tomb.ratings : {}
+    },
+    customChannelNames:
+      raw.customChannelNames && typeof raw.customChannelNames === 'object'
+        ? raw.customChannelNames
+        : {},
+    pinnedChannelIds: Array.isArray(raw.pinnedChannelIds) ? raw.pinnedChannelIds : [],
+    savedMultiPresets: Array.isArray(raw.savedMultiPresets) ? raw.savedMultiPresets : []
+  };
+}
+
+function loadD1MirrorState(profileId, fallbackDarkMode = false) {
+  const mirrorKey = getD1MirrorKey(profileId);
+  const stored = safeGetJsonStorage(mirrorKey, null);
+  return normalizeSnapshot(stored, fallbackDarkMode);
+}
+
+function saveD1MirrorState(profileId, snapshot) {
+  const mirrorKey = getD1MirrorKey(profileId);
+  safeSetStorage(mirrorKey, JSON.stringify(snapshot));
+}
+
+function openVaultIdb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(IDB_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+        db.createObjectStore(IDB_STORE_NAME, { keyPath: 'profileId' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+  });
+}
+
+async function saveSnapshotToIdb(profileId, payload) {
+  try {
+    const db = await openVaultIdb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      store.put({ profileId, payload, savedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Non-fatal mirror error.
+  }
+}
+
+async function loadSnapshotFromIdb(profileId) {
+  try {
+    const db = await openVaultIdb();
+    const record = await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      const req = store.get(profileId);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return record?.payload || null;
+  } catch {
+    return null;
+  }
+}
+
+function safeGetUrlSyncParam() {
+  try {
+    if (typeof window === 'undefined' || !window.location || !window.location.search) {
+      return '';
+    }
+    const params = new URLSearchParams(window.location.search);
+    return sanitizeSyncKey(params.get('sync') || params.get('profile') || '');
+  } catch {
+    return '';
+  }
+}
+
+function isD1Configured() {
+  const cleanUrl = String(D1_API_BASE_URL || '').trim();
+  return cleanUrl.startsWith('https://') && !cleanUrl.includes('REPLACE_WITH_');
+}
+
+function buildD1Headers() {
+  return {
+    'Content-Type': 'application/json',
+    Accept: 'application/json'
+  };
+}
+
+function extractStateFromD1Response(data) {
+  if (!data || typeof data !== 'object') return null;
+  if (data.state && typeof data.state === 'object') return data.state;
+  if (data.data?.state && typeof data.data.state === 'object') return data.data.state;
+  if (Array.isArray(data.rows) && data.rows[0]?.state && typeof data.rows[0].state === 'object') {
+    return data.rows[0].state;
+  }
+  if (Array.isArray(data) && data[0]?.state && typeof data[0].state === 'object') {
+    return data[0].state;
+  }
+  if (Array.isArray(data.favorites) || Array.isArray(data.watchLater) || data.sceneRatings) {
+    return data;
+  }
+  return null;
+}
+
+// ============================================================================
+// Catalog, Search & Formatting Helpers
+// ============================================================================
+
+function cleanTrailingHyphens(rawTitle) {
+  return String(rawTitle || '')
+    .replace(/[\s\u00A0]*[-–—]+[\s\u00A0]*$/g, '')
+    .trim();
+}
+
+function parsePowerSearchQuery(rawQuery) {
+  const tokens = String(rawQuery || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const parsed = {
+    includeStudios: [],
+    excludeStudios: [],
+    includePerformers: [],
+    excludePerformers: [],
+    ratingFilter: null,
+    unratedOnly: false,
+    ratedOnly: false,
+    soloOnly: false,
+    collabOnly: false,
+    freeTerms: []
+  };
+
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+
+    if (lower.startsWith('-studio:')) {
+      const val = lower.slice(8).trim();
+      if (val) parsed.excludeStudios.push(val);
+    } else if (lower.startsWith('studio:')) {
+      const val = lower.slice(7).trim();
+      if (val) parsed.includeStudios.push(val);
+    } else if (lower.startsWith('-performer:') || lower.startsWith('-cast:')) {
+      const val = lower.replace(/^-(performer|cast):/, '').replace(/_/g, ' ').trim();
+      if (val) parsed.excludePerformers.push(val);
+    } else if (lower.startsWith('performer:') || lower.startsWith('cast:')) {
+      const val = lower.replace(/^(performer|cast):/, '').replace(/_/g, ' ').trim();
+      if (val) parsed.includePerformers.push(val);
+    } else if (lower === 'unrated:true' || lower === 'unrated:1') {
+      parsed.unratedOnly = true;
+    } else if (lower === 'unrated:false' || lower === 'rated:true') {
+      parsed.ratedOnly = true;
+    } else if (lower === 'solo:true' || lower === 'solo:1') {
+      parsed.soloOnly = true;
+    } else if (lower === 'solo:false') {
+      parsed.collabOnly = true;
+    } else if (lower.startsWith('rating:')) {
+      const expr = lower.slice(7).trim();
+      const match = expr.match(/^(>=|<=|>|<|=)?(\d+(?:\.\d+)?)$/);
+      if (match) {
+        parsed.ratingFilter = {
+          op: match[1] || '=',
+          val: parseFloat(match[2])
+        };
+      } else {
+        parsed.freeTerms.push(lower);
+      }
+    } else {
+      parsed.freeTerms.push(lower);
+    }
+  }
+
+  return parsed;
+}
+
+function matchesPowerSearch(item, parsedQuery, ratingScore) {
+  if (parsedQuery.includeStudios.length > 0 && !parsedQuery.includeStudios.includes(item.studio)) {
+    return false;
+  }
+  if (parsedQuery.excludeStudios.includes(item.studio)) {
+    return false;
+  }
+
+  const lowerPerfs = item.performers.map((p) => p.toLowerCase());
+  for (const incPerf of parsedQuery.includePerformers) {
+    if (!lowerPerfs.some((p) => p.includes(incPerf))) return false;
+  }
+  for (const excPerf of parsedQuery.excludePerformers) {
+    if (lowerPerfs.some((p) => p.includes(excPerf))) return false;
+  }
+
+  if (parsedQuery.unratedOnly && ratingScore > 0) return false;
+  if (parsedQuery.ratedOnly && ratingScore <= 0) return false;
+  if (parsedQuery.soloOnly && item.performers.length !== 1) return false;
+  if (parsedQuery.collabOnly && item.performers.length <= 1) return false;
+
+  if (parsedQuery.ratingFilter) {
+    if (ratingScore <= 0) return false;
+    const { op, val } = parsedQuery.ratingFilter;
+    if (op === '>' && !(ratingScore > val)) return false;
+    if (op === '>=' && !(ratingScore >= val)) return false;
+    if (op === '<' && !(ratingScore < val)) return false;
+    if (op === '<=' && !(ratingScore <= val)) return false;
+    if (op === '=' && !(ratingScore === val)) return false;
+  }
+
+  if (parsedQuery.freeTerms.length > 0) {
+    const fullText = `${item.filename} ${item.link} ${item.galleryLink || ''}`.toLowerCase();
+    if (!parsedQuery.freeTerms.every((t) => fullText.includes(t))) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function parseEmbedText(rawText) {
   const channels = [];
   const lines = String(rawText || '')
@@ -653,9 +542,6 @@ function parseEmbedText(rawText) {
   return channels;
 }
 
-/**
- * Derives a gallery URL from a scene link when available, or constructs a studio gallery fallback.
- */
 function buildGalleryUrl(item) {
   if (!item) return '#';
   const rawLink = String(item.link || '').trim();
@@ -670,9 +556,6 @@ function buildGalleryUrl(item) {
   return 'https://www.vixen.com/gallery';
 }
 
-/**
- * Parses the raw catalog text into scene records and a performer-to-scenes lookup map.
- */
 function parseCatalogText(rawText) {
   const lines = String(rawText || '')
     .split('\n')
@@ -692,7 +575,6 @@ function parseCatalogText(rawText) {
       if (urlMatches.length > 1) {
         galleryLink = urlMatches[1];
       }
-
       for (const u of urlMatches) {
         textPart = textPart.replace(u, '');
       }
@@ -724,10 +606,7 @@ function parseCatalogText(rawText) {
       if (cleanMiddle.includes(' - ')) {
         const segments = cleanMiddle.split(' - ');
         if (segments[0]) {
-          performers = segments[0]
-            .split(',')
-            .map((p) => p.trim())
-            .filter(Boolean);
+          performers = segments[0].split(',').map((p) => p.trim()).filter(Boolean);
         }
         if (segments.length > 1) {
           sceneTitle = segments.slice(1).join(' - ').trim();
@@ -735,10 +614,7 @@ function parseCatalogText(rawText) {
       } else if (cleanMiddle.includes(' — ')) {
         const segments = cleanMiddle.split(' — ');
         if (segments[0]) {
-          performers = segments[0]
-            .split(',')
-            .map((p) => p.trim())
-            .filter(Boolean);
+          performers = segments[0].split(',').map((p) => p.trim()).filter(Boolean);
         }
         if (segments.length > 1) {
           sceneTitle = segments.slice(1).join(' — ').trim();
@@ -747,10 +623,7 @@ function parseCatalogText(rawText) {
         const firstSpace = cleanMiddle.indexOf(' ');
         if (firstSpace !== -1) {
           const rawPerformers = cleanMiddle.substring(0, firstSpace);
-          performers = rawPerformers
-            .split(',')
-            .map((p) => p.trim())
-            .filter(Boolean);
+          performers = rawPerformers.split(',').map((p) => p.trim()).filter(Boolean);
           sceneTitle = cleanMiddle.substring(firstSpace + 1).trim();
         }
       }
@@ -781,9 +654,6 @@ function parseCatalogText(rawText) {
   return { items: parsedItems, performersMap: perfMap };
 }
 
-/**
- * Sorts a list of scene items according to the requested sort mode.
- */
 function sortItemsList(list, sortOrder, orderedLinks = null) {
   return [...list].sort((a, b) => {
     if (sortOrder === 'recent_added' && Array.isArray(orderedLinks)) {
@@ -796,25 +666,14 @@ function sortItemsList(list, sortOrder, orderedLinks = null) {
       const idxB = orderedLinks.indexOf(b.link);
       return (idxB === -1 ? -1 : idxB) - (idxA === -1 ? -1 : idxA);
     }
-    if (sortOrder === 'date_desc') {
-      return new Date(b.dateStr) - new Date(a.dateStr);
-    }
-    if (sortOrder === 'date_asc') {
-      return new Date(a.dateStr) - new Date(b.dateStr);
-    }
-    if (sortOrder === 'title_asc') {
-      return a.sceneTitle.localeCompare(b.sceneTitle);
-    }
-    if (sortOrder === 'title_desc') {
-      return b.sceneTitle.localeCompare(a.sceneTitle);
-    }
+    if (sortOrder === 'date_desc') return new Date(b.dateStr) - new Date(a.dateStr);
+    if (sortOrder === 'date_asc') return new Date(a.dateStr) - new Date(b.dateStr);
+    if (sortOrder === 'title_asc') return a.sceneTitle.localeCompare(b.sceneTitle);
+    if (sortOrder === 'title_desc') return b.sceneTitle.localeCompare(a.sceneTitle);
     return 0;
   });
 }
 
-/**
- * Returns up to `size` randomly selected items without mutating the source array.
- */
 function getRandomSubarray(arr, size) {
   if (!Array.isArray(arr) || arr.length === 0) return [];
   const targetSize = Math.min(size, arr.length);
@@ -830,16 +689,17 @@ function getRandomSubarray(arr, size) {
   return shuffled.slice(min);
 }
 
-/**
- * Main interactive catalog, live broadcast hub, ratings leaderboard, and studio explorer.
- */
+// ============================================================================
+// Main Application Component
+// ============================================================================
+
 function CinemaApp() {
   const [darkMode, setDarkMode] = useState(() => {
     const saved = safeGetStorage('vxn_dark_mode', null);
     return saved === null ? false : saved === 'true';
   });
 
-  // Active D1 profile ID defaults to PUBLIC_PROFILE_ID (or PRIVATE_PROFILE_ID when toggled).
+  // Active D1 profile ('public' or 'private').
   const [activeProfileId, setActiveProfileId] = useState(() => {
     const urlKey = safeGetUrlSyncParam();
     if (urlKey === PRIVATE_PROFILE_ID) return PRIVATE_PROFILE_ID;
@@ -849,18 +709,19 @@ function CinemaApp() {
   });
 
   const initialProfileState = useMemo(
-    () => loadProfileLocalState(activeProfileId, darkMode),
+    () => loadD1MirrorState(activeProfileId, darkMode),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
 
-  // Public profile removal lock state (unlocked only when passcode 300486 is entered).
   const [isPublicListsUnlocked, setIsPublicListsUnlocked] = useState(false);
   const [footerDotOpen, setFooterDotOpen] = useState(false);
   const [footerPasscodeInput, setFooterPasscodeInput] = useState('');
-
   const [copiedFlag, setCopiedFlag] = useState('');
 
+  // D1-backed bookmark & user state.
+  const [favorites, setFavorites] = useState(initialProfileState.favorites);
+  const [watchLater, setWatchLater] = useState(initialProfileState.watchLater);
   const [sceneRatings, setSceneRatings] = useState(initialProfileState.sceneRatings);
   const [sceneReviews, setSceneReviews] = useState(initialProfileState.sceneReviews);
   const [reviewDrafts, setReviewDrafts] = useState({});
@@ -872,9 +733,26 @@ function CinemaApp() {
   const [submittedPerformerDescriptions, setSubmittedPerformerDescriptions] = useState(
     initialProfileState.submittedPerformerDescriptions
   );
-  // Tombstones prevent intentional removals from resurrecting during D1/local merges.
   const [deletedTombstones, setDeletedTombstones] = useState(initialProfileState.deletedTombstones);
+  const [customChannelNames, setCustomChannelNames] = useState(initialProfileState.customChannelNames);
+  const [pinnedChannelIds, setPinnedChannelIds] = useState(initialProfileState.pinnedChannelIds);
+  const [savedMultiPresets, setSavedMultiPresets] = useState(initialProfileState.savedMultiPresets);
 
+  // Catalog & live broadcast state.
+  const [itemsData, setItemsData] = useState([]);
+  const [performersMap, setPerformersMap] = useState({});
+  const [liveChannels, setLiveChannels] = useState([]);
+  const [isLoadingData, setIsLoadingData] = useState(true);
+
+  // Navigation & filter state.
+  const [currentTab, setCurrentTab] = useState('home');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [selectedPerformerFilter, setSelectedPerformerFilter] = useState(null);
+  const [selectedPerformerStudioFilter, setSelectedPerformerStudioFilter] = useState('all');
+  const [selectedCoStarFilter, setSelectedCoStarFilter] = useState(null);
+  const [watchlistSort, setWatchlistSort] = useState('recent_added');
+  const [watchLaterSort, setWatchLaterSort] = useState('recent_added');
+  const [studioDicePicks, setStudioDicePicks] = useState({});
   const [recapViewOpen, setRecapViewOpen] = useState(false);
   const [recapSelectedAttributes, setRecapSelectedAttributes] = useState([
     'favourites',
@@ -887,25 +765,6 @@ function CinemaApp() {
   const [listStudioFilter, setListStudioFilter] = useState('all');
   const [leaderboardTab, setLeaderboardTab] = useState('scenes');
   const [leaderboardSort, setLeaderboardSort] = useState('score_desc');
-
-  const [itemsData, setItemsData] = useState([]);
-  const [performersMap, setPerformersMap] = useState({});
-  const [liveChannels, setLiveChannels] = useState([]);
-  const [isLoadingData, setIsLoadingData] = useState(true);
-
-  const [currentTab, setCurrentTab] = useState('home');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [selectedPerformerFilter, setSelectedPerformerFilter] = useState(null);
-  const [selectedPerformerStudioFilter, setSelectedPerformerStudioFilter] = useState('all');
-  const [selectedCoStarFilter, setSelectedCoStarFilter] = useState(null);
-
-  const [favorites, setFavorites] = useState(initialProfileState.favorites);
-  const [watchlistSort, setWatchlistSort] = useState('recent_added');
-
-  const [watchLater, setWatchLater] = useState(initialProfileState.watchLater);
-  const [watchLaterSort, setWatchLaterSort] = useState('recent_added');
-
-  const [studioDicePicks, setStudioDicePicks] = useState({});
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -921,7 +780,6 @@ function CinemaApp() {
 
   const [homeVisibleCount, setHomeVisibleCount] = useState(PAGE_BATCH_SIZE);
   const [studioVisibleCount, setStudioVisibleCount] = useState(PAGE_BATCH_SIZE);
-
   const [studioSearchQuery, setStudioSearchQuery] = useState('');
   const [studioYearFilter, setStudioYearFilter] = useState('all');
   const [studioMonthFilter, setStudioMonthFilter] = useState('all');
@@ -931,6 +789,7 @@ function CinemaApp() {
   const [perfTierFilter, setPerfTierFilter] = useState('all');
   const [liveSearchQuery, setLiveSearchQuery] = useState('');
 
+  // Live player state.
   const [currentLiveChannelIndex, setCurrentLiveChannelIndex] = useState(0);
   const [isTheaterMode, setIsTheaterMode] = useState(false);
   const [isMultiStreamMode, setIsMultiStreamMode] = useState(false);
@@ -938,16 +797,12 @@ function CinemaApp() {
   const [multiStreamSlots, setMultiStreamSlots] = useState({});
   const [slotReloadTokens, setSlotReloadTokens] = useState({});
   const [soloSlotIndex, setSoloSlotIndex] = useState(null);
-
-  const [customChannelNames, setCustomChannelNames] = useState(initialProfileState.customChannelNames);
-  const [pinnedChannelIds, setPinnedChannelIds] = useState(initialProfileState.pinnedChannelIds);
-  const [savedMultiPresets, setSavedMultiPresets] = useState(initialProfileState.savedMultiPresets);
   const [editingChannelId, setEditingChannelId] = useState(null);
   const [editingChannelDraft, setEditingChannelDraft] = useState('');
 
+  // Modals, toast & scroll state.
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [luckySeed, setLuckySeed] = useState(0);
-
   const [toastMessage, setToastMessage] = useState(null);
   const [showScrollTopBtn, setShowScrollTopBtn] = useState(false);
 
@@ -965,7 +820,6 @@ function CinemaApp() {
   const canAccessBookmarkLists = isPrivateMode || isPublicListsUnlocked;
   const isPrivateTokenActive = activeProfileId === PRIVATE_PROFILE_ID;
 
-  // Inject editorial fonts once for display headings.
   useEffect(() => {
     if (typeof document === 'undefined') return;
     if (!document.getElementById('vxn-display-fonts')) {
@@ -983,9 +837,7 @@ function CinemaApp() {
   }, []);
 
   useEffect(() => {
-    const handleScroll = () => {
-      setShowScrollTopBtn(window.scrollY > 520);
-    };
+    const handleScroll = () => setShowScrollTopBtn(window.scrollY > 520);
     window.addEventListener('scroll', handleScroll, { passive: true });
     handleScroll();
     return () => window.removeEventListener('scroll', handleScroll);
@@ -998,9 +850,7 @@ function CinemaApp() {
         !topBarSearchContainerRef.current.contains(e.target)
       ) {
         setQuickSearchOpen(false);
-        if (!quickSearchQuery.trim()) {
-          setQuickSearchExpanded(false);
-        }
+        if (!quickSearchQuery.trim()) setQuickSearchExpanded(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
@@ -1015,7 +865,7 @@ function CinemaApp() {
 
   const buildCurrentSyncPayload = useCallback(
     () => ({
-      v: 2,
+      v: 3,
       backend: 'd1',
       updatedAt: new Date().toISOString(),
       darkMode,
@@ -1049,108 +899,47 @@ function CinemaApp() {
     ]
   );
 
-  // Profile-scoped localStorage + IndexedDB mirror so public and private bookmarks stay isolated.
+  // Persist local D1 mirror (cache) + IndexedDB whenever state changes.
   useEffect(() => {
     safeSetStorage('vxn_dark_mode', String(darkMode));
     safeSetStorage('vxn_d1_mode', isPrivateMode ? 'private' : 'public');
-
     if (!activeProfileId) return;
 
-    safeSetStorage(getProfileStorageKey(activeProfileId, 'vxn_scene_ratings'), JSON.stringify(sceneRatings));
-    safeSetStorage(getProfileStorageKey(activeProfileId, 'vxn_scene_reviews'), JSON.stringify(sceneReviews));
-    safeSetStorage(getProfileStorageKey(activeProfileId, 'vxn_scene_requests'), JSON.stringify(sceneRequests));
-    safeSetStorage(
-      getProfileStorageKey(activeProfileId, 'vxn_followed_performers'),
-      JSON.stringify(followedPerformers)
-    );
-    safeSetStorage(getProfileStorageKey(activeProfileId, 'vxn_performer_meta'), JSON.stringify(performerMeta));
-    safeSetStorage(
-      getProfileStorageKey(activeProfileId, 'vxn_submitted_performer_descriptions'),
-      JSON.stringify(submittedPerformerDescriptions)
-    );
-    safeSetStorage(
-      getProfileStorageKey(activeProfileId, 'vxn_deleted_tombstones'),
-      JSON.stringify(deletedTombstones)
-    );
-    safeSetStorage(getProfileStorageKey(activeProfileId, 'vxn_favorites'), JSON.stringify(favorites));
-    safeSetStorage(getProfileStorageKey(activeProfileId, 'vxn_watch_later'), JSON.stringify(watchLater));
-    safeSetStorage(
-      getProfileStorageKey(activeProfileId, 'vxn_channel_names'),
-      JSON.stringify(customChannelNames)
-    );
-    safeSetStorage(
-      getProfileStorageKey(activeProfileId, 'vxn_pinned_channels'),
-      JSON.stringify(pinnedChannelIds)
-    );
-    safeSetStorage(
-      getProfileStorageKey(activeProfileId, 'vxn_multistream_presets'),
-      JSON.stringify(savedMultiPresets)
-    );
-
-    saveSnapshotToIdb(activeProfileId, buildCurrentSyncPayload());
-  }, [
-    activeProfileId,
-    isPrivateMode,
-    darkMode,
-    sceneRatings,
-    sceneReviews,
-    sceneRequests,
-    followedPerformers,
-    performerMeta,
-    submittedPerformerDescriptions,
-    deletedTombstones,
-    favorites,
-    watchLater,
-    customChannelNames,
-    pinnedChannelIds,
-    savedMultiPresets,
-    buildCurrentSyncPayload
-  ]);
+    const snapshot = buildCurrentSyncPayload();
+    saveD1MirrorState(activeProfileId, snapshot);
+    saveSnapshotToIdb(activeProfileId, snapshot);
+  }, [activeProfileId, isPrivateMode, darkMode, buildCurrentSyncPayload]);
 
   const mergeSnapshotsNonDestructively = useCallback((remote, local) => {
-    const r = remote && typeof remote === 'object' ? remote : {};
-    const l = local && typeof local === 'object' ? local : {};
-
-    const rTomb = r.deletedTombstones && typeof r.deletedTombstones === 'object' ? r.deletedTombstones : {};
-    const lTomb = l.deletedTombstones && typeof l.deletedTombstones === 'object' ? l.deletedTombstones : {};
-
-    const mergeTombMap = (key) => ({
-      ...(rTomb[key] || {}),
-      ...(lTomb[key] || {})
-    });
+    const r = normalizeSnapshot(remote);
+    const l = normalizeSnapshot(local);
 
     const tombstones = {
-      favorites: mergeTombMap('favorites'),
-      watchLater: mergeTombMap('watchLater'),
-      followedPerformers: mergeTombMap('followedPerformers'),
-      ratings: mergeTombMap('ratings')
+      favorites: { ...r.deletedTombstones.favorites, ...l.deletedTombstones.favorites },
+      watchLater: { ...r.deletedTombstones.watchLater, ...l.deletedTombstones.watchLater },
+      followedPerformers: {
+        ...r.deletedTombstones.followedPerformers,
+        ...l.deletedTombstones.followedPerformers
+      },
+      ratings: { ...r.deletedTombstones.ratings, ...l.deletedTombstones.ratings }
     };
 
-    const unionWithTombstones = (arrA, arrB, tombMap) => {
-      const a = Array.isArray(arrA) ? arrA : [];
-      const b = Array.isArray(arrB) ? arrB : [];
-      return Array.from(new Set([...b, ...a])).filter((id) => !tombMap[id]);
-    };
+    const unionWithTombstones = (arrA, arrB, tombMap) =>
+      Array.from(new Set([...arrB, ...arrA])).filter((id) => !tombMap[id]);
 
-    const mergedRatings = { ...(r.sceneRatings || {}), ...(l.sceneRatings || {}) };
+    const mergedRatings = { ...r.sceneRatings, ...l.sceneRatings };
     Object.keys(tombstones.ratings).forEach((k) => {
-      if (!l.sceneRatings?.[k] && !r.sceneRatings?.[k]) {
-        delete mergedRatings[k];
-      }
+      if (!l.sceneRatings[k] && !r.sceneRatings[k]) delete mergedRatings[k];
     });
 
-    const mergedReviews = { ...(r.sceneReviews || {}) };
-    Object.entries(l.sceneReviews || {}).forEach(([k, val]) => {
-      const remoteList = Array.isArray(mergedReviews[k]) ? mergedReviews[k] : [];
-      const localList = Array.isArray(val) ? val : val ? [String(val)] : [];
-      const combined = Array.from(
-        new Set([...remoteList, ...localList].map((s) => String(s).trim()).filter(Boolean))
-      );
+    const mergedReviews = { ...r.sceneReviews };
+    Object.entries(l.sceneReviews).forEach(([k, val]) => {
+      const combined = Array.from(new Set([...(mergedReviews[k] || []), ...val]));
       if (combined.length > 0) mergedReviews[k] = combined;
     });
 
-    const mergedPerformerMeta = { ...(r.performerMeta || {}) };
-    Object.entries(l.performerMeta || {}).forEach(([perf, meta]) => {
+    const mergedPerformerMeta = { ...r.performerMeta };
+    Object.entries(l.performerMeta).forEach(([perf, meta]) => {
       const prev = mergedPerformerMeta[perf] || { rank: '', description: '' };
       mergedPerformerMeta[perf] = {
         rank: meta?.rank || prev.rank || '',
@@ -1162,22 +951,20 @@ function CinemaApp() {
     });
 
     const reqMap = new Map();
-    [...(r.sceneRequests || []), ...(l.sceneRequests || [])].forEach((req) => {
+    [...r.sceneRequests, ...l.sceneRequests].forEach((req) => {
       if (req?.id) reqMap.set(req.id, { ...reqMap.get(req.id), ...req });
     });
 
     const subMap = new Map();
-    [...(r.submittedPerformerDescriptions || []), ...(l.submittedPerformerDescriptions || [])].forEach(
-      (s) => {
-        if (s?.id) subMap.set(s.id, s);
-      }
-    );
+    [...r.submittedPerformerDescriptions, ...l.submittedPerformerDescriptions].forEach((s) => {
+      if (s?.id) subMap.set(s.id, s);
+    });
 
     return {
-      v: 2,
+      v: 3,
       backend: 'd1',
       updatedAt: new Date().toISOString(),
-      darkMode: typeof l.darkMode === 'boolean' ? l.darkMode : Boolean(r.darkMode),
+      darkMode: typeof l.darkMode === 'boolean' ? l.darkMode : r.darkMode,
       favorites: unionWithTombstones(r.favorites, l.favorites, tombstones.favorites),
       watchLater: unionWithTombstones(r.watchLater, l.watchLater, tombstones.watchLater),
       followedPerformers: unionWithTombstones(
@@ -1191,107 +978,48 @@ function CinemaApp() {
       performerMeta: mergedPerformerMeta,
       submittedPerformerDescriptions: Array.from(subMap.values()),
       deletedTombstones: tombstones,
-      customChannelNames: { ...(r.customChannelNames || {}), ...(l.customChannelNames || {}) },
-      pinnedChannelIds: Array.from(
-        new Set([...(r.pinnedChannelIds || []), ...(l.pinnedChannelIds || [])])
-      ),
+      customChannelNames: { ...r.customChannelNames, ...l.customChannelNames },
+      pinnedChannelIds: Array.from(new Set([...r.pinnedChannelIds, ...l.pinnedChannelIds])),
       savedMultiPresets:
-        Array.isArray(l.savedMultiPresets) && l.savedMultiPresets.length > 0
-          ? l.savedMultiPresets
-          : Array.isArray(r.savedMultiPresets)
-          ? r.savedMultiPresets
-          : []
+        l.savedMultiPresets.length > 0 ? l.savedMultiPresets : r.savedMultiPresets
     };
   }, []);
 
   const applyParsedSyncState = useCallback((parsed) => {
-    if (!parsed || typeof parsed !== 'object') return false;
-    setFavorites(Array.isArray(parsed.favorites) ? parsed.favorites : []);
-    setWatchLater(Array.isArray(parsed.watchLater) ? parsed.watchLater : []);
-    setSceneRatings(
-      parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {}
-    );
-
-    if (parsed.sceneReviews && typeof parsed.sceneReviews === 'object') {
-      const normalizedReviews = {};
-      Object.entries(parsed.sceneReviews).forEach(([k, v]) => {
-        if (Array.isArray(v)) {
-          normalizedReviews[k] = v.map((s) => String(s).trim()).filter(Boolean);
-        } else if (typeof v === 'string' && v.trim()) {
-          normalizedReviews[k] = [v.trim()];
-        }
-      });
-      setSceneReviews(normalizedReviews);
-    } else {
-      setSceneReviews({});
-    }
-
-    setSceneRequests(
-      Array.isArray(parsed.sceneRequests)
-        ? parsed.sceneRequests.map((r) => ({ ...r, status: r.status || 'new' }))
-        : []
-    );
-    setFollowedPerformers(
-      Array.isArray(parsed.followedPerformers) ? parsed.followedPerformers : []
-    );
-    setPerformerMeta(
-      parsed.performerMeta && typeof parsed.performerMeta === 'object' ? parsed.performerMeta : {}
-    );
-    setSubmittedPerformerDescriptions(
-      Array.isArray(parsed.submittedPerformerDescriptions)
-        ? parsed.submittedPerformerDescriptions
-        : []
-    );
-
-    if (parsed.deletedTombstones && typeof parsed.deletedTombstones === 'object') {
-      setDeletedTombstones({
-        favorites: parsed.deletedTombstones.favorites || {},
-        watchLater: parsed.deletedTombstones.watchLater || {},
-        followedPerformers: parsed.deletedTombstones.followedPerformers || {},
-        ratings: parsed.deletedTombstones.ratings || {}
-      });
-    } else {
-      setDeletedTombstones({ favorites: {}, watchLater: {}, followedPerformers: {}, ratings: {} });
-    }
-
-    if (typeof parsed.darkMode === 'boolean') setDarkMode(parsed.darkMode);
-    setCustomChannelNames(
-      parsed.customChannelNames && typeof parsed.customChannelNames === 'object'
-        ? parsed.customChannelNames
-        : {}
-    );
-    setPinnedChannelIds(Array.isArray(parsed.pinnedChannelIds) ? parsed.pinnedChannelIds : []);
-    setSavedMultiPresets(Array.isArray(parsed.savedMultiPresets) ? parsed.savedMultiPresets : []);
+    const clean = normalizeSnapshot(parsed);
+    setFavorites(clean.favorites);
+    setWatchLater(clean.watchLater);
+    setSceneRatings(clean.sceneRatings);
+    setSceneReviews(clean.sceneReviews);
+    setSceneRequests(clean.sceneRequests);
+    setFollowedPerformers(clean.followedPerformers);
+    setPerformerMeta(clean.performerMeta);
+    setSubmittedPerformerDescriptions(clean.submittedPerformerDescriptions);
+    setDeletedTombstones(clean.deletedTombstones);
+    setDarkMode(clean.darkMode);
+    setCustomChannelNames(clean.customChannelNames);
+    setPinnedChannelIds(clean.pinnedChannelIds);
+    setSavedMultiPresets(clean.savedMultiPresets);
 
     lastPushedSnapshotRef.current = JSON.stringify({
-      darkMode: Boolean(parsed.darkMode),
-      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
-      watchLater: Array.isArray(parsed.watchLater) ? parsed.watchLater : [],
-      sceneRatings:
-        parsed.sceneRatings && typeof parsed.sceneRatings === 'object' ? parsed.sceneRatings : {},
-      sceneReviews:
-        parsed.sceneReviews && typeof parsed.sceneReviews === 'object' ? parsed.sceneReviews : {},
-      sceneRequests: Array.isArray(parsed.sceneRequests) ? parsed.sceneRequests : [],
-      followedPerformers: Array.isArray(parsed.followedPerformers) ? parsed.followedPerformers : [],
-      performerMeta:
-        parsed.performerMeta && typeof parsed.performerMeta === 'object' ? parsed.performerMeta : {},
-      submittedPerformerDescriptions: Array.isArray(parsed.submittedPerformerDescriptions)
-        ? parsed.submittedPerformerDescriptions
-        : [],
-      customChannelNames:
-        parsed.customChannelNames && typeof parsed.customChannelNames === 'object'
-          ? parsed.customChannelNames
-          : {},
-      pinnedChannelIds: Array.isArray(parsed.pinnedChannelIds) ? parsed.pinnedChannelIds : [],
-      savedMultiPresets: Array.isArray(parsed.savedMultiPresets) ? parsed.savedMultiPresets : []
+      darkMode: clean.darkMode,
+      favorites: clean.favorites,
+      watchLater: clean.watchLater,
+      sceneRatings: clean.sceneRatings,
+      sceneReviews: clean.sceneReviews,
+      sceneRequests: clean.sceneRequests,
+      followedPerformers: clean.followedPerformers,
+      performerMeta: clean.performerMeta,
+      submittedPerformerDescriptions: clean.submittedPerformerDescriptions,
+      customChannelNames: clean.customChannelNames,
+      pinnedChannelIds: clean.pinnedChannelIds,
+      savedMultiPresets: clean.savedMultiPresets
     });
     return true;
   }, []);
 
-  /**
-   * Writes bookmarks and app state to the Cloudflare D1 Worker for the active profile.
-   */
-  const pushStateToCloud = useCallback(
+  // D1 Write (sole bookmarking write path).
+  const pushStateToD1 = useCallback(
     async (overridePayload, isManual = false, explicitProfileId) => {
       const targetProfileId =
         sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
@@ -1311,13 +1039,8 @@ function CinemaApp() {
         savedMultiPresets: payload.savedMultiPresets
       });
 
-      if (!isManual && comparable === lastPushedSnapshotRef.current) {
-        return true;
-      }
-
-      if (!isD1Configured()) {
-        return false;
-      }
+      if (!isManual && comparable === lastPushedSnapshotRef.current) return true;
+      if (!isD1Configured()) return false;
 
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timeoutId = controller
@@ -1339,10 +1062,7 @@ function CinemaApp() {
           signal: controller ? controller.signal : undefined
         });
 
-        if (!res.ok) {
-          throw new Error(`D1 write failed (${res.status})`);
-        }
-
+        if (!res.ok) throw new Error(`D1 write failed (${res.status})`);
         lastPushedSnapshotRef.current = comparable;
         return true;
       } catch {
@@ -1354,16 +1074,14 @@ function CinemaApp() {
     [activeProfileId, buildCurrentSyncPayload]
   );
 
-  /**
-   * Reads bookmarks and app state strictly for `explicitProfileId` from Cloudflare D1 + IndexedDB/localStorage.
-   */
-  const pullStateFromCloud = useCallback(
+  // D1 Read (sole bookmarking read path, with local D1 mirror fallback).
+  const pullStateFromD1 = useCallback(
     async (explicitProfileId) => {
       const targetProfileId =
         sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
       const idbSnapshot = await loadSnapshotFromIdb(targetProfileId);
       const localProfileSnapshot =
-        idbSnapshot || loadProfileLocalState(targetProfileId, darkMode);
+        idbSnapshot || loadD1MirrorState(targetProfileId, darkMode);
 
       if (!isD1Configured()) {
         applyParsedSyncState(localProfileSnapshot);
@@ -1387,16 +1105,14 @@ function CinemaApp() {
           signal: controller ? controller.signal : undefined
         });
 
-        if (!res.ok) {
-          throw new Error(`D1 read failed (${res.status})`);
-        }
-
+        if (!res.ok) throw new Error(`D1 read failed (${res.status})`);
         const data = await res.json();
         const savedState = extractStateFromD1Response(data);
 
         if (savedState && typeof savedState === 'object') {
           const merged = mergeSnapshotsNonDestructively(savedState, localProfileSnapshot);
           applyParsedSyncState(merged);
+          saveD1MirrorState(targetProfileId, merged);
           await saveSnapshotToIdb(targetProfileId, merged);
         } else {
           applyParsedSyncState(localProfileSnapshot);
@@ -1413,8 +1129,7 @@ function CinemaApp() {
     [activeProfileId, applyParsedSyncState, darkMode, mergeSnapshotsNonDestructively]
   );
 
-  // Switches strictly between PUBLIC_PROFILE_ID and PRIVATE_PROFILE_ID via the combined footer control.
-  const toggleSyncToken = useCallback(() => {
+  const toggleSyncProfile = useCallback(() => {
     const nextProfileId =
       activeProfileId === PRIVATE_PROFILE_ID ? PUBLIC_PROFILE_ID : PRIVATE_PROFILE_ID;
     hydratedProfileRef.current = '';
@@ -1424,17 +1139,14 @@ function CinemaApp() {
     setFooterDotOpen(false);
     setFooterPasscodeInput('');
 
-    // Immediately swap UI to that profile's own local snapshot so you never see the other profile's bookmarks.
-    const immediateLocal = loadProfileLocalState(nextProfileId, darkMode);
+    const immediateLocal = loadD1MirrorState(nextProfileId, darkMode);
     applyParsedSyncState(immediateLocal);
-
-    // Then hydrate/merge strictly against that profile's D1 record.
-    pullStateFromCloud(nextProfileId);
+    pullStateFromD1(nextProfileId);
 
     showToast(
-      nextProfileId === PRIVATE_PROFILE_ID ? 'Private Bookmarks' : 'Public Bookmarks'
+      nextProfileId === PRIVATE_PROFILE_ID ? 'Private D1 Vault' : 'Public D1 Bookmarks'
     );
-  }, [activeProfileId, applyParsedSyncState, darkMode, pullStateFromCloud, showToast]);
+  }, [activeProfileId, applyParsedSyncState, darkMode, pullStateFromD1, showToast]);
 
   const handleFooterPasscodeChange = useCallback(
     (rawVal) => {
@@ -1449,40 +1161,16 @@ function CinemaApp() {
     [showToast]
   );
 
-  // Initial non-blocking hydration: supports #vxn= hash snapshots on load and pulls from D1.
   useEffect(() => {
     if (initialMountHandledRef.current) return;
     initialMountHandledRef.current = true;
+    pullStateFromD1(activeProfileId);
+  }, [activeProfileId, pullStateFromD1]);
 
-    let cancelled = false;
-    (async () => {
-      const hashCode = safeGetUrlHashSyncCode();
-      if (hashCode && (hashCode.startsWith('VXN1:') || hashCode.startsWith('VXN0:'))) {
-        try {
-          const decoded = await decodeCompactSyncCode(hashCode);
-          if (!cancelled && applyParsedSyncState(decoded)) {
-            hydratedProfileRef.current = activeProfileId;
-            return;
-          }
-        } catch {
-          // Fall through to D1 + IndexedDB hydration.
-        }
-      }
-      if (!cancelled) {
-        await pullStateFromCloud(activeProfileId);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProfileId, applyParsedSyncState, pullStateFromCloud]);
-
-  // Debounced auto-push guarded by hydratedProfileRef so switching profiles never clobbers.
   useEffect(() => {
     if (!activeProfileId || hydratedProfileRef.current !== activeProfileId) return;
     const timer = setTimeout(() => {
-      pushStateToCloud(undefined, false, activeProfileId);
+      pushStateToD1(undefined, false, activeProfileId);
     }, 800);
     return () => clearTimeout(timer);
   }, [
@@ -1500,10 +1188,9 @@ function CinemaApp() {
     customChannelNames,
     pinnedChannelIds,
     savedMultiPresets,
-    pushStateToCloud
+    pushStateToD1
   ]);
 
-  // Best-effort flush on tab hide / unload using fetch(..., { keepalive: true }).
   useEffect(() => {
     const flushOnExit = () => {
       if (!activeProfileId || !isD1Configured()) return;
@@ -1538,7 +1225,7 @@ function CinemaApp() {
     (text, labelKey, successMsg) => {
       if (!text) return;
       try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
           navigator.clipboard
             .writeText(text)
             .then(() => {
@@ -1571,7 +1258,7 @@ function CinemaApp() {
     [showToast]
   );
 
-  // Load catalog and live streams non-blockingly.
+  // Load catalog and live streams.
   useEffect(() => {
     let cancelled = false;
     setIsLoadingData(false);
@@ -1588,7 +1275,7 @@ function CinemaApp() {
           }
         }
       } catch {
-        // Fallback to empty catalog on network failure.
+        // Keep empty fallback on network failure.
       }
 
       try {
@@ -1614,6 +1301,10 @@ function CinemaApp() {
       cancelled = true;
     };
   }, []);
+
+  // ============================================================================
+  // Bookmark & Mutation Handlers (D1-backed)
+  // ============================================================================
 
   const switchTab = useCallback((tabId) => {
     setCurrentTab(tabId);
@@ -1734,15 +1425,9 @@ function CinemaApp() {
       if (!cleanPhrase) return;
       setSceneReviews((prev) => {
         const existing = Array.isArray(prev[ratingKey]) ? prev[ratingKey] : [];
-        return {
-          ...prev,
-          [ratingKey]: [...existing, cleanPhrase]
-        };
+        return { ...prev, [ratingKey]: [...existing, cleanPhrase] };
       });
-      setReviewDrafts((prev) => ({
-        ...prev,
-        [ratingKey]: ''
-      }));
+      setReviewDrafts((prev) => ({ ...prev, [ratingKey]: '' }));
       showToast('Added review note');
     },
     [showToast]
@@ -1759,11 +1444,8 @@ function CinemaApp() {
         const existing = Array.isArray(prev[ratingKey]) ? prev[ratingKey] : [];
         const updated = existing.filter((_, idx) => idx !== indexToRemove);
         const next = { ...prev };
-        if (updated.length > 0) {
-          next[ratingKey] = updated;
-        } else {
-          delete next[ratingKey];
-        }
+        if (updated.length > 0) next[ratingKey] = updated;
+        else delete next[ratingKey];
         return next;
       });
       showToast('Removed review note');
@@ -1787,10 +1469,6 @@ function CinemaApp() {
       const nextRequests = [newRequest, ...sceneRequests];
       setSceneRequests(nextRequests);
       setSceneRequestDraft('');
-      safeSetStorage(
-        getProfileStorageKey(activeProfileId, 'vxn_scene_requests'),
-        JSON.stringify(nextRequests)
-      );
 
       if (isD1Configured()) {
         try {
@@ -1814,7 +1492,7 @@ function CinemaApp() {
             : [];
           const mergedPrivatePayload = {
             ...existingPrivateState,
-            v: 2,
+            v: 3,
             backend: 'd1',
             updatedAt: new Date().toISOString(),
             sceneRequests: [newRequest, ...existingPrivateRequests]
@@ -1829,12 +1507,12 @@ function CinemaApp() {
             })
           });
         } catch {
-          // Local state retains the submission if network is offline.
+          // Local D1 mirror retains the submission if offline.
         }
       }
-      showToast('Scene request sent privately!');
+      showToast('Scene request sent privately to D1!');
     },
-    [activeProfileId, sceneRequests, showToast]
+    [sceneRequests, showToast]
   );
 
   const updateSceneRequestStatus = useCallback(
@@ -1885,28 +1563,20 @@ function CinemaApp() {
       setPerformerMeta((prev) => {
         const current = prev[perfName] || { rank: '', description: '' };
         const nextRank = current.rank === rankValue ? '' : rankValue;
-        showToast(
-          nextRank ? `Set ${perfName} tier to ${nextRank}` : `Cleared ${perfName} tier rank`
-        );
-        return {
-          ...prev,
-          [perfName]: { ...current, rank: nextRank }
-        };
+        showToast(nextRank ? `Set ${perfName} tier to ${nextRank}` : `Cleared ${perfName} tier rank`);
+        return { ...prev, [perfName]: { ...current, rank: nextRank } };
       });
     },
     [showToast]
   );
 
   const setPerformerDescription = useCallback(
-    async (perfName, desc) => {
+    (perfName, desc) => {
       if (!perfName) return;
       const cleanDesc = String(desc || '');
       setPerformerMeta((prev) => {
         const current = prev[perfName] || { rank: '', description: '' };
-        return {
-          ...prev,
-          [perfName]: { ...current, description: cleanDesc }
-        };
+        return { ...prev, [perfName]: { ...current, description: cleanDesc } };
       });
 
       const trimmed = cleanDesc.trim();
@@ -1917,7 +1587,6 @@ function CinemaApp() {
           description: trimmed,
           submittedAt: new Date().toISOString()
         };
-
         setSubmittedPerformerDescriptions((prev) => {
           const filtered = prev.filter(
             (item) => !(item.performer === perfName && item.description === trimmed)
@@ -2041,11 +1710,9 @@ function CinemaApp() {
     setHomeVisibleCount(PAGE_BATCH_SIZE);
   }, []);
 
+  // Live player helpers.
   const getChannelDisplayName = useCallback(
-    (ch) => {
-      if (!ch) return 'Live Stream';
-      return customChannelNames[ch.id] || ch.defaultName;
-    },
+    (ch) => (ch ? customChannelNames[ch.id] || ch.defaultName : 'Live Stream'),
     [customChannelNames]
   );
 
@@ -2054,11 +1721,8 @@ function CinemaApp() {
       const trimmed = editingChannelDraft.trim();
       setCustomChannelNames((prev) => {
         const next = { ...prev };
-        if (trimmed) {
-          next[channelId] = trimmed;
-        } else {
-          delete next[channelId];
-        }
+        if (trimmed) next[channelId] = trimmed;
+        else delete next[channelId];
         return next;
       });
       setEditingChannelId(null);
@@ -2076,11 +1740,8 @@ function CinemaApp() {
   const assignStreamToSlot = useCallback((slotIdx, rawVal) => {
     setMultiStreamSlots((prev) => {
       const next = { ...prev };
-      if (rawVal === '') {
-        delete next[slotIdx];
-      } else {
-        next[slotIdx] = Number(rawVal);
-      }
+      if (rawVal === '') delete next[slotIdx];
+      else next[slotIdx] = Number(rawVal);
       return next;
     });
   }, []);
@@ -2129,10 +1790,7 @@ function CinemaApp() {
   }, []);
 
   const reloadMultiStreamSlot = useCallback((slotKey) => {
-    setSlotReloadTokens((prev) => ({
-      ...prev,
-      [slotKey]: (prev[slotKey] || 0) + 1
-    }));
+    setSlotReloadTokens((prev) => ({ ...prev, [slotKey]: (prev[slotKey] || 0) + 1 }));
   }, []);
 
   const promoteSlotToSinglePlayer = useCallback((channelId) => {
@@ -2152,6 +1810,7 @@ function CinemaApp() {
     showToast(`Saved ${newPreset.name}`);
   }, [activeMultiLayout, savedMultiPresets.length, multiStreamSlots, showToast]);
 
+  // Watchlist file export / import (updates D1-backed state).
   const exportWatchlist = useCallback(
     (format) => {
       if (favorites.length === 0) {
@@ -2187,10 +1846,7 @@ function CinemaApp() {
               imported = parsed.filter((x) => typeof x === 'string' && x.trim().length > 0);
             }
           } else {
-            imported = raw
-              .split('\n')
-              .map((l) => l.trim())
-              .filter(Boolean);
+            imported = raw.split('\n').map((l) => l.trim()).filter(Boolean);
           }
           setDeletedTombstones((prev) => {
             const nextFav = { ...(prev.favorites || {}) };
@@ -2198,7 +1854,7 @@ function CinemaApp() {
             return { ...prev, favorites: nextFav };
           });
           setFavorites((prev) => Array.from(new Set([...imported, ...prev])));
-          showToast(`Imported ${imported.length} items to Watchlist`);
+          showToast(`Imported ${imported.length} items to Watchlist (D1)`);
         } catch {
           showToast('Invalid watchlist file');
         } finally {
@@ -2210,6 +1866,7 @@ function CinemaApp() {
     [showToast]
   );
 
+  // Keyboard shortcuts.
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -2245,17 +1902,11 @@ function CinemaApp() {
       } else if (e.key.toLowerCase() === 'm' && currentTab === 'live') {
         e.preventDefault();
         setIsMultiStreamMode((prev) => !prev);
-      } else if (e.key === '1') {
-        switchTab('home');
-      } else if (e.key === '2') {
-        switchTab('live');
-      } else if (e.key === '3') {
-        switchTab('lucky');
-      } else if (e.key === '4') {
-        switchTab('performers');
-      } else if (e.key === '5') {
-        switchTab('watchlist');
-      }
+      } else if (e.key === '1') switchTab('home');
+      else if (e.key === '2') switchTab('live');
+      else if (e.key === '3') switchTab('lucky');
+      else if (e.key === '4') switchTab('performers');
+      else if (e.key === '5') switchTab('watchlist');
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -2271,9 +1922,12 @@ function CinemaApp() {
     switchTab
   ]);
 
+  // ============================================================================
+  // Theme & Derived Data
+  // ============================================================================
+
   const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
 
-  // Vault gold/obsidian aesthetic tokens when in private mode, with distinct studio/light/dark palettes in public mode.
   const brandPrimaryBg = isPrivateTokenActive
     ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-400 text-zinc-950 shadow-sm shadow-amber-500/25'
     : 'bg-rose-600 text-white';
@@ -2281,9 +1935,7 @@ function CinemaApp() {
     ? 'hover:from-amber-300 hover:via-amber-400 hover:to-yellow-300'
     : 'hover:bg-rose-700';
   const brandPrimaryText = isPrivateTokenActive ? 'text-amber-400' : 'text-rose-600';
-  const brandPrimaryHoverText = isPrivateTokenActive
-    ? 'hover:text-amber-300'
-    : 'hover:text-rose-500';
+  const brandPrimaryHoverText = isPrivateTokenActive ? 'hover:text-amber-300' : 'hover:text-rose-500';
   const brandAccentText = isPrivateTokenActive
     ? 'text-amber-300 hover:text-yellow-200'
     : darkMode
@@ -2338,10 +1990,7 @@ function CinemaApp() {
     letterSpacing: '-0.02em'
   };
 
-  const sortedPerformersList = useMemo(() => {
-    return Object.keys(performersMap).sort();
-  }, [performersMap]);
-
+  const sortedPerformersList = useMemo(() => Object.keys(performersMap).sort(), [performersMap]);
   const parsedHomeSearch = useMemo(() => parsePowerSearchQuery(debouncedSearch), [debouncedSearch]);
 
   const onThisDayScenes = useMemo(() => {
@@ -2350,8 +1999,10 @@ function CinemaApp() {
     const mm = String(now.getMonth() + 1).padStart(2, '0');
     const dd = String(now.getDate()).padStart(2, '0');
     const suffix = `-${mm}-${dd}`;
-    const matches = itemsData.filter((item) => item.dateStr.endsWith(suffix));
-    return sortItemsList(matches, 'date_desc').slice(0, 8);
+    return sortItemsList(
+      itemsData.filter((item) => item.dateStr.endsWith(suffix)),
+      'date_desc'
+    ).slice(0, 8);
   }, [itemsData]);
 
   const homeFilteredItems = useMemo(() => {
@@ -2486,9 +2137,7 @@ function CinemaApp() {
   const activeStudioDiceScenes = useMemo(() => {
     if (!STUDIO_IDS.includes(currentTab)) return [];
     const pickEntry = studioDicePicks[currentTab];
-    if (!pickEntry || !Array.isArray(pickEntry.uids) || pickEntry.uids.length === 0) {
-      return [];
-    }
+    if (!pickEntry?.uids?.length) return [];
     const byUid = new Map(itemsData.map((item) => [item.uid, item]));
     return pickEntry.uids.map((uid) => byUid.get(uid)).filter(Boolean);
   }, [currentTab, studioDicePicks, itemsData]);
@@ -2501,11 +2150,10 @@ function CinemaApp() {
       rank: performerMeta[p]?.rank || ''
     }));
     if (perfTierFilter !== 'all') {
-      if (perfTierFilter === 'favourites') {
-        list = list.filter((p) => p.followed);
-      } else {
-        list = list.filter((p) => p.rank === perfTierFilter);
-      }
+      list =
+        perfTierFilter === 'favourites'
+          ? list.filter((p) => p.followed)
+          : list.filter((p) => p.rank === perfTierFilter);
     }
     if (perfSearchQuery.trim().length > 0) {
       const q = perfSearchQuery.toLowerCase().trim();
@@ -2518,13 +2166,9 @@ function CinemaApp() {
           b.count - a.count ||
           a.name.localeCompare(b.name)
       );
-    } else if (perfSort === 'count_desc') {
-      list.sort((a, b) => b.count - a.count);
-    } else if (perfSort === 'count_asc') {
-      list.sort((a, b) => a.count - b.count);
-    } else if (perfSort === 'az') {
-      list.sort((a, b) => a.name.localeCompare(b.name));
-    }
+    } else if (perfSort === 'count_desc') list.sort((a, b) => b.count - a.count);
+    else if (perfSort === 'count_asc') list.sort((a, b) => a.count - b.count);
+    else if (perfSort === 'az') list.sort((a, b) => a.name.localeCompare(b.name));
     return list;
   }, [performersMap, followedPerformers, performerMeta, perfTierFilter, perfSearchQuery, perfSort]);
 
@@ -2554,7 +2198,6 @@ function CinemaApp() {
 
     const selectedGroups = groups.filter((g) => recapSelectedAttributes.includes(g.id));
     const combinedNames = Array.from(new Set(selectedGroups.flatMap((g) => g.stars)));
-
     const captionLines = selectedGroups
       .filter((g) => g.stars.length > 0)
       .map((g) => `${g.captionPhrase} ${g.stars.join(', ')}`);
@@ -2566,30 +2209,19 @@ function CinemaApp() {
         ? `my picks are ${combinedNames.join(', ')}`
         : '';
 
-    return {
-      groups,
-      selectedGroups,
-      combinedNames,
-      captionText
-    };
+    return { groups, selectedGroups, combinedNames, captionText };
   }, [performersMap, followedPerformers, performerMeta, recapSelectedAttributes]);
 
   const performerInsights = useMemo(() => {
     if (!selectedPerformerFilter) return null;
     const scenes = performersMap[selectedPerformerFilter] || [];
     const studioCounts = {};
-    const coStarCounts = {};
     const years = [];
 
     scenes.forEach((scene) => {
       studioCounts[scene.studio] = (studioCounts[scene.studio] || 0) + 1;
       const yr = parseInt(scene.dateStr.substring(0, 4), 10);
       if (yr >= 2000) years.push(yr);
-      scene.performers.forEach((p) => {
-        if (p !== selectedPerformerFilter) {
-          coStarCounts[p] = (coStarCounts[p] || 0) + 1;
-        }
-      });
     });
 
     const activeYears =
@@ -2638,20 +2270,13 @@ function CinemaApp() {
       .map((item) => {
         const ratingKey = item.link || item.id;
         const rating = sceneRatings[ratingKey] || 0;
-        const ratedOrderIdx = ratingKeysOrder.indexOf(ratingKey);
-        return { item, rating, ratedOrderIdx };
+        return { item, rating, ratedOrderIdx: ratingKeysOrder.indexOf(ratingKey) };
       })
       .filter((entry) => entry.rating > 0)
       .sort((a, b) => {
-        if (leaderboardSort === 'recent_added') {
-          return b.ratedOrderIdx - a.ratedOrderIdx;
-        }
-        if (leaderboardSort === 'title_asc') {
-          return a.item.sceneTitle.localeCompare(b.item.sceneTitle);
-        }
-        if (leaderboardSort === 'date_desc') {
-          return new Date(b.item.dateStr) - new Date(a.item.dateStr);
-        }
+        if (leaderboardSort === 'recent_added') return b.ratedOrderIdx - a.ratedOrderIdx;
+        if (leaderboardSort === 'title_asc') return a.item.sceneTitle.localeCompare(b.item.sceneTitle);
+        if (leaderboardSort === 'date_desc') return new Date(b.item.dateStr) - new Date(a.item.dateStr);
         if (b.rating !== a.rating) return b.rating - a.rating;
         return new Date(b.item.dateStr) - new Date(a.item.dateStr);
       });
@@ -2682,23 +2307,20 @@ function CinemaApp() {
     });
 
     const topPerformers = Object.values(performerStats)
-      .map((p) => ({
-        ...p,
-        avgRating: Number((p.totalPoints / p.ratedCount).toFixed(2))
-      }))
+      .map((p) => ({ ...p, avgRating: Number((p.totalPoints / p.ratedCount).toFixed(2)) }))
       .sort((a, b) => {
-        if (leaderboardSort === 'recent_added') {
-          return b.latestRatedIdx - a.latestRatedIdx;
-        }
-        if (leaderboardSort === 'title_asc') {
-          return a.name.localeCompare(b.name);
-        }
+        if (leaderboardSort === 'recent_added') return b.latestRatedIdx - a.latestRatedIdx;
+        if (leaderboardSort === 'title_asc') return a.name.localeCompare(b.name);
         if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
         return b.avgRating - a.avgRating;
       });
 
     return { ratedScenes, topPerformers };
   }, [itemsData, sceneRatings, performersMap, leaderboardSort]);
+
+  // ============================================================================
+  // Render Helpers
+  // ============================================================================
 
   const renderSceneCard = (item, isSpotlight = false) => {
     const ratingKey = item.link || item.id;
@@ -2765,6 +2387,7 @@ function CinemaApp() {
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
+
               {canAccessBookmarkLists && (
                 <>
                   <button
@@ -2877,11 +2500,7 @@ function CinemaApp() {
                 : 'border-slate-200/50 dark:border-slate-800/70'
             }`}
           >
-            <div
-              className="flex items-center gap-1 flex-wrap"
-              role="group"
-              aria-label={`Rate ${cleanTitle} from 1 to 10`}
-            >
+            <div className="flex items-center gap-1 flex-wrap" role="group" aria-label={`Rate ${cleanTitle}`}>
               {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((scoreVal) => {
                 const isSelected = scoreVal === currentRating;
                 const isFilled = currentRating > 0 && scoreVal <= currentRating;
@@ -2983,10 +2602,7 @@ function CinemaApp() {
                 )}
                 value={draftText}
                 onChange={(e) =>
-                  setReviewDrafts((prev) => ({
-                    ...prev,
-                    [ratingKey]: e.target.value
-                  }))
+                  setReviewDrafts((prev) => ({ ...prev, [ratingKey]: e.target.value }))
                 }
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -3093,7 +2709,7 @@ function CinemaApp() {
     <div
       className={`min-h-screen flex flex-col justify-between ${pageShellSurface} ${brandSelectionClass} transition-colors duration-300`}
     >
-      {/* Compact Single-Row Top Bar */}
+      {/* Top Bar */}
       <header
         className={`sticky top-0 z-50 backdrop-blur-md border-b transition-all duration-300 ${headerShellSurface}`}
       >
@@ -3290,7 +2906,6 @@ function CinemaApp() {
                                         className={`w-3.5 h-3.5 ${isWatchLater ? 'fill-sky-500/20' : ''}`}
                                       />
                                     </button>
-
                                     <button
                                       type="button"
                                       onClick={() => toggleFavorite(item.link)}
@@ -3314,9 +2929,7 @@ function CinemaApp() {
                                 <select
                                   value={currentRating > 0 ? String(currentRating) : ''}
                                   onChange={(e) => {
-                                    if (e.target.value) {
-                                      rateScene(ratingKey, Number(e.target.value));
-                                    }
+                                    if (e.target.value) rateScene(ratingKey, Number(e.target.value));
                                   }}
                                   aria-label={`Rate ${cleanTitle}`}
                                   className={`px-1.5 py-1 rounded-md border text-[10px] font-extrabold focus:outline-none ${
@@ -3397,7 +3010,7 @@ function CinemaApp() {
                       ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                       : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200'
                   }`}
-                  title="Watch Later"
+                  title="Watch Later (D1)"
                 >
                   <Clock className="w-3.5 h-3.5" />
                   <span>({watchLater.length})</span>
@@ -3408,14 +3021,14 @@ function CinemaApp() {
                   onClick={() => switchTab('watchlist')}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
                     currentTab === 'watchlist'
-                      ? `${brandPrimaryBg}`
+                      ? brandPrimaryBg
                       : isPrivateTokenActive
                       ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35'
                       : darkMode
                       ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                       : `${brandPrimaryBg} ${brandPrimaryHoverBg}`
                   }`}
-                  title="Watchlist"
+                  title="Watchlist (D1)"
                 >
                   <Heart className="w-3.5 h-3.5" />
                   <span>({favorites.length})</span>
@@ -3489,7 +3102,7 @@ function CinemaApp() {
         )}
       </header>
 
-      {/* Main Content Area */}
+      {/* Main Content */}
       <main className="flex-grow pb-20">
         <section className={`relative border-b pt-9 pb-9 px-4 sm:px-6 overflow-hidden ${heroShellSurface}`}>
           <div className="max-w-4xl mx-auto text-center space-y-5">
@@ -3499,7 +3112,7 @@ function CinemaApp() {
               >
                 {isPrivateTokenActive && <Crown className="w-3.5 h-3.5 text-amber-400" />}
                 <span>
-                  {isPrivateTokenActive ? `Private Vault • ${activeTheme.heroText}` : activeTheme.heroText}
+                  {isPrivateTokenActive ? `Private D1 Vault • ${activeTheme.heroText}` : activeTheme.heroText}
                 </span>
               </div>
               <h2
@@ -3546,7 +3159,7 @@ function CinemaApp() {
                       onClick={() => setAdvancedOpen((prev) => !prev)}
                       className={`absolute right-3 p-2 rounded-xl transition flex items-center gap-1 text-xs font-bold ${
                         advancedOpen
-                          ? `${brandPrimaryBg}`
+                          ? brandPrimaryBg
                           : isPrivateTokenActive
                           ? 'bg-zinc-800 hover:bg-zinc-700 text-amber-200'
                           : darkMode
@@ -3852,7 +3465,7 @@ function CinemaApp() {
                           darkMode ? 'text-cyan-300/75' : 'text-cyan-700/80'
                         }`}
                       >
-                        Sent privately to the owner
+                        Sent privately to D1
                       </span>
                     </div>
 
@@ -3921,7 +3534,7 @@ function CinemaApp() {
                           ({sceneRequests.length})
                         </span>
                       </h3>
-                      <span className="text-[11px] font-bold text-amber-400">Private Vault Inbox</span>
+                      <span className="text-[11px] font-bold text-amber-400">Private D1 Inbox</span>
                     </div>
 
                     {sceneRequests.length === 0 ? (
@@ -3946,9 +3559,7 @@ function CinemaApp() {
                                     {reqStatus}
                                   </span>
                                 </div>
-                                <p className="text-xs sm:text-sm font-semibold break-words">
-                                  {req.text}
-                                </p>
+                                <p className="text-xs sm:text-sm font-semibold break-words">{req.text}</p>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                                 {['added', 'queued', 'unavailable'].map((st) => (
@@ -4348,10 +3959,7 @@ function CinemaApp() {
                     {activeLiveChannel ? (
                       <>
                         <div className="flex items-center justify-between border-b border-slate-800 pb-3 gap-2">
-                          <h4
-                            style={displayTitleStyle}
-                            className="text-sm sm:text-base font-extrabold truncate"
-                          >
+                          <h4 style={displayTitleStyle} className="text-sm sm:text-base font-extrabold truncate">
                             Now Playing:{' '}
                             <span className="text-red-500">
                               {getChannelDisplayName(activeLiveChannel)}
@@ -4398,10 +4006,7 @@ function CinemaApp() {
           ) : currentTab === 'lucky' ? (
             <div className="space-y-6">
               <div className="flex items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                <h3
-                  style={displayTitleStyle}
-                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
-                >
+                <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
                   <Dices className="w-5 h-5 text-amber-500" /> Feeling Lucky Mix
                 </h3>
                 <button
@@ -4447,9 +4052,7 @@ function CinemaApp() {
                       >
                         <Heart
                           className={`w-4 h-4 ${
-                            followedPerformers.includes(selectedPerformerFilter)
-                              ? 'fill-rose-500'
-                              : ''
+                            followedPerformers.includes(selectedPerformerFilter) ? 'fill-rose-500' : ''
                           }`}
                         />
                       </button>
@@ -4461,7 +4064,6 @@ function CinemaApp() {
                     )}
                   </div>
 
-                  {/* Restored Filter by Studio on Performer Profile */}
                   <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-800/70">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
                       Studio:
@@ -4485,9 +4087,7 @@ function CinemaApp() {
                         <button
                           key={st}
                           type="button"
-                          onClick={() =>
-                            setSelectedPerformerStudioFilter(active ? 'all' : st)
-                          }
+                          onClick={() => setSelectedPerformerStudioFilter(active ? 'all' : st)}
                           className={`px-3 py-1 rounded-full text-xs font-bold uppercase border transition ${
                             active
                               ? `${brandPrimaryBg} border-transparent`
@@ -4536,10 +4136,7 @@ function CinemaApp() {
             ) : (
               <div className="space-y-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                  <h3
-                    style={displayTitleStyle}
-                    className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
-                  >
+                  <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
                     <Users className={`w-5 h-5 ${brandPrimaryText}`} />
                     <span>Performers</span>
                     <span className="text-xs sm:text-sm font-semibold text-slate-400">
@@ -4648,10 +4245,7 @@ function CinemaApp() {
           ) : currentTab === 'leaderboard' ? (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                <h3
-                  style={displayTitleStyle}
-                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
-                >
+                <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
                   <Trophy className="w-5 h-5 text-amber-500" /> Ratings Leaderboard
                 </h3>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -4731,10 +4325,7 @@ function CinemaApp() {
           ) : currentTab === 'watchlist' ? (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                <h3
-                  style={displayTitleStyle}
-                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
-                >
+                <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
                   <Heart className="w-5 h-5 fill-rose-600 text-rose-600" />
                   <span>Saved Watchlist ({watchlistItems.length})</span>
                 </h3>
@@ -4804,10 +4395,7 @@ function CinemaApp() {
           ) : currentTab === 'watchlater' ? (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
-                <h3
-                  style={displayTitleStyle}
-                  className="text-lg sm:text-xl font-extrabold flex items-center gap-2"
-                >
+                <h3 style={displayTitleStyle} className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
                   <Clock className="w-5 h-5 text-sky-500" />
                   <span>Watch Later Queue ({watchLaterItems.length})</span>
                 </h3>
@@ -4884,9 +4472,7 @@ function CinemaApp() {
                       setStudioVisibleCount(PAGE_BATCH_SIZE);
                     }}
                     className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
-                      studioYearFilter === 'all'
-                        ? `${brandPrimaryBg} border-transparent`
-                        : 'border-slate-700'
+                      studioYearFilter === 'all' ? `${brandPrimaryBg} border-transparent` : 'border-slate-700'
                     }`}
                   >
                     All Years
@@ -4901,9 +4487,7 @@ function CinemaApp() {
                         setStudioVisibleCount(PAGE_BATCH_SIZE);
                       }}
                       className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
-                        studioYearFilter === year
-                          ? `${brandPrimaryBg} border-transparent`
-                          : 'border-slate-700'
+                        studioYearFilter === year ? `${brandPrimaryBg} border-transparent` : 'border-slate-700'
                       }`}
                     >
                       {year} &bull; {count}
@@ -5031,7 +4615,7 @@ function CinemaApp() {
         </div>
       )}
 
-      {/* Floating Scroll to Top Button */}
+      {/* Scroll to Top */}
       {showScrollTopBtn && (
         <button
           type="button"
@@ -5049,7 +4633,7 @@ function CinemaApp() {
         </button>
       )}
 
-      {/* Toast Notification */}
+      {/* Toast */}
       {toastMessage && (
         <div
           className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl text-xs font-bold shadow-2xl border flex items-center gap-2 ${
@@ -5065,7 +4649,7 @@ function CinemaApp() {
         </div>
       )}
 
-      {/* Footer with Combined Admin Dot + Dove Vault Switch */}
+      {/* Footer */}
       <footer
         className={`border-t py-6 px-4 text-center text-xs transition-colors duration-300 ${
           isPrivateTokenActive
@@ -5085,7 +4669,7 @@ function CinemaApp() {
                 type="button"
                 onClick={() => {
                   if (isPrivateMode) {
-                    toggleSyncToken();
+                    toggleSyncProfile();
                   } else if (isPublicListsUnlocked) {
                     setIsPublicListsUnlocked(false);
                     setFooterDotOpen(false);
@@ -5107,7 +4691,7 @@ function CinemaApp() {
                 }
                 title={
                   isPrivateMode
-                    ? 'Private Vault active — click to return to Public'
+                    ? 'Private D1 Vault active — click to return to Public'
                     : isPublicListsUnlocked
                     ? 'Public unlocked — click to lock'
                     : 'Admin lock'
@@ -5148,10 +4732,10 @@ function CinemaApp() {
                     onClick={() => {
                       setFooterDotOpen(false);
                       setFooterPasscodeInput('');
-                      toggleSyncToken();
+                      toggleSyncProfile();
                     }}
-                    title="Switch to Private Vault"
-                    aria-label="Switch to Private Vault"
+                    title="Switch to Private D1 Vault"
+                    aria-label="Switch to Private D1 Vault"
                     className="text-amber-400 hover:text-amber-300 transition"
                   >
                     <Feather className="w-3 h-3" />
