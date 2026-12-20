@@ -63,9 +63,8 @@ const PERFORMER_TIER_RANKS = [
 // Cloudflare Worker backed by D1 database (sole bookmarking/sync mechanism; no Supabase).
 const D1_API_BASE_URL = 'https://vxn-watchlater-api.v-620.workers.dev';
 
-// Two distinct profile IDs in D1 sync:
-const PUBLIC_PROFILE_ID = '';
-const PRIVATE_PROFILE_ID = '';
+const PUBLIC_PROFILE_ID = 'public';
+const PRIVATE_PROFILE_ID = 'vxn_vault_839204_k9m2';
 
 const PUBLIC_UNLOCK_PASSCODE = '300486';
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
