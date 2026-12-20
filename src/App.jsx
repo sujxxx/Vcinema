@@ -813,6 +813,11 @@ function CinemaApp() {
   const hydratedProfileRef = useRef('');
   const lastPushedSnapshotRef = useRef('');
   const initialMountHandledRef = useRef(false);
+  const d1SyncInFlightRef = useRef(false);
+  const d1SyncSeqRef = useRef(0);
+  const dirtySinceLastPushRef = useRef(false);
+  const lastLocalEditAtRef = useRef(0);
+  const remoteUpdatedAtRef = useRef(0);
 
   const isPrivateMode = activeProfileId === PRIVATE_PROFILE_ID;
   const isPublicTokenMode = !isPrivateMode;
@@ -910,6 +915,11 @@ function CinemaApp() {
     saveSnapshotToIdb(activeProfileId, snapshot);
   }, [activeProfileId, isPrivateMode, darkMode, buildCurrentSyncPayload]);
 
+  const markLocalEdit = useCallback(() => {
+    dirtySinceLastPushRef.current = true;
+    lastLocalEditAtRef.current = Date.now();
+  }, []);
+
   const mergeSnapshotsNonDestructively = useCallback((remote, local) => {
     const r = normalizeSnapshot(remote);
     const l = normalizeSnapshot(local);
@@ -926,6 +936,14 @@ function CinemaApp() {
 
     const unionWithTombstones = (arrA, arrB, tombMap) =>
       Array.from(new Set([...arrB, ...arrA])).filter((id) => !tombMap[id]);
+
+    const mergeListWithOrder = (remoteList, localList, tombMap) => {
+      const rTime = Date.parse(r.updatedAt || '') || 0;
+      const lTime = Date.parse(l.updatedAt || '') || 0;
+      const primary = rTime > lTime ? remoteList : localList;
+      const secondary = rTime > lTime ? localList : remoteList;
+      return Array.from(new Set([...primary, ...secondary])).filter((id) => !tombMap[id]);
+    };
 
     const mergedRatings = { ...r.sceneRatings, ...l.sceneRatings };
     Object.keys(tombstones.ratings).forEach((k) => {
@@ -965,8 +983,8 @@ function CinemaApp() {
       backend: 'd1',
       updatedAt: new Date().toISOString(),
       darkMode: typeof l.darkMode === 'boolean' ? l.darkMode : r.darkMode,
-      favorites: unionWithTombstones(r.favorites, l.favorites, tombstones.favorites),
-      watchLater: unionWithTombstones(r.watchLater, l.watchLater, tombstones.watchLater),
+      favorites: mergeListWithOrder(r.favorites, l.favorites, tombstones.favorites),
+      watchLater: mergeListWithOrder(r.watchLater, l.watchLater, tombstones.watchLater),
       followedPerformers: unionWithTombstones(
         r.followedPerformers,
         l.followedPerformers,
@@ -1039,7 +1057,9 @@ function CinemaApp() {
         savedMultiPresets: payload.savedMultiPresets
       });
 
-      if (!isManual && comparable === lastPushedSnapshotRef.current) return true;
+      if (!isManual && !dirtySinceLastPushRef.current && comparable === lastPushedSnapshotRef.current) {
+        return true;
+      }
       if (!isD1Configured()) return false;
 
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -1057,13 +1077,18 @@ function CinemaApp() {
           body: JSON.stringify({
             profile_id: targetProfileId,
             state: payload,
-            updated_at: new Date().toISOString()
+            updated_at: payload.updatedAt || new Date().toISOString()
           }),
           signal: controller ? controller.signal : undefined
         });
 
         if (!res.ok) throw new Error(`D1 write failed (${res.status})`);
         lastPushedSnapshotRef.current = comparable;
+        dirtySinceLastPushRef.current = false;
+        remoteUpdatedAtRef.current = Math.max(
+          remoteUpdatedAtRef.current,
+          Date.parse(payload.updatedAt || '') || Date.now()
+        );
         return true;
       } catch {
         return false;
@@ -1076,16 +1101,25 @@ function CinemaApp() {
 
   // D1 Read (sole bookmarking read path, with local D1 mirror fallback).
   const pullStateFromD1 = useCallback(
-    async (explicitProfileId) => {
+    async (explicitProfileId, options = {}) => {
+      const { quiet = false } = options;
       const targetProfileId =
         sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
+      const seq = ++d1SyncSeqRef.current;
+
+      if (d1SyncInFlightRef.current && quiet) return false;
+      d1SyncInFlightRef.current = true;
+
       const idbSnapshot = await loadSnapshotFromIdb(targetProfileId);
       const localProfileSnapshot =
         idbSnapshot || loadD1MirrorState(targetProfileId, darkMode);
 
       if (!isD1Configured()) {
-        applyParsedSyncState(localProfileSnapshot);
-        hydratedProfileRef.current = targetProfileId;
+        if (seq === d1SyncSeqRef.current) {
+          applyParsedSyncState(localProfileSnapshot);
+          hydratedProfileRef.current = targetProfileId;
+        }
+        d1SyncInFlightRef.current = false;
         return false;
       }
 
@@ -1109,24 +1143,65 @@ function CinemaApp() {
         const data = await res.json();
         const savedState = extractStateFromD1Response(data);
 
+        if (seq !== d1SyncSeqRef.current) return false;
+
         if (savedState && typeof savedState === 'object') {
-          const merged = mergeSnapshotsNonDestructively(savedState, localProfileSnapshot);
+          const remoteTs = Date.parse(savedState.updatedAt || data?.updated_at || '') || 0;
+          const hasPendingLocalEdit =
+            dirtySinceLastPushRef.current || Date.now() - lastLocalEditAtRef.current < 2500;
+
+          const currentSnapshot = hasPendingLocalEdit
+            ? buildCurrentSyncPayload()
+            : localProfileSnapshot;
+
+          const merged = hasPendingLocalEdit
+            ? mergeSnapshotsNonDestructively(savedState, currentSnapshot)
+            : normalizeSnapshot({
+                ...mergeSnapshotsNonDestructively(localProfileSnapshot, savedState),
+                favorites:
+                  remoteTs >= remoteUpdatedAtRef.current
+                    ? savedState.favorites || localProfileSnapshot.favorites
+                    : mergeSnapshotsNonDestructively(savedState, localProfileSnapshot).favorites,
+                watchLater:
+                  remoteTs >= remoteUpdatedAtRef.current
+                    ? savedState.watchLater || localProfileSnapshot.watchLater
+                    : mergeSnapshotsNonDestructively(savedState, localProfileSnapshot).watchLater,
+                updatedAt: savedState.updatedAt || new Date().toISOString()
+              });
+
+          remoteUpdatedAtRef.current = Math.max(remoteUpdatedAtRef.current, remoteTs);
           applyParsedSyncState(merged);
           saveD1MirrorState(targetProfileId, merged);
           await saveSnapshotToIdb(targetProfileId, merged);
+
+          if (hasPendingLocalEdit) {
+            await pushStateToD1(merged, true, targetProfileId);
+          }
         } else {
           applyParsedSyncState(localProfileSnapshot);
         }
         return true;
       } catch {
-        applyParsedSyncState(localProfileSnapshot);
+        if (seq === d1SyncSeqRef.current) {
+          applyParsedSyncState(localProfileSnapshot);
+        }
         return false;
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
-        hydratedProfileRef.current = targetProfileId;
+        if (seq === d1SyncSeqRef.current) {
+          hydratedProfileRef.current = targetProfileId;
+        }
+        d1SyncInFlightRef.current = false;
       }
     },
-    [activeProfileId, applyParsedSyncState, darkMode, mergeSnapshotsNonDestructively]
+    [
+      activeProfileId,
+      applyParsedSyncState,
+      buildCurrentSyncPayload,
+      darkMode,
+      mergeSnapshotsNonDestructively,
+      pushStateToD1
+    ]
   );
 
   const toggleSyncProfile = useCallback(() => {
@@ -1167,11 +1242,37 @@ function CinemaApp() {
     pullStateFromD1(activeProfileId);
   }, [activeProfileId, pullStateFromD1]);
 
+  // Keep cross-device state fresh when switching tabs/windows or returning from background.
+  useEffect(() => {
+    if (!activeProfileId) return;
+
+    const syncNow = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (dirtySinceLastPushRef.current) {
+        pushStateToD1(undefined, true, activeProfileId).then(() => {
+          pullStateFromD1(activeProfileId, { quiet: true });
+        });
+      } else {
+        pullStateFromD1(activeProfileId, { quiet: true });
+      }
+    };
+
+    const intervalId = window.setInterval(syncNow, 15000);
+    window.addEventListener('focus', syncNow);
+    document.addEventListener('visibilitychange', syncNow);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncNow);
+      document.removeEventListener('visibilitychange', syncNow);
+    };
+  }, [activeProfileId, pullStateFromD1, pushStateToD1]);
+
   useEffect(() => {
     if (!activeProfileId || hydratedProfileRef.current !== activeProfileId) return;
     const timer = setTimeout(() => {
       pushStateToD1(undefined, false, activeProfileId);
-    }, 800);
+    }, 350);
     return () => clearTimeout(timer);
   }, [
     activeProfileId,
@@ -1342,6 +1443,7 @@ function CinemaApp() {
         showToast('Watchlist removal is locked in public mode');
         return;
       }
+      markLocalEdit();
       if (exists) {
         setDeletedTombstones((prev) => ({
           ...prev,
@@ -1359,7 +1461,7 @@ function CinemaApp() {
         showToast('Added to Watchlist');
       }
     },
-    [favorites, isPublicRemovalLocked, showToast]
+    [favorites, isPublicRemovalLocked, markLocalEdit, showToast]
   );
 
   const toggleWatchLater = useCallback(
@@ -1370,6 +1472,7 @@ function CinemaApp() {
         showToast('Watch Later removal is locked in public mode');
         return;
       }
+      markLocalEdit();
       if (exists) {
         setDeletedTombstones((prev) => ({
           ...prev,
@@ -1387,7 +1490,7 @@ function CinemaApp() {
         showToast('Added to Watch Later');
       }
     },
-    [watchLater, isPublicRemovalLocked, showToast]
+    [watchLater, isPublicRemovalLocked, markLocalEdit, showToast]
   );
 
   const rateScene = useCallback(
