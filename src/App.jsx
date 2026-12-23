@@ -395,7 +395,7 @@ function SceneCardThumbnail({
                 : 'text-slate-400'
             }`}
           >
-            {isLoading ? 'Loading preview…' : `${studio} placeholder`}
+            {isLoading ? 'Loading preview…' : `${studio}`}
           </span>
           <span
             style={{ fontFamily: "'Fraunces', Georgia, serif" }}
