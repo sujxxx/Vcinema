@@ -1487,25 +1487,38 @@ function CinemaApp() {
     ]
   );
 
+  const switchSyncProfile = useCallback(
+    (targetProfileId) => {
+      const nextProfileId =
+        targetProfileId === PRIVATE_PROFILE_ID ? PRIVATE_PROFILE_ID : PUBLIC_PROFILE_ID;
+      if (nextProfileId === activeProfileId) return;
+
+      dirtySinceLastPushRef.current = false;
+      hydratedProfileRef.current = '';
+      setActiveProfileId(nextProfileId);
+      safeSetStorage('vxn_d1_mode', nextProfileId === PRIVATE_PROFILE_ID ? 'private' : 'public');
+      if (nextProfileId === PUBLIC_PROFILE_ID) {
+        setIsPublicListsUnlocked(false);
+      }
+      setFooterDotOpen(false);
+      setFooterPasscodeInput('');
+
+      const immediateLocal = loadD1MirrorState(nextProfileId, darkMode);
+      applyParsedSyncState(immediateLocal);
+      pullStateFromD1(nextProfileId);
+
+      showToast(
+        nextProfileId === PRIVATE_PROFILE_ID ? 'Switched to Private Vault' : 'Switched to Public Mode'
+      );
+    },
+    [activeProfileId, applyParsedSyncState, darkMode, pullStateFromD1, showToast]
+  );
+
   const toggleSyncProfile = useCallback(() => {
     const nextProfileId =
       activeProfileId === PRIVATE_PROFILE_ID ? PUBLIC_PROFILE_ID : PRIVATE_PROFILE_ID;
-    dirtySinceLastPushRef.current = false;
-    hydratedProfileRef.current = '';
-    setActiveProfileId(nextProfileId);
-    safeSetStorage('vxn_d1_mode', nextProfileId === PRIVATE_PROFILE_ID ? 'private' : 'public');
-    setIsPublicListsUnlocked(false);
-    setFooterDotOpen(false);
-    setFooterPasscodeInput('');
-
-    const immediateLocal = loadD1MirrorState(nextProfileId, darkMode);
-    applyParsedSyncState(immediateLocal);
-    pullStateFromD1(nextProfileId);
-
-    showToast(
-      nextProfileId === PRIVATE_PROFILE_ID ? 'Private D1 Vault' : 'Public D1 Bookmarks'
-    );
-  }, [activeProfileId, applyParsedSyncState, darkMode, pullStateFromD1, showToast]);
+    switchSyncProfile(nextProfileId);
+  }, [activeProfileId, switchSyncProfile]);
 
   const handleFooterPasscodeChange = useCallback(
     (rawVal) => {
@@ -1515,13 +1528,13 @@ function CinemaApp() {
         setFooterDotOpen(false);
         setFooterPasscodeInput('');
         if (activeProfileId !== PRIVATE_PROFILE_ID) {
-          toggleSyncProfile();
+          switchSyncProfile(PRIVATE_PROFILE_ID);
         } else {
           showToast('Vault unlocked & synced');
         }
       }
     },
-    [activeProfileId, toggleSyncProfile, showToast]
+    [activeProfileId, switchSyncProfile, showToast]
   );
 
   useEffect(() => {
@@ -3827,6 +3840,61 @@ function CinemaApp() {
               </>
             )}
 
+            {/* Public / Private D1 mode switch */}
+            <div
+              role="group"
+              aria-label="Public or Private mode"
+              className={`inline-flex items-center rounded-lg p-0.5 border text-[11px] font-extrabold ${
+                isPrivateTokenActive
+                  ? 'bg-zinc-950 border-amber-500/40'
+                  : isLightMode
+                  ? 'bg-[#e6eaf0] border-slate-300'
+                  : 'bg-slate-900 border-slate-700'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => switchSyncProfile(PUBLIC_PROFILE_ID)}
+                aria-pressed={!isPrivateTokenActive}
+                className={`px-2 py-1 rounded-md transition ${
+                  !isPrivateTokenActive
+                    ? `${brandPrimaryBg}`
+                    : 'text-amber-200/70 hover:text-amber-100'
+                }`}
+                title="Switch to Public mode"
+              >
+                Public
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isPrivateTokenActive) return;
+                  if (isPublicListsUnlocked) {
+                    switchSyncProfile(PRIVATE_PROFILE_ID);
+                  } else {
+                    setFooterDotOpen(true);
+                    showToast('Enter admin passcode in footer to unlock Private Vault');
+                  }
+                }}
+                aria-pressed={isPrivateTokenActive}
+                className={`px-2 py-1 rounded-md transition flex items-center gap-1 ${
+                  isPrivateTokenActive
+                    ? 'bg-amber-400 text-zinc-950'
+                    : isLightMode
+                    ? 'text-slate-700 hover:text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+                title={
+                  isPrivateTokenActive
+                    ? 'Private Vault active'
+                    : 'Unlock Private Vault'
+                }
+              >
+                <Crown className="w-3 h-3" />
+                <span>Private</span>
+              </button>
+            </div>
+
             {!isPrivateTokenActive && (
               <button
                 type="button"
@@ -5005,7 +5073,6 @@ function CinemaApp() {
                     })}
                   </div>
 
-                  {/* Co-star filter strip restored on the performer detail page */}
                   {performerInsights.coStars.length > 0 && (
                     <div className={`flex items-center gap-1.5 flex-wrap pt-2 border-t ${lightDividerBorder}`}>
                       <span className={`text-[11px] font-bold uppercase tracking-wider mr-1 ${isLightMode ? 'text-slate-700' : 'text-slate-400'}`}>
@@ -5253,16 +5320,15 @@ function CinemaApp() {
                     }`}
                   >
                     <option value="score_desc">Highest Score</option>
-                    <option value="recent_added">Recently Added</option>
-                    <option value="title_asc">Alphabetical (A–Z)</option>
+                    <option value="recent_added">Recently Rated</option>
+                    <option value="date_desc">Release Date</option>
+                    <option value="title_asc">Title A–Z</option>
                   </select>
                   <button
                     type="button"
                     onClick={() => setLeaderboardTab('scenes')}
                     className={`px-3.5 py-2 rounded-xl text-xs font-bold border ${
-                      leaderboardTab === 'scenes'
-                        ? 'bg-amber-500 text-slate-950 border-amber-500'
-                        : secondaryButtonClass
+                      leaderboardTab === 'scenes' ? `${brandPrimaryBg}` : secondaryButtonClass
                     }`}
                   >
                     Top Scenes ({leaderboardData.ratedScenes.length})
@@ -5271,9 +5337,7 @@ function CinemaApp() {
                     type="button"
                     onClick={() => setLeaderboardTab('performers')}
                     className={`px-3.5 py-2 rounded-xl text-xs font-bold border ${
-                      leaderboardTab === 'performers'
-                        ? 'bg-amber-500 text-slate-950 border-amber-500'
-                        : secondaryButtonClass
+                      leaderboardTab === 'performers' ? `${brandPrimaryBg}` : secondaryButtonClass
                     }`}
                   >
                     Top Performers ({leaderboardData.topPerformers.length})
@@ -5282,45 +5346,43 @@ function CinemaApp() {
               </div>
 
               {leaderboardTab === 'scenes' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
-                  {leaderboardData.ratedScenes.map(({ item }, index) => (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {leaderboardData.ratedScenes.map(({ item, rating }, idx) => (
                     <div key={item.uid} className="relative">
-                      <div className="absolute -top-2.5 -left-2.5 z-10 w-7 h-7 rounded-full bg-amber-500 text-slate-950 font-extrabold text-xs flex items-center justify-center shadow-md">
-                        #{index + 1}
+                      <div className="absolute -top-2.5 -left-2.5 z-10 w-8 h-8 rounded-full bg-amber-400 text-slate-950 font-extrabold text-xs flex items-center justify-center shadow-md border-2 border-white">
+                        #{idx + 1}
                       </div>
-                      {renderSceneCard(item, false, false)}
+                      {renderSceneCard(item, idx < 3, false)}
+                      <div className="mt-1.5 text-center text-[11px] font-extrabold text-amber-500">
+                        Score: {rating} / 10
+                      </div>
                     </div>
                   ))}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {leaderboardData.topPerformers.map((perf, index) => (
+                  {leaderboardData.topPerformers.map((p, idx) => (
                     <div
-                      key={perf.name}
-                      onClick={() => selectPerformer(perf.name)}
+                      key={p.name}
+                      onClick={() => selectPerformer(p.name)}
                       className={`border rounded-2xl p-4 cursor-pointer flex items-center justify-between gap-3 ${cardSurfaceDefault}`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-8 h-8 rounded-full bg-amber-500/15 text-amber-500 font-extrabold text-xs flex items-center justify-center shrink-0">
-                          #{index + 1}
-                        </div>
+                        <span className="w-8 h-8 rounded-full bg-amber-400/20 text-amber-400 font-extrabold text-xs flex items-center justify-center shrink-0">
+                          #{idx + 1}
+                        </span>
                         <div className="min-w-0">
                           <h4 style={displayTitleStyle} className={`text-sm font-extrabold truncate ${headingTextClass}`}>
-                            {perf.name}
+                            {p.name}
                           </h4>
-                          <p className={`text-[11px] font-medium ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
-                            {perf.ratedCount} rated &bull; {perf.totalScenes} scenes
+                          <p className={`text-[11px] ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                            {p.ratedCount} rated &bull; Avg {p.avgRating}/10
                           </p>
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <div className="text-sm font-extrabold text-amber-500">
-                          {perf.totalPoints} pts
-                        </div>
-                        <div className={`text-[10px] font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
-                          avg {perf.avgRating}/10
-                        </div>
-                      </div>
+                      <span className="text-sm font-extrabold text-amber-400 shrink-0">
+                        {p.totalPoints} pts
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -5329,33 +5391,18 @@ function CinemaApp() {
           ) : currentTab === 'watchlist' && canAccessBookmarkLists ? (
             <div className="space-y-6">
               <div
-                className={`flex flex-col sm:flex-row sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
               >
                 <h3
                   style={displayTitleStyle}
                   className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
                 >
-                  <Heart className="w-5 h-5 text-rose-500 fill-rose-500" />
-                  <span>My Watchlist</span>
+                  <Heart className="w-5 h-5 text-rose-500 fill-rose-500" /> My Saved Watchlist{' '}
                   <span className={`text-xs sm:text-sm font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
                     ({watchlistItems.length})
                   </span>
                 </h3>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <select
-                    value={listStudioFilter}
-                    onChange={(e) => setListStudioFilter(e.target.value)}
-                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
-                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
-                    }`}
-                  >
-                    <option value="all">All Studios</option>
-                    {STUDIO_IDS.map((st) => (
-                      <option key={st} value={st}>
-                        {st.toUpperCase()}
-                      </option>
-                    ))}
-                  </select>
                   <select
                     value={watchlistSort}
                     onChange={(e) => setWatchlistSort(e.target.value)}
@@ -5365,22 +5412,22 @@ function CinemaApp() {
                   >
                     <option value="recent_added">Recently Added</option>
                     <option value="oldest_added">Oldest Added</option>
-                    <option value="date_desc">Date: Newest</option>
-                    <option value="title_asc">Title: A–Z</option>
+                    <option value="date_desc">Release: Newest</option>
+                    <option value="title_asc">Title A–Z</option>
                   </select>
                   <button
                     type="button"
                     onClick={() => exportWatchlist('txt')}
                     className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 ${secondaryButtonClass}`}
                   >
-                    <Download className="w-3.5 h-3.5" /> TXT
+                    <Download className="w-3.5 h-3.5" /> .TXT
                   </button>
                   <button
                     type="button"
                     onClick={() => exportWatchlist('json')}
                     className={`px-3 py-2 border rounded-xl text-xs font-bold flex items-center gap-1.5 ${secondaryButtonClass}`}
                   >
-                    <Download className="w-3.5 h-3.5" /> JSON
+                    <Download className="w-3.5 h-3.5" /> .JSON
                   </button>
                   <button
                     type="button"
@@ -5392,17 +5439,31 @@ function CinemaApp() {
                   <input
                     ref={importFileInputRef}
                     type="file"
-                    accept=".txt,.json"
+                    accept=".txt,.json,text/plain,application/json"
                     onChange={handleImportWatchlist}
                     className="hidden"
                   />
                 </div>
               </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {['all', ...STUDIO_IDS].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setListStudioFilter(st)}
+                    className={`px-3 py-1 rounded-full text-xs font-bold uppercase border ${
+                      listStudioFilter === st ? `${brandPrimaryBg} border-transparent` : secondaryButtonClass
+                    }`}
+                  >
+                    {st === 'all' ? 'All Studios' : st}
+                  </button>
+                ))}
+              </div>
+
               {watchlistItems.length === 0 ? (
-                <div
-                  className={`text-center py-20 border rounded-2xl px-4 ${panelSurface} ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}
-                >
-                  <Heart className="w-10 h-10 mx-auto mb-3 opacity-70" />
+                <div className={`text-center py-20 border rounded-2xl ${panelSurface} ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                  <Heart className="w-10 h-10 mx-auto mb-3 opacity-60" />
                   <p className="text-sm font-semibold">Your watchlist is empty.</p>
                 </div>
               ) : (
@@ -5414,33 +5475,18 @@ function CinemaApp() {
           ) : currentTab === 'watchlater' && canAccessBookmarkLists ? (
             <div className="space-y-6">
               <div
-                className={`flex flex-col sm:flex-row sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
               >
                 <h3
                   style={displayTitleStyle}
                   className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
                 >
-                  <Clock className="w-5 h-5 text-sky-500" />
-                  <span>Watch Later</span>
+                  <Clock className="w-5 h-5 text-sky-500" /> Watch Later Queue{' '}
                   <span className={`text-xs sm:text-sm font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
                     ({watchLaterItems.length})
                   </span>
                 </h3>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <select
-                    value={listStudioFilter}
-                    onChange={(e) => setListStudioFilter(e.target.value)}
-                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
-                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
-                    }`}
-                  >
-                    <option value="all">All Studios</option>
-                    {STUDIO_IDS.map((st) => (
-                      <option key={st} value={st}>
-                        {st.toUpperCase()}
-                      </option>
-                    ))}
-                  </select>
                   <select
                     value={watchLaterSort}
                     onChange={(e) => setWatchLaterSort(e.target.value)}
@@ -5450,26 +5496,25 @@ function CinemaApp() {
                   >
                     <option value="recent_added">Recently Added</option>
                     <option value="oldest_added">Oldest Added</option>
-                    <option value="date_desc">Date: Newest</option>
-                    <option value="title_asc">Title: A–Z</option>
+                    <option value="date_desc">Release: Newest</option>
+                    <option value="title_asc">Title A–Z</option>
                   </select>
                   {watchLater.length > 0 && (
                     <button
                       type="button"
                       onClick={moveAllWatchLaterToWatchlist}
-                      className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-extrabold transition"
+                      className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
                     >
-                      Add All to Watchlist
+                      <Heart className="w-3.5 h-3.5" /> Move All to Watchlist
                     </button>
                   )}
                 </div>
               </div>
+
               {watchLaterItems.length === 0 ? (
-                <div
-                  className={`text-center py-20 border rounded-2xl px-4 ${panelSurface} ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}
-                >
-                  <Clock className="w-10 h-10 mx-auto mb-3 opacity-70" />
-                  <p className="text-sm font-semibold">No scenes queued in Watch Later.</p>
+                <div className={`text-center py-20 border rounded-2xl ${panelSurface} ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                  <Clock className="w-10 h-10 mx-auto mb-3 opacity-60" />
+                  <p className="text-sm font-semibold">No scenes queued for Watch Later.</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
@@ -5477,21 +5522,28 @@ function CinemaApp() {
                 </div>
               )}
             </div>
-          ) : STUDIO_IDS.includes(currentTab) ? (
+          ) : (
             <div className="space-y-6">
               <div
-                className={`flex flex-col sm:flex-row sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
               >
                 <h3
                   style={displayTitleStyle}
-                  className={`text-lg sm:text-xl font-extrabold uppercase ${headingTextClass}`}
+                  className={`text-lg sm:text-xl font-extrabold uppercase tracking-tight ${headingTextClass}`}
                 >
-                  {currentTab}{' '}
+                  {currentTab} Archive{' '}
                   <span className={`text-xs sm:text-sm font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
                     ({studioFilteredItems.length})
                   </span>
                 </h3>
                 <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => rollStudioDice(currentTab)}
+                    className="px-3.5 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl text-xs font-extrabold flex items-center gap-1.5"
+                  >
+                    <Dices className="w-3.5 h-3.5" /> Roll 4 Random
+                  </button>
                   <input
                     type="text"
                     value={studioSearchQuery}
@@ -5500,28 +5552,10 @@ function CinemaApp() {
                       setStudioVisibleCount(PAGE_BATCH_SIZE);
                     }}
                     placeholder={`Search ${currentTab}...`}
-                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold w-44 ${
                       isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
                     }`}
                   />
-                  <select
-                    value={studioYearFilter}
-                    onChange={(e) => {
-                      setStudioYearFilter(e.target.value);
-                      setStudioMonthFilter('all');
-                      setStudioVisibleCount(PAGE_BATCH_SIZE);
-                    }}
-                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
-                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
-                    }`}
-                  >
-                    <option value="all">All Years</option>
-                    {studioTimelineStats.years.map(({ year, count }) => (
-                      <option key={year} value={year}>
-                        {year} ({count})
-                      </option>
-                    ))}
-                  </select>
                   <select
                     value={studioSort}
                     onChange={(e) => setStudioSort(e.target.value)}
@@ -5529,36 +5563,62 @@ function CinemaApp() {
                       isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
                     }`}
                   >
-                    <option value="date_desc">Date: Newest</option>
-                    <option value="date_asc">Date: Oldest</option>
-                    <option value="title_asc">Title: A–Z</option>
+                    <option value="date_desc">Newest First</option>
+                    <option value="date_asc">Oldest First</option>
+                    <option value="title_asc">Title A–Z</option>
                   </select>
-                  <button
-                    type="button"
-                    onClick={() => rollStudioDice(currentTab)}
-                    className="px-3.5 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl text-xs font-extrabold flex items-center gap-1.5"
-                  >
-                    <Dices className="w-3.5 h-3.5" /> Roll 4
-                  </button>
                 </div>
               </div>
 
+              {studioTimelineStats.years.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudioYearFilter('all');
+                      setStudioMonthFilter('all');
+                      setStudioVisibleCount(PAGE_BATCH_SIZE);
+                    }}
+                    className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                      studioYearFilter === 'all' ? `${brandPrimaryBg} border-transparent` : secondaryButtonClass
+                    }`}
+                  >
+                    All Years
+                  </button>
+                  {studioTimelineStats.years.map(({ year, count }) => (
+                    <button
+                      key={year}
+                      type="button"
+                      onClick={() => {
+                        setStudioYearFilter(year);
+                        setStudioVisibleCount(PAGE_BATCH_SIZE);
+                      }}
+                      className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                        studioYearFilter === year ? `${brandPrimaryBg} border-transparent` : secondaryButtonClass
+                      }`}
+                    >
+                      {year} ({count})
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {activeStudioDiceScenes.length > 0 && (
-                <div className="space-y-3">
+                <div className={`p-4 rounded-2xl border space-y-4 ${panelSurface}`}>
                   <div className="flex items-center justify-between">
-                    <h4 style={displayTitleStyle} className={`text-sm font-extrabold ${headingTextClass}`}>
-                      Dice Spotlight
-                    </h4>
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                      <Dices className="w-4 h-4" /> Random Picks
+                    </span>
                     <button
                       type="button"
                       onClick={() => clearStudioDice(currentTab)}
-                      className={`text-xs font-bold hover:underline ${brandAccentText}`}
+                      className="text-xs font-bold text-slate-400 hover:text-rose-400"
                     >
                       Clear
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-                    {activeStudioDiceScenes.map((scene) => renderSceneCard(scene, true, false))}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {activeStudioDiceScenes.map((scene) => renderSceneCard(scene, true, true))}
                   </div>
                 </div>
               )}
@@ -5566,14 +5626,15 @@ function CinemaApp() {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
                 {studioFilteredItems
                   .slice(0, studioVisibleCount)
-                  .map((scene) => renderSceneCard(scene, false, false))}
+                  .map((scene) => renderSceneCard(scene, false, true))}
               </div>
+
               {studioVisibleCount < studioFilteredItems.length && (
                 <div className="flex justify-center pt-4">
                   <button
                     type="button"
                     onClick={() => setStudioVisibleCount((c) => c + PAGE_BATCH_SIZE)}
-                    className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${secondaryButtonClass}`}
+                    className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold flex items-center gap-2 ${secondaryButtonClass}`}
                   >
                     <ChevronDown className={`w-4 h-4 ${brandPrimaryText}`} />
                     <span>
@@ -5583,111 +5644,34 @@ function CinemaApp() {
                 </div>
               )}
             </div>
-          ) : null}
+          )}
         </div>
       </main>
 
-      {/* Restored bottom bar: centered VXN Watch and discrete admin dot */}
-      <footer
-        className={`relative border-t py-6 px-4 text-xs ${
-          isPrivateTokenActive
-            ? 'bg-[#07070b] border-amber-500/25 text-amber-200/70'
-            : isLightMode
-            ? 'bg-[#eef1f6] border-slate-300/90 text-slate-700'
-            : 'bg-[#07070b] border-slate-800 text-slate-400'
-        }`}
-      >
-        <div className="max-w-7xl mx-auto flex items-center justify-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => switchTab('home')}
-            className={`font-extrabold tracking-wide hover:underline transition ${
-              isPrivateTokenActive ? 'text-amber-300' : brandPrimaryText
-            }`}
-          >
-            VXN Watch
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setFooterDotOpen((prev) => !prev)}
-            aria-label="Admin access"
-            title="Admin access"
-            className={`w-2 h-2 rounded-full transition ${
-              isPrivateTokenActive
-                ? 'bg-amber-400 ring-2 ring-amber-400/40'
-                : isLightMode
-                ? 'bg-slate-400 hover:bg-slate-700'
-                : 'bg-slate-600 hover:bg-slate-300'
-            }`}
-          />
-
-          <button
-            type="button"
-            onClick={() => setShortcutsModalOpen(true)}
-            className={`ml-1 p-1 rounded-md transition ${
-              isLightMode ? 'text-slate-500 hover:text-slate-900' : 'text-slate-500 hover:text-slate-200'
-            }`}
-            title="Keyboard shortcuts (?)"
-            aria-label="Keyboard shortcuts"
-          >
-            <Keyboard className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {footerDotOpen && (
-          <div
-            className={`mt-3 mx-auto max-w-xs p-3 rounded-xl border shadow-xl flex items-center gap-2 ${
-              isPrivateTokenActive || darkMode
-                ? 'bg-zinc-950 border-amber-500/35 text-amber-100'
-                : 'bg-[#f4f6fa] border-slate-300 text-slate-900'
-            }`}
-          >
-            <input
-              type="password"
-              value={footerPasscodeInput}
-              onChange={(e) => handleFooterPasscodeChange(e.target.value)}
-              placeholder="Passcode..."
-              autoFocus
-              className={`flex-1 min-w-0 px-3 py-1.5 rounded-lg border text-xs font-semibold focus:outline-none ${
-                isLightMode ? lightInputSurface : 'bg-zinc-900 border-amber-500/30 text-amber-50'
-              }`}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setFooterDotOpen(false);
-                setFooterPasscodeInput('');
-              }}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500"
-              aria-label="Close passcode prompt"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </footer>
-
       {isTheaterMode && activeLiveChannel && (
-        <div className="fixed inset-0 z-50 bg-black/95 flex flex-col">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800 text-white">
-            <span className="text-xs sm:text-sm font-extrabold flex items-center gap-2">
-              <Tv className="w-4 h-4 text-red-500" />
-              {getChannelDisplayName(activeLiveChannel)}
-            </span>
-            <button
-              type="button"
-              onClick={() => setIsTheaterMode(false)}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5"
-            >
-              <X className="w-3.5 h-3.5" /> Exit Theater
-            </button>
+        <div className="fixed inset-0 z-50 bg-black flex flex-col">
+          <div className="h-14 px-4 sm:px-6 bg-slate-950 border-b border-slate-800 flex items-center justify-between text-white">
+            <div className="flex items-center gap-3 min-w-0">
+              <Radio className="w-4 h-4 text-red-500 animate-pulse shrink-0" />
+              <span className="text-xs sm:text-sm font-bold truncate">
+                {getChannelDisplayName(activeLiveChannel)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsTheaterMode(false)}
+                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-bold flex items-center gap-1.5"
+              >
+                <X className="w-3.5 h-3.5" /> Exit (Esc)
+              </button>
+            </div>
           </div>
-          <div className="flex-1 p-2 sm:p-4">
+          <div className="flex-1 bg-black relative">
             <iframe
               src={activeLiveChannel.url}
-              title={getChannelDisplayName(activeLiveChannel)}
-              className="w-full h-full rounded-xl border border-slate-800"
+              title={`${getChannelDisplayName(activeLiveChannel)} Theater`}
+              className="w-full h-full border-0"
               allowFullScreen
             />
           </div>
@@ -5696,37 +5680,37 @@ function CinemaApp() {
 
       {shortcutsModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setShortcutsModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${panelSurface}`}
+            className={`border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl ${panelSurface}`}
           >
-            <div className="flex items-center justify-between">
-              <h3 style={displayTitleStyle} className={`text-base font-extrabold ${headingTextClass}`}>
-                Keyboard Shortcuts
+            <div className={`flex items-center justify-between border-b pb-3 ${lightDividerBorder}`}>
+              <h3 className="text-base font-extrabold flex items-center gap-2">
+                <Keyboard className={`w-4 h-4 ${brandPrimaryText}`} /> Keyboard Shortcuts
               </h3>
               <button
                 type="button"
                 onClick={() => setShortcutsModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-rose-500"
+                className="text-slate-400 hover:text-rose-500"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-2 text-xs">
+            <div className="space-y-2.5 text-xs">
               {[
-                ['/', 'Focus search'],
-                ['Esc', 'Close modals / Theater'],
-                ['1 – 5', 'Switch primary tabs'],
+                ['/', 'Focus search bar'],
+                ['1–5', 'Switch primary tabs'],
                 ['R', 'Shuffle Lucky mix'],
                 ['M', 'Toggle Live Multi-Grid'],
-                ['?', 'Toggle shortcuts']
+                ['Esc', 'Close modals / Theater'],
+                ['?', 'Toggle this guide']
               ].map(([keyCap, desc]) => (
-                <div key={keyCap} className="flex items-center justify-between py-1">
-                  <span className={isLightMode ? 'text-slate-700' : 'text-slate-300'}>{desc}</span>
-                  <kbd className="px-2 py-0.5 rounded bg-slate-800 text-slate-100 font-mono text-[11px]">
+                <div key={keyCap} className="flex items-center justify-between">
+                  <span className={isLightMode ? 'text-slate-700 font-medium' : 'text-slate-300'}>{desc}</span>
+                  <kbd className={`px-2 py-1 border rounded-md font-mono font-bold ${secondaryButtonClass}`}>
                     {keyCap}
                   </kbd>
                 </div>
@@ -5736,22 +5720,113 @@ function CinemaApp() {
         </div>
       )}
 
+      <footer
+        className={`relative border-t py-6 px-4 sm:px-6 text-xs ${
+          isPrivateTokenActive
+            ? 'border-amber-500/20 text-amber-200/55 bg-[#050507]'
+            : isLightMode
+            ? 'border-slate-300/90 text-slate-700 bg-[#eef1f6]'
+            : 'border-slate-800 text-slate-400 bg-[#050507]'
+        }`}
+      >
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-medium">
+            <CheckCircle2 className={`w-3.5 h-3.5 ${isPrivateTokenActive ? 'text-amber-400' : 'text-emerald-600'}`} />
+            <span>
+              {isPrivateTokenActive
+                ? 'Private D1 Vault active'
+                : 'D1 cloud sync active'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setShortcutsModalOpen(true)}
+              className={`${brandAccentText} hover:underline font-semibold flex items-center gap-1`}
+            >
+              <Keyboard className="w-3.5 h-3.5" /> Shortcuts (?)
+            </button>
+
+            {/* Faded admin dot */}
+            <div className="relative flex items-center">
+              <button
+                type="button"
+                onClick={() => setFooterDotOpen((prev) => !prev)}
+                aria-label="Admin vault unlock"
+                title={isPrivateTokenActive ? 'Vault active' : 'Admin'}
+                className={`w-2.5 h-2.5 rounded-full transition ${
+                  isPrivateTokenActive
+                    ? 'bg-amber-400/75 hover:bg-amber-300'
+                    : isLightMode
+                    ? 'bg-slate-400/45 hover:bg-slate-600/75'
+                    : 'bg-slate-600/45 hover:bg-amber-400/75'
+                }`}
+              />
+
+              {footerDotOpen && (
+                <div
+                  className={`absolute bottom-7 right-0 z-50 w-56 p-3 rounded-xl border shadow-2xl space-y-2 ${
+                    isLightMode
+                      ? 'bg-[#f4f6fa] border-slate-300 text-slate-900'
+                      : 'bg-zinc-950 border-amber-500/35 text-amber-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400">
+                      Vault Passcode
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFooterDotOpen(false)}
+                      className="text-slate-400 hover:text-rose-400"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={footerPasscodeInput}
+                    onChange={(e) => handleFooterPasscodeChange(e.target.value)}
+                    placeholder="Enter passcode..."
+                    autoFocus
+                    className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-amber-400/40 ${
+                      isLightMode
+                        ? 'bg-white border-slate-300 text-slate-900'
+                        : 'bg-zinc-900 border-amber-500/30 text-amber-50'
+                    }`}
+                  />
+                  {isPrivateTokenActive && (
+                    <button
+                      type="button"
+                      onClick={toggleSyncProfile}
+                      className="w-full py-1 rounded-lg text-[10px] font-bold bg-zinc-800 hover:bg-zinc-700 text-amber-200 transition"
+                    >
+                      Switch to Public
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </footer>
+
       {showScrollTopBtn && (
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className={`fixed bottom-16 right-4 z-40 p-2.5 rounded-full border shadow-lg transition ${secondaryButtonClass}`}
-          title="Scroll to top"
           aria-label="Scroll to top"
+          className={`fixed bottom-5 right-5 z-40 px-3.5 py-2.5 rounded-full text-xs font-extrabold shadow-xl transition hover:scale-105 ${brandPrimaryBg}`}
         >
-          <ChevronDown className="w-4 h-4 rotate-180" />
+          ↑ Top
         </button>
       )}
 
       {toastMessage && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900/95 text-white text-xs font-bold border border-white/15 shadow-xl flex items-center gap-2">
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          <span>{toastMessage}</span>
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-slate-950 text-white text-xs font-bold shadow-xl border border-slate-800">
+          {toastMessage}
         </div>
       )}
     </div>
