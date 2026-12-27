@@ -958,17 +958,25 @@ function parseCatalogText(rawText) {
   return { items: parsedItems, performersMap: perfMap };
 }
 
+/**
+ * Sorts scenes by addition order (using orderedLinks where index 0 is newest added),
+ * release date, or title.
+ */
 function sortItemsList(list, sortOrder, orderedLinks = null) {
   return [...list].sort((a, b) => {
     if (sortOrder === 'recent_added' && Array.isArray(orderedLinks)) {
       const idxA = orderedLinks.indexOf(a.link);
       const idxB = orderedLinks.indexOf(b.link);
-      return (idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA) - (idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB);
+      const safeA = idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA;
+      const safeB = idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB;
+      return safeA - safeB;
     }
     if (sortOrder === 'oldest_added' && Array.isArray(orderedLinks)) {
       const idxA = orderedLinks.indexOf(a.link);
       const idxB = orderedLinks.indexOf(b.link);
-      return (idxB === -1 ? -1 : idxB) - (idxA === -1 ? -1 : idxA);
+      const safeA = idxA === -1 ? -1 : idxA;
+      const safeB = idxB === -1 ? -1 : idxB;
+      return safeB - safeA;
     }
     if (sortOrder === 'date_desc') {
       return new Date(b.dateStr) - new Date(a.dateStr);
@@ -1007,12 +1015,13 @@ function CinemaApp() {
     return saved === null ? false : saved === 'true';
   });
 
-  // Navigation placement toggle: top bar vs Apple-style bottom bar with larger buttons.
+  // Navigation placement toggle: bottom bar is now the DEFAULT.
   const [bottomNavMode, setBottomNavMode] = useState(() => {
-    return safeGetStorage('vxn_bottom_nav', 'false') === 'true';
+    const saved = safeGetStorage('vxn_bottom_nav', null);
+    return saved === null ? true : saved === 'true';
   });
 
-  // Watched section view mode: regular cards vs compact list (title + performer only).
+  // Watched section view mode: regular cards vs compact list (replicates truncated search results).
   const [watchedViewMode, setWatchedViewMode] = useState(() => {
     const saved = safeGetStorage('vxn_watched_view', 'cards');
     return saved === 'compact' ? 'compact' : 'cards';
@@ -1067,7 +1076,8 @@ function CinemaApp() {
   const [smartFilterChip, setSmartFilterChip] = useState('all');
   const [listStudioFilter, setListStudioFilter] = useState('all');
 
-  // Simplified Watched Scenes controls: heart filter, multi-select for CDN stream playlist
+  // Simplified Watched Scenes controls: search, heart filter, multi-select for CDN stream playlist
+  const [watchedSearchQuery, setWatchedSearchQuery] = useState('');
   const [watchedHeartedOnly, setWatchedHeartedOnly] = useState(false);
   const [selectedPlaylistIds, setSelectedPlaylistIds] = useState([]);
   const [playlistPreviewText, setPlaylistPreviewText] = useState('');
@@ -1791,6 +1801,7 @@ function CinemaApp() {
     setSmartFilterChip('all');
     setListStudioFilter('all');
     setWatchedHeartedOnly(false);
+    setWatchedSearchQuery('');
     setStudioYearFilter('all');
     setStudioMonthFilter('all');
     setStudioVisibleCount(PAGE_BATCH_SIZE);
@@ -2546,6 +2557,7 @@ function CinemaApp() {
   }, [itemsData]);
 
   // Watched scenes include both hearted/watchlist items AND scenes that were rated (former leaderboard).
+  // Preserves `favorites` order first (newest hearted/added at index 0), followed by rated scenes.
   const watchedLinksUnion = useMemo(() => {
     const ratedLinks = itemsData
       .filter((item) => (sceneRatings[item.link || item.id] || 0) > 0 && item.link)
@@ -2555,16 +2567,32 @@ function CinemaApp() {
 
   const watchlistItems = useMemo(() => {
     const byLink = new Map(itemsData.filter((i) => i.link).map((i) => [i.link, i]));
+    const q = watchedSearchQuery.trim();
+    const parsedQuery = q ? parsePowerSearchQuery(q) : null;
+
     const mapped = watchedLinksUnion
       .map((link) => byLink.get(link))
       .filter((item) => {
         if (!item) return false;
         if (listStudioFilter !== 'all' && item.studio !== listStudioFilter) return false;
         if (watchedHeartedOnly && !favorites.includes(item.link)) return false;
+        if (parsedQuery) {
+          const ratingScore = sceneRatings[item.link || item.id] || 0;
+          if (!matchesPowerSearch(item, parsedQuery, ratingScore)) return false;
+        }
         return true;
       });
     return sortItemsList(mapped, watchlistSort, watchedLinksUnion);
-  }, [itemsData, watchedLinksUnion, favorites, listStudioFilter, watchedHeartedOnly, watchlistSort]);
+  }, [
+    itemsData,
+    watchedLinksUnion,
+    favorites,
+    listStudioFilter,
+    watchedHeartedOnly,
+    watchedSearchQuery,
+    sceneRatings,
+    watchlistSort
+  ]);
 
   const watchLaterItems = useMemo(() => {
     const byLink = new Map(itemsData.filter((i) => i.link).map((i) => [i.link, i]));
@@ -3024,6 +3052,12 @@ function CinemaApp() {
     ? 'bg-[#f4f6fa] border-slate-300 text-slate-900 hover:bg-slate-200/80 shadow-2xs'
     : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800';
 
+  const headerGroupSurface = isPrivateTokenActive
+    ? 'bg-zinc-900/90 border border-amber-500/25'
+    : isLightMode
+    ? 'bg-[#e2e6ee]/90 border border-slate-300/90'
+    : 'bg-slate-900/80 border border-slate-700/80';
+
   const performerRecapSummary = useMemo(() => {
     const allPerformers = sortedPerformersList;
     const groups = [
@@ -3159,6 +3193,197 @@ function CinemaApp() {
   }, [liveChannels, liveSearchQuery, getChannelDisplayName, pinnedChannelIds]);
 
   const activeLiveChannel = liveChannels[currentLiveChannelIndex] || liveChannels[0] || null;
+
+  /**
+   * Reusable compact row that replicates the truncated smart search result layout.
+   * Used both in the top-bar quick search dropdown and in the Watched tab compact view.
+   */
+  const renderCompactSceneRow = (item, options = {}) => {
+    const ratingKey = item.link || item.id;
+    const currentRating = sceneRatings[ratingKey] || 0;
+    const isFav = favorites.includes(item.link);
+    const isWatchLater = watchLater.includes(item.link);
+    const isWatchLaterLocked = isWatchLater && isPublicRemovalLocked;
+    const isFavLocked = isFav && isPublicRemovalLocked;
+    const galleryHref = item.galleryLink || buildGalleryUrl(item);
+    const cleanTitle = cleanTrailingHyphens(item.sceneTitle);
+    const studioColors = STUDIO_FILTER_COLORS[item.studio];
+    const itemSelectId = item.id || item.uid;
+    const isSelected = Boolean(options.selectable && options.selectedIds?.includes(itemSelectId));
+
+    return (
+      <div
+        key={item.uid}
+        className={`px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition ${
+          isSelected
+            ? 'bg-amber-500/10'
+            : isPrivateTokenActive
+            ? 'hover:bg-amber-500/10'
+            : darkMode
+            ? 'hover:bg-slate-800/70'
+            : 'hover:bg-slate-200/60'
+        }`}
+      >
+        <div className="min-w-0 flex-1 flex items-start sm:items-center gap-2">
+          {options.selectable && (
+            <button
+              type="button"
+              onClick={() => options.onToggleSelect?.(itemSelectId)}
+              className="shrink-0 mt-0.5 sm:mt-0 text-amber-300 hover:text-amber-200"
+              title={isSelected ? 'Deselect' : 'Select for playlist'}
+            >
+              {isSelected ? (
+                <CheckSquare className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Square className="w-4 h-4 opacity-60" />
+              )}
+            </button>
+          )}
+          <div className="min-w-0 flex-1">
+            <p
+              style={displayTitleStyle}
+              className={`text-xs font-extrabold truncate ${
+                isPrivateTokenActive
+                  ? 'text-amber-50'
+                  : darkMode
+                  ? 'text-white'
+                  : 'text-slate-950'
+              }`}
+              title={cleanTitle}
+            >
+              {cleanTitle}
+            </p>
+            <p
+              className={`text-[11px] sm:text-[10px] mt-0.5 leading-snug break-words ${
+                isPrivateTokenActive
+                  ? 'text-amber-200/60'
+                  : darkMode
+                  ? 'text-slate-400'
+                  : 'text-slate-700'
+              }`}
+            >
+              <span
+                className={`uppercase font-extrabold px-1.5 py-0.5 rounded border mr-1 text-[9px] ${
+                  isLightMode
+                    ? studioColors?.inactiveLight || 'bg-slate-200 text-slate-800 border-slate-300'
+                    : studioColors?.inactiveDark || 'bg-slate-800 text-slate-300 border-slate-700'
+                }`}
+              >
+                {item.studio}
+              </span>
+              {item.performers.length > 0 ? (
+                item.performers.map((perf, idx) => (
+                  <React.Fragment key={perf + idx}>
+                    {idx > 0 && ', '}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectPerformer(perf);
+                      }}
+                      className={`hover:underline cursor-pointer font-bold ${brandAccentText}`}
+                    >
+                      {perf}
+                    </button>
+                  </React.Fragment>
+                ))
+              ) : (
+                <span>{item.dateStr}</span>
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-1.5 shrink-0">
+          {canAccessBookmarkLists && (
+            <>
+              <button
+                type="button"
+                onClick={() => toggleWatchLater(item.link)}
+                aria-disabled={isWatchLaterLocked}
+                className={`p-1.5 rounded-md transition ${
+                  isWatchLaterLocked
+                    ? 'text-sky-500/80 cursor-not-allowed'
+                    : isWatchLater
+                    ? 'text-sky-600'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-sky-400'
+                    : 'text-slate-600 hover:text-sky-700'
+                }`}
+                title={isWatchLater ? 'In Watch Later' : 'Add to Watch Later'}
+              >
+                <Clock className={`w-3.5 h-3.5 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleFavorite(item.link)}
+                aria-disabled={isFavLocked}
+                className={`p-1.5 rounded-md transition ${
+                  isFavLocked
+                    ? 'text-rose-500/80 cursor-not-allowed'
+                    : isFav
+                    ? 'text-rose-600'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-rose-500'
+                    : 'text-slate-600 hover:text-rose-700'
+                }`}
+                title={isFav ? 'Hearted in Watched' : 'Heart scene'}
+              >
+                <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-rose-500' : ''}`} />
+              </button>
+            </>
+          )}
+          <select
+            value={currentRating > 0 ? String(currentRating) : ''}
+            onChange={(e) => {
+              if (e.target.value) rateScene(ratingKey, Number(e.target.value));
+            }}
+            aria-label={`Rate ${cleanTitle}`}
+            className={`px-1.5 py-1 rounded-md border text-[10px] font-extrabold focus:outline-none ${
+              isPrivateTokenActive || darkMode
+                ? 'bg-slate-900 border-slate-700 text-amber-400'
+                : 'bg-amber-100 border-amber-300 text-amber-950'
+            }`}
+          >
+            <option value="">Rate</option>
+            {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
+              <option key={n} value={String(n)}>
+                {n}/10
+              </option>
+            ))}
+          </select>
+          <a
+            href={item.link || '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => options.closeQuickSearch && setQuickSearchOpen(false)}
+            className={`p-1.5 rounded-lg border transition ${
+              isPrivateTokenActive || darkMode
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'
+            }`}
+            title="Watch Scene"
+          >
+            <Play className="w-3.5 h-3.5" />
+          </a>
+          <a
+            href={galleryHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => options.closeQuickSearch && setQuickSearchOpen(false)}
+            className={`p-1.5 rounded-lg border transition ${
+              isPrivateTokenActive || darkMode
+                ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
+                : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300'
+            }`}
+            title="Open Gallery"
+          >
+            <Images className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      </div>
+    );
+  };
 
   const renderSceneCard = (
     item,
@@ -3601,14 +3826,14 @@ function CinemaApp() {
     }
   ];
 
-  // Primary Apple-style bottom bar tabs (big, touch-friendly)
+  // Primary compact floating bottom bar tabs
   const bottomBarTabs = [
-    { id: 'home', label: 'Home', icon: <Home className="w-5 h-5" /> },
-    { id: 'live', label: 'Live', icon: <Radio className="w-5 h-5" /> },
-    { id: 'lucky', label: 'Lucky', icon: <Dices className="w-5 h-5" /> },
-    { id: 'performers', label: 'Cast', icon: <Users className="w-5 h-5" /> },
+    { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
+    { id: 'live', label: 'Live', icon: <Radio className="w-4 h-4" /> },
+    { id: 'lucky', label: 'Lucky', icon: <Dices className="w-4 h-4" /> },
+    { id: 'performers', label: 'Cast', icon: <Users className="w-4 h-4" /> },
     ...(canAccessBookmarkLists
-      ? [{ id: 'watchlist', label: 'Watched', icon: <Heart className="w-5 h-5" /> }]
+      ? [{ id: 'watchlist', label: 'Watched', icon: <Heart className="w-4 h-4" /> }]
       : [])
   ];
 
@@ -3673,397 +3898,239 @@ function CinemaApp() {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {/* Compact header search bar: shown on non-home tabs AND on homepage when scrolled down */}
-            {shouldShowHeaderSearch && (
-              <div ref={topBarSearchContainerRef} className="relative flex items-center">
-                {!quickSearchExpanded && !(currentTab === 'home' && showStickyHomeSearch) ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickSearchExpanded(true);
-                      setTimeout(() => {
-                        topBarSearchInputRef.current?.focus();
-                        if (currentTab !== 'home' && quickSearchQuery.trim().length > 0) {
-                          setQuickSearchOpen(true);
-                        }
-                      }, 20);
-                    }}
-                    className={`p-1.5 rounded-lg border transition ${
-                      isPrivateTokenActive
-                        ? 'bg-zinc-900 border-amber-500/30 text-amber-300 hover:bg-zinc-800'
-                        : darkMode
-                        ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700 hover:text-white'
-                        : 'bg-[#e9edf4] border-slate-300 text-slate-800 hover:bg-slate-200'
-                    }`}
-                    title="Smart Quick Search (Press /)"
-                    aria-label="Open smart quick catalog search"
-                  >
-                    <Search className="w-4 h-4" />
-                  </button>
-                ) : (
-                  <div className="relative flex items-center">
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 text-slate-500 pointer-events-none" />
-                    <input
-                      ref={topBarSearchInputRef}
-                      type="text"
-                      value={currentTab === 'home' ? searchInput : quickSearchQuery}
-                      onFocus={() => {
-                        if (currentTab !== 'home' && quickSearchQuery.trim().length > 0) {
-                          setQuickSearchOpen(true);
-                        }
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Group 1: Search & Nav Placement */}
+            <div className={`flex items-center gap-0.5 p-0.5 rounded-xl ${headerGroupSurface}`}>
+              {shouldShowHeaderSearch && (
+                <div ref={topBarSearchContainerRef} className="relative flex items-center">
+                  {!quickSearchExpanded && !(currentTab === 'home' && showStickyHomeSearch) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickSearchExpanded(true);
+                        setTimeout(() => {
+                          topBarSearchInputRef.current?.focus();
+                          if (currentTab !== 'home' && quickSearchQuery.trim().length > 0) {
+                            setQuickSearchOpen(true);
+                          }
+                        }, 20);
                       }}
-                      onChange={(e) => {
-                        if (currentTab === 'home') {
-                          syncHomeSearchQuery(e.target.value);
-                        } else {
-                          handleQuickTopBarSearch(e.target.value);
-                        }
-                      }}
-                      placeholder={
-                        currentTab === 'home'
-                          ? 'Search scenes...'
-                          : 'Smart search (studio:, rating:>=8)...'
-                      }
-                      aria-label="Compact catalog search"
-                      className={`w-36 sm:w-56 pl-7 pr-6 py-1.5 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 ${brandInputFocus} transition-all duration-200 border ${
+                      className={`p-1.5 rounded-lg transition ${
                         isPrivateTokenActive
-                          ? 'bg-zinc-900 border-amber-500/35 text-amber-50 placeholder-amber-200/40'
+                          ? 'text-amber-300 hover:bg-amber-500/15'
                           : darkMode
-                          ? 'bg-[#131c2e] border-slate-700/80 text-white placeholder-slate-400'
-                          : 'bg-[#e9edf4] border-slate-300 text-slate-950 placeholder-slate-500 focus:bg-white'
+                          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          : 'text-slate-800 hover:bg-slate-300/60'
                       }`}
-                    />
-                    {(currentTab === 'home' ? searchInput.length > 0 : true) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (currentTab === 'home') {
-                            syncHomeSearchQuery('');
-                          } else {
-                            setQuickSearchQuery('');
-                            setQuickSearchOpen(false);
-                            setQuickSearchExpanded(false);
+                      title="Smart Quick Search (Press /)"
+                      aria-label="Open smart quick catalog search"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <div className="relative flex items-center">
+                      <Search className="w-3.5 h-3.5 absolute left-2 text-slate-500 pointer-events-none" />
+                      <input
+                        ref={topBarSearchInputRef}
+                        type="text"
+                        value={currentTab === 'home' ? searchInput : quickSearchQuery}
+                        onFocus={() => {
+                          if (currentTab !== 'home' && quickSearchQuery.trim().length > 0) {
+                            setQuickSearchOpen(true);
                           }
                         }}
-                        className={`absolute right-1.5 text-slate-500 ${brandPrimaryHoverText} transition`}
-                        title="Clear / Close Search"
-                        aria-label="Clear or close compact search"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {currentTab !== 'home' && quickSearchOpen && quickSearchQuery.trim().length > 0 && (
-                  <div
-                    className={`fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-14 sm:top-full sm:mt-2 sm:w-[28rem] max-h-[70vh] overflow-y-auto rounded-2xl border shadow-2xl z-50 ${
-                      isPrivateTokenActive
-                        ? 'bg-[#111016] border-amber-500/40 text-amber-50'
-                        : darkMode
-                        ? 'bg-[#131c2e] border-slate-700/90 text-slate-100'
-                        : 'bg-[#f4f6fa] border-slate-300 text-slate-950'
-                    }`}
-                  >
-                    {quickSearchResults.length === 0 ? (
-                      <div className="px-4 py-5 text-center text-xs text-slate-500 font-medium">
-                        No matching scenes found.
-                      </div>
-                    ) : (
-                      <div
-                        className={`divide-y ${
-                          isLightMode ? 'divide-slate-300/80' : 'divide-slate-800'
+                        onChange={(e) => {
+                          if (currentTab === 'home') {
+                            syncHomeSearchQuery(e.target.value);
+                          } else {
+                            handleQuickTopBarSearch(e.target.value);
+                          }
+                        }}
+                        placeholder={
+                          currentTab === 'home'
+                            ? 'Search scenes...'
+                            : 'Smart search...'
+                        }
+                        aria-label="Compact catalog search"
+                        className={`w-32 sm:w-52 pl-7 pr-6 py-1 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 ${brandInputFocus} transition-all duration-200 ${
+                          isPrivateTokenActive
+                            ? 'bg-zinc-950 text-amber-50 placeholder-amber-200/40'
+                            : darkMode
+                            ? 'bg-[#131c2e] text-white placeholder-slate-400'
+                            : 'bg-white text-slate-950 placeholder-slate-500'
                         }`}
-                      >
-                        {quickSearchResults.map((item) => {
-                          const ratingKey = item.link || item.id;
-                          const currentRating = sceneRatings[ratingKey] || 0;
-                          const isFav = favorites.includes(item.link);
-                          const isWatchLater = watchLater.includes(item.link);
-                          const isWatchLaterLocked = isWatchLater && isPublicRemovalLocked;
-                          const isFavLocked = isFav && isPublicRemovalLocked;
-                          const galleryHref = item.galleryLink || buildGalleryUrl(item);
-                          const cleanTitle = cleanTrailingHyphens(item.sceneTitle);
-                          const studioColors = STUDIO_FILTER_COLORS[item.studio];
+                      />
+                      {(currentTab === 'home' ? searchInput.length > 0 : true) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (currentTab === 'home') {
+                              syncHomeSearchQuery('');
+                            } else {
+                              setQuickSearchQuery('');
+                              setQuickSearchOpen(false);
+                              setQuickSearchExpanded(false);
+                            }
+                          }}
+                          className={`absolute right-1.5 text-slate-500 ${brandPrimaryHoverText} transition`}
+                          title="Clear / Close Search"
+                          aria-label="Clear or close compact search"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
 
-                          return (
-                            <div
-                              key={item.uid}
-                              className={`px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition ${
-                                isPrivateTokenActive
-                                  ? 'hover:bg-amber-500/10'
-                                  : darkMode
-                                  ? 'hover:bg-slate-800/70'
-                                  : 'hover:bg-slate-200/60'
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <p
-                                  style={displayTitleStyle}
-                                  className={`text-xs font-extrabold truncate ${
-                                    isPrivateTokenActive
-                                      ? 'text-amber-50'
-                                      : darkMode
-                                      ? 'text-white'
-                                      : 'text-slate-950'
-                                  }`}
-                                  title={cleanTitle}
-                                >
-                                  {cleanTitle}
-                                </p>
-                                <p
-                                  className={`text-[11px] sm:text-[10px] mt-0.5 leading-snug break-words ${
-                                    isPrivateTokenActive
-                                      ? 'text-amber-200/60'
-                                      : darkMode
-                                      ? 'text-slate-400'
-                                      : 'text-slate-700'
-                                  }`}
-                                >
-                                  <span
-                                    className={`uppercase font-extrabold px-1.5 py-0.5 rounded border mr-1 text-[9px] ${
-                                      isLightMode
-                                        ? studioColors?.inactiveLight || 'bg-slate-200 text-slate-800 border-slate-300'
-                                        : studioColors?.inactiveDark || 'bg-slate-800 text-slate-300 border-slate-700'
-                                    }`}
-                                  >
-                                    {item.studio}
-                                  </span>
-                                  {item.performers.length > 0 ? (
-                                    item.performers.map((perf, idx) => (
-                                      <React.Fragment key={perf + idx}>
-                                        {idx > 0 && ', '}
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            selectPerformer(perf);
-                                          }}
-                                          className={`hover:underline cursor-pointer font-bold ${brandAccentText}`}
-                                        >
-                                          {perf}
-                                        </button>
-                                      </React.Fragment>
-                                    ))
-                                  ) : (
-                                    <span>{item.dateStr}</span>
-                                  )}
-                                </p>
-                              </div>
-
-                              <div className="flex items-center justify-end gap-1.5 shrink-0">
-                                {canAccessBookmarkLists && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => toggleWatchLater(item.link)}
-                                      aria-disabled={isWatchLaterLocked}
-                                      className={`p-1.5 rounded-md transition ${
-                                        isWatchLaterLocked
-                                          ? 'text-sky-500/80 cursor-not-allowed'
-                                          : isWatchLater
-                                          ? 'text-sky-600'
-                                          : darkMode
-                                          ? 'text-slate-400 hover:text-sky-400'
-                                          : 'text-slate-600 hover:text-sky-700'
-                                      }`}
-                                      title={isWatchLater ? 'In Watch Later' : 'Add to Watch Later'}
-                                    >
-                                      <Clock
-                                        className={`w-3.5 h-3.5 ${isWatchLater ? 'fill-sky-500/20' : ''}`}
-                                      />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => toggleFavorite(item.link)}
-                                      aria-disabled={isFavLocked}
-                                      className={`p-1.5 rounded-md transition ${
-                                        isFavLocked
-                                          ? 'text-rose-500/80 cursor-not-allowed'
-                                          : isFav
-                                          ? 'text-rose-600'
-                                          : darkMode
-                                          ? 'text-slate-400 hover:text-rose-500'
-                                          : 'text-slate-600 hover:text-rose-700'
-                                      }`}
-                                      title={isFav ? 'Hearted in Watched' : 'Heart scene'}
-                                    >
-                                      <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-rose-500' : ''}`} />
-                                    </button>
-                                  </>
-                                )}
-                                <select
-                                  value={currentRating > 0 ? String(currentRating) : ''}
-                                  onChange={(e) => {
-                                    if (e.target.value) rateScene(ratingKey, Number(e.target.value));
-                                  }}
-                                  aria-label={`Rate ${cleanTitle}`}
-                                  className={`px-1.5 py-1 rounded-md border text-[10px] font-extrabold focus:outline-none ${
-                                    isPrivateTokenActive || darkMode
-                                      ? 'bg-slate-900 border-slate-700 text-amber-400'
-                                      : 'bg-amber-100 border-amber-300 text-amber-950'
-                                  }`}
-                                >
-                                  <option value="">Rate</option>
-                                  {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
-                                    <option key={n} value={String(n)}>
-                                      {n}/10
-                                    </option>
-                                  ))}
-                                </select>
-                                <a
-                                  href={item.link || '#'}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={() => setQuickSearchOpen(false)}
-                                  className={`p-1.5 rounded-lg border transition ${
-                                    isPrivateTokenActive || darkMode
-                                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                                      : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'
-                                  }`}
-                                  title="Watch Scene"
-                                >
-                                  <Play className="w-3.5 h-3.5" />
-                                </a>
-                                <a
-                                  href={galleryHref}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={() => setQuickSearchOpen(false)}
-                                  className={`p-1.5 rounded-lg border transition ${
-                                    isPrivateTokenActive || darkMode
-                                      ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
-                                      : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300'
-                                  }`}
-                                  title="Open Gallery"
-                                >
-                                  <Images className="w-3.5 h-3.5" />
-                                </a>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Toggle between Top Bar Navigation and Apple-style Bottom Bar Navigation */}
-            <button
-              type="button"
-              onClick={() => {
-                setBottomNavMode((prev) => !prev);
-                showToast(
-                  !bottomNavMode ? 'Bottom Bar Navigation enabled' : 'Top Bar Navigation enabled'
-                );
-              }}
-              className={`p-1.5 rounded-lg border transition ${
-                bottomNavMode
-                  ? `${brandPrimaryBg} border-transparent`
-                  : isPrivateTokenActive
-                  ? 'bg-zinc-900 border-amber-500/30 text-amber-300 hover:bg-zinc-800'
-                  : darkMode
-                  ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
-                  : 'bg-[#e9edf4] border-slate-300 text-slate-800 hover:bg-slate-200'
-              }`}
-              title={
-                bottomNavMode
-                  ? 'Switch to Top Bar Navigation'
-                  : 'Switch to Bottom Bar Navigation (Apple-style)'
-              }
-              aria-label="Toggle bottom bar navigation"
-            >
-              {bottomNavMode ? (
-                <PanelBottom className="w-4 h-4" />
-              ) : (
-                <PanelTop className="w-4 h-4" />
+                  {currentTab !== 'home' && quickSearchOpen && quickSearchQuery.trim().length > 0 && (
+                    <div
+                      className={`fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-14 sm:top-full sm:mt-2 sm:w-[28rem] max-h-[70vh] overflow-y-auto rounded-2xl border shadow-2xl z-50 ${
+                        isPrivateTokenActive
+                          ? 'bg-[#111016] border-amber-500/40 text-amber-50'
+                          : darkMode
+                          ? 'bg-[#131c2e] border-slate-700/90 text-slate-100'
+                          : 'bg-[#f4f6fa] border-slate-300 text-slate-950'
+                      }`}
+                    >
+                      {quickSearchResults.length === 0 ? (
+                        <div className="px-4 py-5 text-center text-xs text-slate-500 font-medium">
+                          No matching scenes found.
+                        </div>
+                      ) : (
+                        <div
+                          className={`divide-y ${
+                            isLightMode ? 'divide-slate-300/80' : 'divide-slate-800'
+                          }`}
+                        >
+                          {quickSearchResults.map((item) =>
+                            renderCompactSceneRow(item, { closeQuickSearch: true })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
-            </button>
 
-            <a
-              href="https://vxngallery.vercel.app/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold text-white bg-gradient-to-r from-rose-500 via-amber-500 to-indigo-500 hover:opacity-90 transition shadow-2xs flex items-center gap-1"
-              title="Open VXN Gallery"
-            >
-              <Images className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">VXN Gallery</span>
-            </a>
-
-            {canAccessBookmarkLists && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => switchTab('watchlater')}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                    currentTab === 'watchlater'
-                      ? 'bg-sky-600 text-white'
-                      : isPrivateTokenActive
-                      ? 'bg-zinc-900 hover:bg-zinc-800 text-amber-100 border border-amber-500/25'
-                      : darkMode
-                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                      : 'bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-300'
-                  }`}
-                  title="Watch Later"
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>({watchLater.length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => switchTab('watchlist')}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                    currentTab === 'watchlist'
-                      ? `${brandPrimaryBg}`
-                      : isPrivateTokenActive
-                      ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35'
-                      : darkMode
-                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                      : `${brandPrimaryBg} ${brandPrimaryHoverBg}`
-                  }`}
-                  title="Watched Scenes (includes rated scenes)"
-                >
-                  <Heart className="w-3.5 h-3.5" />
-                  <span>({watchedLinksUnion.length})</span>
-                </button>
-              </>
-            )}
-
-            {!isPrivateTokenActive && (
               <button
                 type="button"
-                onClick={() => setDarkMode((prev) => !prev)}
-                className={`p-1.5 rounded-lg border transition ${
-                  darkMode
-                    ? 'bg-slate-800 border-slate-700 text-amber-400 hover:bg-slate-700'
-                    : 'bg-[#e9edf4] border-slate-300 text-slate-800 hover:bg-slate-200'
+                onClick={() => {
+                  setBottomNavMode((prev) => !prev);
+                  showToast(
+                    !bottomNavMode ? 'Bottom Bar Navigation enabled' : 'Top Bar Navigation enabled'
+                  );
+                }}
+                className={`p-1.5 rounded-lg transition ${
+                  bottomNavMode
+                    ? `${brandPrimaryBg}`
+                    : isPrivateTokenActive
+                    ? 'text-amber-300 hover:bg-amber-500/15'
+                    : darkMode
+                    ? 'text-slate-300 hover:bg-slate-800'
+                    : 'text-slate-800 hover:bg-slate-300/60'
                 }`}
-                title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                aria-label="Toggle Dark or Light Mode"
+                title={
+                  bottomNavMode
+                    ? 'Switch to Top Bar Navigation'
+                    : 'Switch to Bottom Bar Navigation'
+                }
+                aria-label="Toggle bottom bar navigation"
               >
-                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                {bottomNavMode ? (
+                  <PanelBottom className="w-3.5 h-3.5" />
+                ) : (
+                  <PanelTop className="w-3.5 h-3.5" />
+                )}
               </button>
-            )}
+            </div>
 
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className={`${bottomNavMode ? '' : 'lg:hidden'} p-1.5 rounded-lg transition ${
-                isPrivateTokenActive
-                  ? 'bg-zinc-900 hover:bg-zinc-800 text-amber-200 border border-amber-500/25'
-                  : darkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                  : 'bg-[#e9edf4] hover:bg-slate-200 text-slate-900 border border-slate-300'
-              }`}
-              aria-label="Toggle Menu"
-            >
-              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-            </button>
+            {/* Group 2: Gallery & Bookmark Lists */}
+            <div className={`flex items-center gap-0.5 p-0.5 rounded-xl ${headerGroupSurface}`}>
+              <a
+                href="https://vxngallery.vercel.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2 py-1 rounded-lg text-[11px] font-extrabold text-white bg-gradient-to-r from-rose-500 via-amber-500 to-indigo-500 hover:opacity-90 transition flex items-center gap-1"
+                title="Open VXN Gallery"
+              >
+                <Images className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Gallery</span>
+              </a>
+
+              {canAccessBookmarkLists && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('watchlater')}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 ${
+                      currentTab === 'watchlater'
+                        ? 'bg-sky-600 text-white'
+                        : isPrivateTokenActive
+                        ? 'text-amber-100 hover:bg-amber-500/15'
+                        : darkMode
+                        ? 'text-slate-200 hover:bg-slate-800'
+                        : 'text-sky-900 hover:bg-sky-200/70'
+                    }`}
+                    title="Watch Later"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>{watchLater.length}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => switchTab('watchlist')}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 ${
+                      currentTab === 'watchlist'
+                        ? `${brandPrimaryBg}`
+                        : isPrivateTokenActive
+                        ? 'text-amber-300 hover:bg-amber-500/20'
+                        : darkMode
+                        ? 'text-slate-200 hover:bg-slate-800'
+                        : 'text-rose-700 hover:bg-rose-100'
+                    }`}
+                    title="Watched Scenes"
+                  >
+                    <Heart className="w-3.5 h-3.5" />
+                    <span>{watchedLinksUnion.length}</span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* Group 3: Theme & Menu */}
+            <div className={`flex items-center gap-0.5 p-0.5 rounded-xl ${headerGroupSurface}`}>
+              {!isPrivateTokenActive && (
+                <button
+                  type="button"
+                  onClick={() => setDarkMode((prev) => !prev)}
+                  className={`p-1.5 rounded-lg transition ${
+                    darkMode
+                      ? 'text-amber-400 hover:bg-slate-800'
+                      : 'text-slate-800 hover:bg-slate-300/60'
+                  }`}
+                  title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                  aria-label="Toggle Dark or Light Mode"
+                >
+                  {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                className={`${bottomNavMode ? '' : 'lg:hidden'} p-1.5 rounded-lg transition ${
+                  isPrivateTokenActive
+                    ? 'text-amber-200 hover:bg-amber-500/15'
+                    : darkMode
+                    ? 'text-slate-200 hover:bg-slate-800'
+                    : 'text-slate-900 hover:bg-slate-300/60'
+                }`}
+                aria-label="Toggle Menu"
+              >
+                {mobileMenuOpen ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -4096,7 +4163,7 @@ function CinemaApp() {
         )}
       </header>
 
-      <main className={`flex-grow ${bottomNavMode ? 'pb-32' : 'pb-20'}`}>
+      <main className={`flex-grow ${bottomNavMode ? 'pb-24' : 'pb-20'}`}>
         <section className={`relative border-b pt-9 pb-9 px-4 sm:px-6 overflow-hidden ${heroShellSurface}`}>
           <div className="max-w-4xl mx-auto text-center space-y-5">
             <div className="space-y-2">
@@ -5309,9 +5376,9 @@ function CinemaApp() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 style={displayTitleStyle} className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}>
-                        <Users className={`w-5 h-5 ${brandPrimaryText}`} /> Performers Directory
+                        <Users className={`w-5 h-5 ${brandPrimaryText}`} /> Cast Directory
                       </h3>
-                      <span className={`text-xs font-bold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                      <span className={`text-xs font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
                         ({directoryPerformers.length})
                       </span>
                     </div>
@@ -5319,20 +5386,21 @@ function CinemaApp() {
                       <button
                         type="button"
                         onClick={() => setRecapViewOpen((prev) => !prev)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border flex items-center gap-1.5 transition ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
                           recapViewOpen
                             ? `${brandPrimaryBg} border-transparent`
                             : secondaryButtonClass
                         }`}
                       >
-                        <MessageSquareText className="w-3.5 h-3.5" /> Recap
+                        <Sparkles className="w-3.5 h-3.5 inline mr-1" />
+                        Recap
                       </button>
                       <button
                         type="button"
                         onClick={exportAllTiersAsMessageTxt}
-                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1.5 ${secondaryButtonClass}`}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${secondaryButtonClass}`}
                       >
-                        <Download className="w-3.5 h-3.5" /> Export Tiers
+                        <MessageSquareText className="w-3.5 h-3.5" /> Export Tiers
                       </button>
                     </div>
                   </div>
@@ -5341,514 +5409,369 @@ function CinemaApp() {
                     <div
                       className={`p-4 rounded-xl border space-y-3 ${
                         isLightMode
-                          ? 'bg-[#e6eaf0] border-slate-300'
-                          : 'bg-slate-950/60 border-slate-700'
+                          ? 'bg-[#e9edf4] border-slate-300'
+                          : 'bg-slate-950/70 border-slate-800'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-xs font-extrabold uppercase tracking-wider">
-                          Quick Recap Message
-                        </span>
+                      <p className={`text-xs font-bold ${isLightMode ? 'text-slate-800' : 'text-slate-200'}`}>
+                        {performerRecapSummary.captionText ||
+                          'Follow or rank performers to generate a recap summary.'}
+                      </p>
+                      {performerRecapSummary.captionText && (
                         <button
                           type="button"
                           onClick={() =>
                             copyTextWithFallback(
                               performerRecapSummary.captionText,
                               'recap',
-                              'Copied performer recap!'
+                              'Recap caption copied!'
                             )
                           }
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 ${brandPrimaryBg}`}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold ${brandPrimaryBg}`}
                         >
-                          {copiedFlag === 'recap' ? (
-                            <CheckCheck className="w-3.5 h-3.5" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          Copy
+                          {copiedFlag === 'recap' ? 'Copied!' : 'Copy Recap'}
                         </button>
-                      </div>
-                      <p className={`text-xs font-medium break-words ${isLightMode ? 'text-slate-900' : 'text-slate-200'}`}>
-                        {performerRecapSummary.captionText ||
-                          'Favourite or rank performers to generate your recap.'}
-                      </p>
+                      )}
                     </div>
                   )}
 
                   <div className="flex flex-col sm:flex-row gap-2">
-                    <div className="relative flex-1">
-                      <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-500" />
-                      <input
-                        type="text"
-                        value={perfSearchQuery}
-                        onChange={(e) => setPerfSearchQuery(e.target.value)}
-                        placeholder="Search performer name..."
-                        className={`w-full pl-8 pr-3 py-2 border rounded-xl text-xs font-semibold ${
-                          isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100'
-                        }`}
-                      />
-                    </div>
+                    <input
+                      type="text"
+                      value={perfSearchQuery}
+                      onChange={(e) => setPerfSearchQuery(e.target.value)}
+                      placeholder="Search performers..."
+                      className={`flex-1 px-3.5 py-2 rounded-xl border text-xs font-medium ${
+                        isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-white'
+                      }`}
+                    />
                     <select
                       value={perfSort}
                       onChange={(e) => setPerfSort(e.target.value)}
-                      className={`px-3 py-2 border rounded-xl text-xs font-bold ${
-                        isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100'
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold ${
+                        isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-white'
                       }`}
                     >
                       <option value="followed">Favourites First</option>
                       <option value="count_desc">Most Scenes</option>
                       <option value="count_asc">Fewest Scenes</option>
-                      <option value="name_asc">Name A–Z</option>
+                      <option value="name_asc">Name: A to Z</option>
                     </select>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {directoryPerformers.map(({ name, rank, followed, count }) => {
-                    const tierObj = PERFORMER_TIER_RANKS.find((t) => t.id === rank);
-                    return (
-                      <button
-                        key={name}
-                        type="button"
-                        onClick={() => selectPerformer(name)}
-                        className={`p-3.5 rounded-2xl border text-left transition flex items-center justify-between gap-2 ${cardSurfaceDefault}`}
-                      >
-                        <div className="min-w-0">
-                          <p
-                            style={displayTitleStyle}
-                            className={`text-sm font-extrabold truncate flex items-center gap-1.5 ${headingTextClass}`}
-                          >
-                            {followed && (
-                              <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500 shrink-0" />
-                            )}
-                            <span className="truncate">{name}</span>
-                          </p>
-                          <p className={`text-[11px] font-semibold mt-0.5 ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
-                            {count} scene{count === 1 ? '' : 's'}
-                          </p>
-                        </div>
-                        {tierObj && (
-                          <span
-                            className={`text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full border shrink-0 ${tierObj.badge}`}
-                          >
-                            {tierObj.label}
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                  {directoryPerformers.map(({ name, rank, followed, count }) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => selectPerformer(name)}
+                      className={`p-3.5 rounded-2xl border text-left transition flex flex-col justify-between gap-2 ${cardSurfaceDefault}`}
+                    >
+                      <div className="flex items-start justify-between gap-1.5">
+                        <span className={`text-xs sm:text-sm font-extrabold leading-snug break-words ${headingTextClass}`}>
+                          {name}
+                        </span>
+                        {followed && (
+                          <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500 shrink-0" />
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-1 flex-wrap">
+                        <span className={`text-[10px] font-bold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                          {count} scene{count === 1 ? '' : 's'}
+                        </span>
+                        {rank && (
+                          <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-500 border border-amber-500/30">
+                            {rank}
                           </span>
                         )}
-                      </button>
-                    );
-                  })}
+                      </div>
+                    </button>
+                  ))}
                 </div>
               </div>
             )
           ) : currentTab === 'watchlist' ? (
-            !canAccessBookmarkLists ? (
-              <div className={`text-center py-20 border rounded-2xl px-4 ${panelSurface}`}>
-                <Heart className="w-10 h-10 mx-auto mb-3 text-slate-500" />
-                <p className="text-sm font-semibold">Watched Scenes is locked in public mode.</p>
-              </div>
-            ) : (
-              <div className="space-y-6">
-                <div className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${panelSurface}`}>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <h3 style={displayTitleStyle} className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}>
-                        <Heart className="w-5 h-5 text-rose-500 fill-rose-500" /> Watched Scenes
-                      </h3>
-                      <span className={`text-xs font-bold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+            <div className="space-y-4">
+              {/* Simplified Watched Scenes Header & Search */}
+              <div className={`border rounded-2xl p-4 space-y-3 ${panelSurface}`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h3
+                      style={displayTitleStyle}
+                      className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
+                    >
+                      <Heart className="w-5 h-5 text-rose-500 fill-rose-500" />
+                      <span>Watched</span>
+                      <span className={`text-xs font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
                         ({watchlistItems.length})
                       </span>
+                    </h3>
+                  </div>
+
+                  {/* Grouped toolbar actions */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* View Switcher Group */}
+                    <div className={`inline-flex items-center gap-0.5 p-0.5 rounded-xl ${headerGroupSurface}`}>
+                      <button
+                        type="button"
+                        onClick={() => setWatchedViewMode('cards')}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                          watchedViewMode === 'cards'
+                            ? `${brandPrimaryBg}`
+                            : isLightMode
+                            ? 'text-slate-700 hover:bg-slate-300/60'
+                            : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5" /> Cards
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWatchedViewMode('compact')}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                          watchedViewMode === 'compact'
+                            ? `${brandPrimaryBg}`
+                            : isLightMode
+                            ? 'text-slate-700 hover:bg-slate-300/60'
+                            : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <List className="w-3.5 h-3.5" /> Compact
+                      </button>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {/* View Mode Toggle: Regular Cards vs Compact (title + performer only) */}
-                      <div
-                        className={`inline-flex items-center p-0.5 rounded-xl border ${
-                          isPrivateTokenActive
-                            ? 'bg-zinc-950 border-amber-500/30'
-                            : isLightMode
-                            ? 'bg-[#e6eaf0] border-slate-300'
-                            : 'bg-slate-950 border-slate-700'
-                        }`}
-                        role="group"
-                        aria-label="Watched view mode"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setWatchedViewMode('cards')}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-                            watchedViewMode === 'cards'
-                              ? `${brandPrimaryBg} shadow-2xs`
-                              : isLightMode
-                              ? 'text-slate-700 hover:text-slate-950'
-                              : 'text-slate-400 hover:text-white'
-                          }`}
-                          title="Regular card view"
-                        >
-                          <LayoutGrid className="w-3.5 h-3.5" />
-                          <span>Cards</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setWatchedViewMode('compact')}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-                            watchedViewMode === 'compact'
-                              ? `${brandPrimaryBg} shadow-2xs`
-                              : isLightMode
-                              ? 'text-slate-700 hover:text-slate-950'
-                              : 'text-slate-400 hover:text-white'
-                          }`}
-                          title="Compact view (titles and performers)"
-                        >
-                          <List className="w-3.5 h-3.5" />
-                          <span>Compact</span>
-                        </button>
-                      </div>
-
-                      {/* Heart-only filter button */}
-                      <button
-                        type="button"
-                        onClick={() => setWatchedHeartedOnly((prev) => !prev)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
-                          watchedHeartedOnly
-                            ? 'bg-rose-600 text-white border-rose-500'
-                            : secondaryButtonClass
-                        }`}
-                        title="Show only scenes you hearted"
-                      >
-                        <Heart className={`w-3.5 h-3.5 ${watchedHeartedOnly ? 'fill-white' : 'text-rose-500'}`} />
-                        <span>Hearted ({favorites.length})</span>
-                      </button>
-
-                      {/* Sort dropdown */}
-                      <select
-                        value={watchlistSort}
-                        onChange={(e) => setWatchlistSort(e.target.value)}
-                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold ${
-                          isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100'
-                        }`}
-                      >
-                        <option value="recent_added">Recently Added</option>
-                        <option value="oldest_added">Oldest Added</option>
-                        <option value="date_desc">Release: Newest</option>
-                        <option value="date_asc">Release: Oldest</option>
-                        <option value="title_asc">Title A–Z</option>
-                      </select>
-
-                      <button
-                        type="button"
-                        onClick={() => exportWatchlist('txt')}
-                        className={`px-2.5 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1 ${secondaryButtonClass}`}
-                        title="Export Watched TXT"
-                      >
-                        <Download className="w-3.5 h-3.5" /> TXT
-                      </button>
+                    {/* Backup Group */}
+                    <div className={`inline-flex items-center gap-0.5 p-0.5 rounded-xl ${headerGroupSurface}`}>
                       <button
                         type="button"
                         onClick={() => exportWatchlist('json')}
-                        className={`px-2.5 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1 ${secondaryButtonClass}`}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                          isLightMode ? 'text-slate-800 hover:bg-slate-300/60' : 'text-slate-200 hover:bg-slate-800'
+                        }`}
                         title="Export Watched JSON"
                       >
-                        <Download className="w-3.5 h-3.5" /> JSON
+                        <Download className="w-3.5 h-3.5" /> Export
                       </button>
                       <button
                         type="button"
                         onClick={() => importFileInputRef.current?.click()}
-                        className={`px-2.5 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1 ${secondaryButtonClass}`}
-                        title="Import Watched"
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                          isLightMode ? 'text-slate-800 hover:bg-slate-300/60' : 'text-slate-200 hover:bg-slate-800'
+                        }`}
+                        title="Import Watched JSON/TXT"
                       >
                         <Upload className="w-3.5 h-3.5" /> Import
                       </button>
                       <input
                         ref={importFileInputRef}
                         type="file"
-                        accept=".txt,.json"
+                        accept=".json,.txt"
                         onChange={handleImportWatchlist}
                         className="hidden"
                       />
                     </div>
                   </div>
+                </div>
 
-                  {/* Private Vault CDN Stream Playlist Controls */}
-                  {isPrivateTokenActive && (
-                    <div className="pt-3 border-t border-amber-500/20 flex flex-col gap-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                            <ListVideo className="w-4 h-4" />
-                            <span>CDN Stream Playlist</span>
-                          </span>
-                          <span className="text-[11px] font-semibold text-amber-200/70">
-                            ({selectedPlaylistIds.length} selected)
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={handleSelectAllOrClearPlaylist}
-                            className="px-3 py-1.5 rounded-xl text-xs font-bold border border-amber-500/35 bg-zinc-900 text-amber-200 hover:bg-zinc-800 transition"
-                          >
-                            {watchlistItems.length > 0 &&
-                            watchlistItems.every((item) =>
-                              selectedPlaylistIds.includes(item.id || item.uid)
-                            )
-                              ? 'Clear Selection'
-                              : 'Select All'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleBuildCdnStreamPlaylist}
-                            className="px-3.5 py-1.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-amber-400 to-yellow-400 text-zinc-950 hover:opacity-90 transition flex items-center gap-1.5"
-                          >
-                            {copiedFlag === 'cdnPlaylist' ? (
-                              <CheckCheck className="w-3.5 h-3.5" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                            <span>Build CDN Playlist</span>
-                          </button>
-                          {playlistPreviewText && (
-                            <button
-                              type="button"
-                              onClick={handleDownloadCdnPlaylist}
-                              className="px-3 py-1.5 rounded-xl text-xs font-bold border border-amber-500/35 bg-zinc-900 text-amber-200 hover:bg-zinc-800 transition flex items-center gap-1.5"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>.M3U</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                {/* Search + Filter + Sort Row */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-500 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={watchedSearchQuery}
+                      onChange={(e) => setWatchedSearchQuery(e.target.value)}
+                      placeholder="Search watched scenes (title, performer, studio:vixen, rating:>=8)..."
+                      className={`w-full pl-8 pr-8 py-2 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 ${brandInputFocus} ${
+                        isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100 placeholder-slate-400'
+                      }`}
+                    />
+                    {watchedSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setWatchedSearchQuery('')}
+                        className="absolute right-2.5 top-2 text-slate-500 hover:text-rose-500"
+                        title="Clear watched search"
+                      >
+                        <XCircle className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
 
-                      {playlistPreviewText && (
-                        <textarea
-                          readOnly
-                          value={playlistPreviewText}
-                          rows={4}
-                          aria-label="Generated CDN stream playlist preview"
-                          className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-amber-500/30 text-amber-100 text-[11px] font-mono focus:outline-none"
-                        />
-                      )}
-                    </div>
-                  )}
-
-                  {/* Studio Filter Pills */}
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => setListStudioFilter('all')}
-                      className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
-                        listStudioFilter === 'all'
-                          ? `${brandPrimaryBg} border-transparent`
-                          : secondaryButtonClass
+                      onClick={() => setWatchedHeartedOnly((p) => !p)}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-1 ${
+                        watchedHeartedOnly
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : isLightMode
+                          ? 'bg-[#e9edf4] border-slate-300 text-slate-800 hover:bg-slate-200'
+                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
                       }`}
                     >
-                      All
+                      <Heart className={`w-3.5 h-3.5 ${watchedHeartedOnly ? 'fill-white' : ''}`} />
+                      Hearted Only
                     </button>
-                    {STUDIO_IDS.map((st) => {
-                      const active = listStudioFilter === st;
-                      const stColor = STUDIO_FILTER_COLORS[st];
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => setListStudioFilter(active ? 'all' : st)}
-                          className={`px-3 py-1 rounded-full text-xs font-bold uppercase border transition ${
-                            active
-                              ? stColor.active
-                              : isLightMode
-                              ? stColor.inactiveLight
-                              : stColor.inactiveDark
-                          }`}
-                        >
-                          {st}
-                        </button>
-                      );
-                    })}
+
+                    <select
+                      value={listStudioFilter}
+                      onChange={(e) => setListStudioFilter(e.target.value)}
+                      className={`px-2.5 py-2 rounded-xl border text-xs font-bold ${
+                        isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-200'
+                      }`}
+                    >
+                      <option value="all">All Studios</option>
+                      {STUDIO_IDS.map((st) => (
+                        <option key={st} value={st}>
+                          {st.toUpperCase()}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={watchlistSort}
+                      onChange={(e) => setWatchlistSort(e.target.value)}
+                      className={`px-2.5 py-2 rounded-xl border text-xs font-bold ${
+                        isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-200'
+                      }`}
+                    >
+                      <option value="recent_added">Last Added</option>
+                      <option value="oldest_added">Oldest Added</option>
+                      <option value="date_desc">Release: Newest</option>
+                      <option value="date_asc">Release: Oldest</option>
+                      <option value="title_asc">Title: A–Z</option>
+                    </select>
                   </div>
                 </div>
 
-                {watchlistItems.length === 0 ? (
-                  <div className={`text-center py-20 border rounded-2xl px-4 ${panelSurface}`}>
-                    <Heart className="w-10 h-10 mx-auto mb-3 text-slate-500" />
-                    <p className="text-sm font-semibold">
-                      {watchedHeartedOnly
-                        ? 'No hearted scenes match this filter.'
-                        : 'No watched scenes yet.'}
-                    </p>
+                {/* Compact Playlist Bar (only shown when scenes exist) */}
+                {watchlistItems.length > 0 && (
+                  <div className={`flex items-center justify-between gap-2 flex-wrap pt-2 border-t ${lightDividerBorder}`}>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllOrClearPlaylist}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${secondaryButtonClass}`}
+                      >
+                        <CheckSquare className="w-3 h-3" />
+                        {watchlistItems.length > 0 &&
+                        watchlistItems.every((i) => selectedPlaylistIds.includes(i.id || i.uid))
+                          ? 'Clear Selection'
+                          : 'Select All'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleBuildCdnStreamPlaylist}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 ${brandPrimaryBg}`}
+                      >
+                        <ListVideo className="w-3 h-3" />
+                        Copy Playlist ({selectedPlaylistIds.length || watchlistItems.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadCdnPlaylist}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${secondaryButtonClass}`}
+                      >
+                        <Download className="w-3 h-3" /> .M3U
+                      </button>
+                    </div>
                   </div>
-                ) : watchedViewMode === 'compact' ? (
-                  /* Compact view: strictly just scene title and performer(s) */
-                  <div
-                    className={`border rounded-2xl overflow-hidden divide-y ${
-                      isPrivateTokenActive
-                        ? 'border-amber-500/30 bg-[#0d0c09] divide-amber-500/15'
-                        : isLightMode
-                        ? 'border-slate-300/90 bg-[#f4f6fa] divide-slate-300/75'
-                        : 'border-slate-800 bg-[#0e0b10] divide-slate-800/80'
+                )}
+              </div>
+
+              {watchlistItems.length === 0 ? (
+                <div
+                  className={`text-center py-20 border rounded-2xl px-4 ${panelSurface} ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}
+                >
+                  <Heart className="w-10 h-10 mx-auto mb-3 opacity-60" />
+                  <p className="text-sm font-semibold">
+                    {watchedSearchQuery
+                      ? 'No watched scenes match your search.'
+                      : 'Your watched list is empty. Heart or rate scenes to save them here.'}
+                  </p>
+                </div>
+              ) : watchedViewMode === 'compact' ? (
+                /* Compact view replicates the exact truncated smart search results layout */
+                <div
+                  className={`rounded-2xl border overflow-hidden divide-y ${panelSurface} ${
+                    isLightMode ? 'divide-slate-300/80' : 'divide-slate-800'
+                  }`}
+                >
+                  {watchlistItems.map((item) =>
+                    renderCompactSceneRow(item, {
+                      selectable: true,
+                      selectedIds: selectedPlaylistIds,
+                      onToggleSelect: toggleSelectPlaylistItem
+                    })
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {watchlistItems.map((scene) =>
+                    renderSceneCard(scene, false, true, {
+                      enabled: true,
+                      selectedIds: selectedPlaylistIds,
+                      onToggle: toggleSelectPlaylistItem
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          ) : currentTab === 'watchlater' ? (
+            <div className="space-y-6">
+              <div className={`border rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${panelSurface}`}>
+                <h3 style={displayTitleStyle} className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}>
+                  <Clock className="w-5 h-5 text-sky-500" /> Watch Later ({watchLaterItems.length})
+                </h3>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <select
+                    value={watchLaterSort}
+                    onChange={(e) => setWatchLaterSort(e.target.value)}
+                    className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold ${
+                      isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-200'
                     }`}
                   >
-                    {watchlistItems.map((scene) => {
-                      const cleanTitle = cleanTrailingHyphens(scene.sceneTitle);
-                      const itemSelectId = scene.id || scene.uid;
-                      const isSelected =
-                        isPrivateTokenActive && selectedPlaylistIds.includes(itemSelectId);
-                      return (
-                        <div
-                          key={scene.uid}
-                          className={`px-4 py-3 flex items-center justify-between gap-4 transition ${
-                            isSelected
-                              ? 'bg-amber-500/10'
-                              : isLightMode
-                              ? 'hover:bg-slate-200/60'
-                              : 'hover:bg-white/5'
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-baseline sm:gap-3 gap-0.5">
-                            {isPrivateTokenActive && (
-                              <button
-                                type="button"
-                                onClick={() => toggleSelectPlaylistItem(itemSelectId)}
-                                className="shrink-0 self-center sm:self-auto text-amber-300 hover:text-amber-200"
-                                title={isSelected ? 'Deselect' : 'Select for playlist'}
-                              >
-                                {isSelected ? (
-                                  <CheckSquare className="w-4 h-4 text-amber-400" />
-                                ) : (
-                                  <Square className="w-4 h-4 opacity-60" />
-                                )}
-                              </button>
-                            )}
-                            <a
-                              href={scene.link || '#'}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              style={displayTitleStyle}
-                              className={`text-sm font-extrabold truncate hover:underline ${
-                                isPrivateTokenActive
-                                  ? 'text-amber-50 hover:text-amber-300'
-                                  : isLightMode
-                                  ? 'text-slate-950 hover:text-rose-700'
-                                  : 'text-white hover:text-rose-300'
-                              }`}
-                              title={cleanTitle}
-                            >
-                              {cleanTitle}
-                            </a>
-                            <span
-                              className={`text-xs font-medium truncate sm:shrink-0 ${
-                                isPrivateTokenActive
-                                  ? 'text-amber-200/75'
-                                  : isLightMode
-                                  ? 'text-slate-600'
-                                  : 'text-slate-400'
-                              }`}
-                            >
-                              {scene.performers.length > 0
-                                ? scene.performers.map((perf, idx) => (
-                                    <React.Fragment key={perf + idx}>
-                                      {idx > 0 && ', '}
-                                      <button
-                                        type="button"
-                                        onClick={() => selectPerformer(perf)}
-                                        className={`hover:underline cursor-pointer font-semibold ${brandAccentText}`}
-                                      >
-                                        {perf}
-                                      </button>
-                                    </React.Fragment>
-                                  ))
-                                : 'Solo / Unknown'}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-                    {watchlistItems.map((scene) =>
-                      renderSceneCard(scene, false, true, {
-                        enabled: isPrivateTokenActive,
-                        selectedIds: selectedPlaylistIds,
-                        onToggle: toggleSelectPlaylistItem
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          ) : currentTab === 'watchlater' ? (
-            !canAccessBookmarkLists ? (
-              <div className={`text-center py-20 border rounded-2xl px-4 ${panelSurface}`}>
-                <Clock className="w-10 h-10 mx-auto mb-3 text-slate-500" />
-                <p className="text-sm font-semibold">Watch Later is locked in public mode.</p>
-              </div>
-            ) : (
-              <div className="space-y-6">
-                <div className={`border rounded-2xl p-4 sm:p-5 flex flex-col gap-3 ${panelSurface}`}>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <h3 style={displayTitleStyle} className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}>
-                        <Clock className="w-5 h-5 text-sky-500" /> Watch Later Queue
-                      </h3>
-                      <span className={`text-xs font-bold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
-                        ({watchLaterItems.length})
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <select
-                        value={watchLaterSort}
-                        onChange={(e) => setWatchLaterSort(e.target.value)}
-                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold ${
-                          isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100'
-                        }`}
-                      >
-                        <option value="recent_added">Recently Added</option>
-                        <option value="oldest_added">Oldest Added</option>
-                        <option value="date_desc">Release: Newest</option>
-                        <option value="date_asc">Release: Oldest</option>
-                      </select>
-                      {watchLater.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={moveAllWatchLaterToWatchlist}
-                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white"
-                        >
-                          Move All to Watched
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                    <option value="recent_added">Last Added</option>
+                    <option value="oldest_added">Oldest Added</option>
+                    <option value="date_desc">Release: Newest</option>
+                    <option value="title_asc">Title: A–Z</option>
+                  </select>
+                  {watchLater.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={moveAllWatchLaterToWatchlist}
+                      className="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white transition"
+                    >
+                      Mark All Watched
+                    </button>
+                  )}
                 </div>
-
-                {watchLaterItems.length === 0 ? (
-                  <div className={`text-center py-20 border rounded-2xl px-4 ${panelSurface}`}>
-                    <Clock className="w-10 h-10 mx-auto mb-3 text-slate-500" />
-                    <p className="text-sm font-semibold">Your Watch Later queue is empty.</p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-                    {watchLaterItems.map((scene) => renderSceneCard(scene, false, true))}
-                  </div>
-                )}
               </div>
-            )
+              {watchLaterItems.length === 0 ? (
+                <div className={`text-center py-20 border rounded-2xl px-4 ${panelSurface} ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                  <Clock className="w-10 h-10 mx-auto mb-3 opacity-60" />
+                  <p className="text-sm font-semibold">Your Watch Later queue is empty.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {watchLaterItems.map((scene) => renderSceneCard(scene, false, true))}
+                </div>
+              )}
+            </div>
           ) : STUDIO_IDS.includes(currentTab) ? (
             <div className="space-y-6">
-              <div className={`border rounded-2xl p-4 sm:p-5 flex flex-col gap-4 ${panelSurface}`}>
+              <div className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${panelSurface}`}>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h3 style={displayTitleStyle} className={`text-lg sm:text-xl font-extrabold uppercase ${headingTextClass}`}>
-                      {currentTab} Archive
-                    </h3>
-                    <span className={`text-xs font-bold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
-                      ({studioFilteredItems.length})
-                    </span>
-                  </div>
+                  <h3 style={displayTitleStyle} className={`text-lg sm:text-xl font-extrabold uppercase flex items-center gap-2 ${headingTextClass}`}>
+                    <Film className={`w-5 h-5 ${brandPrimaryText}`} /> {currentTab} Archive ({studioFilteredItems.length})
+                  </h3>
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
                       onClick={() => rollStudioDice(currentTab)}
-                      className="px-3.5 py-1.5 rounded-xl text-xs font-extrabold bg-amber-400 hover:bg-amber-500 text-slate-950 flex items-center gap-1.5 shadow-2xs"
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${brandPrimaryBg}`}
                     >
                       <Dices className="w-3.5 h-3.5" /> Roll 4 Random
                     </button>
@@ -5856,7 +5779,7 @@ function CinemaApp() {
                       <button
                         type="button"
                         onClick={() => clearStudioDice(currentTab)}
-                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold ${secondaryButtonClass}`}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${secondaryButtonClass}`}
                       >
                         Clear Picks
                       </button>
@@ -5864,31 +5787,27 @@ function CinemaApp() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <div className="relative sm:col-span-2">
-                    <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-500" />
-                    <input
-                      type="text"
-                      value={studioSearchQuery}
-                      onChange={(e) => {
-                        setStudioSearchQuery(e.target.value);
-                        setStudioVisibleCount(PAGE_BATCH_SIZE);
-                      }}
-                      placeholder={`Search ${currentTab.toUpperCase()} scenes...`}
-                      className={`w-full pl-8 pr-3 py-2 border rounded-xl text-xs font-semibold ${
-                        isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100'
-                      }`}
-                    />
-                  </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={studioSearchQuery}
+                    onChange={(e) => {
+                      setStudioSearchQuery(e.target.value);
+                      setStudioVisibleCount(PAGE_BATCH_SIZE);
+                    }}
+                    placeholder={`Search ${currentTab} scenes...`}
+                    className={`flex-1 px-3.5 py-2 rounded-xl border text-xs font-medium ${
+                      isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
+                  />
                   <select
                     value={studioYearFilter}
                     onChange={(e) => {
                       setStudioYearFilter(e.target.value);
-                      setStudioMonthFilter('all');
                       setStudioVisibleCount(PAGE_BATCH_SIZE);
                     }}
-                    className={`px-3 py-2 border rounded-xl text-xs font-bold ${
-                      isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100'
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold ${
+                      isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-white'
                     }`}
                   >
                     <option value="all">All Years</option>
@@ -5901,24 +5820,24 @@ function CinemaApp() {
                   <select
                     value={studioSort}
                     onChange={(e) => setStudioSort(e.target.value)}
-                    className={`px-3 py-2 border rounded-xl text-xs font-bold ${
-                      isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100'
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold ${
+                      isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-white'
                     }`}
                   >
-                    <option value="date_desc">Date: Newest First</option>
-                    <option value="date_asc">Date: Oldest First</option>
-                    <option value="title_asc">Title A–Z</option>
+                    <option value="date_desc">Date: Newest</option>
+                    <option value="date_asc">Date: Oldest</option>
+                    <option value="title_asc">Title: A–Z</option>
                   </select>
                 </div>
               </div>
 
               {activeStudioDiceScenes.length > 0 && (
                 <div className="space-y-3">
-                  <h4 style={displayTitleStyle} className="text-sm font-extrabold text-amber-500 flex items-center gap-1.5">
-                    <Dices className="w-4 h-4" /> Random Spotlight Picks
+                  <h4 className={`text-xs font-extrabold uppercase tracking-wider ${brandPrimaryText}`}>
+                    Random {currentTab} Picks
                   </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-                    {activeStudioDiceScenes.map((scene) => renderSceneCard(scene, true, false))}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {activeStudioDiceScenes.map((scene) => renderSceneCard(scene, true, true))}
                   </div>
                 </div>
               )}
@@ -5948,147 +5867,62 @@ function CinemaApp() {
         </div>
       </main>
 
-      {/* Apple-style Floating Bottom Bar Navigation (when switched ON) */}
+      {/* Bottom Navigation Bar (Default) */}
       {bottomNavMode && (
         <nav
-          aria-label="Bottom navigation"
-          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-lg rounded-[2rem] border backdrop-blur-2xl shadow-2xl px-2 py-2 flex items-center justify-around gap-1 ${
+          aria-label="Bottom Navigation"
+          className={`fixed bottom-0 left-0 right-0 z-50 border-t backdrop-blur-xl transition-colors duration-300 ${
             isPrivateTokenActive
-              ? 'bg-[#0e0c09]/85 border-amber-400/35 shadow-black/75'
+              ? 'bg-[#07070b]/95 border-amber-500/30 shadow-[0_-8px_30px_rgba(0,0,0,0.6)]'
               : isLightMode
-              ? 'bg-white/80 border-slate-300/90 shadow-slate-900/15'
-              : 'bg-[#101016]/85 border-white/15 shadow-black/80'
+              ? 'bg-[#eef1f6]/95 border-slate-300/90 shadow-[0_-4px_20px_rgba(15,23,42,0.08)]'
+              : 'bg-[#07070b]/95 border-white/10 shadow-[0_-8px_30px_rgba(0,0,0,0.6)]'
           }`}
         >
-          {bottomBarTabs.map((tab) => {
-            const isActive = currentTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => switchTab(tab.id)}
-                className={`flex-1 min-w-0 py-2.5 px-2 rounded-2xl flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
-                  isActive
-                    ? `${brandPrimaryBg} shadow-md`
-                    : isPrivateTokenActive
-                    ? 'text-amber-100/70 hover:text-amber-200 hover:bg-amber-500/10'
-                    : isLightMode
-                    ? 'text-slate-600 hover:text-slate-950 hover:bg-slate-200/70'
-                    : 'text-slate-400 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                {tab.icon}
-                <span className="text-[11px] font-extrabold leading-none truncate">
-                  {tab.label}
-                </span>
-              </button>
-            );
-          })}
+          <div className="max-w-7xl mx-auto px-2 sm:px-6 h-16 flex items-center justify-around gap-1">
+            {bottomBarTabs.map((tab) => {
+              const isActive = currentTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => switchTab(tab.id)}
+                  className={`flex-1 max-w-[120px] flex flex-col items-center justify-center gap-1 py-2 px-2 rounded-xl transition ${
+                    isActive
+                      ? `${brandPrimaryBg} shadow-sm font-extrabold`
+                      : isPrivateTokenActive
+                      ? 'text-amber-200/70 hover:bg-amber-500/15 hover:text-amber-100'
+                      : isLightMode
+                      ? 'text-slate-700 hover:bg-slate-200/80 hover:text-slate-950'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {tab.icon}
+                  <span className="text-[11px] font-bold leading-none">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
       )}
 
-      {/* Minimal Footer: VXNWatch, faded dot, and VXN Gallery icon */}
-      <footer
-        className={`relative border-t py-6 px-4 text-center transition ${
-          isPrivateTokenActive
-            ? 'bg-[#050507] border-amber-500/20 text-amber-200/70'
-            : isLightMode
-            ? 'bg-[#e2e6ee] border-slate-300/90 text-slate-700'
-            : 'bg-[#050507] border-slate-800/80 text-slate-400'
-        }`}
-      >
-        <div className="max-w-7xl mx-auto flex items-center justify-center gap-3">
-          <span
-            style={displayTitleStyle}
-            className="text-xs sm:text-sm font-extrabold tracking-wide"
-          >
-            {isPrivateTokenActive ? 'VXN Vault' : 'VXNWatch'}
-          </span>
-
-          <div className="relative inline-flex items-center">
-            <button
-              type="button"
-              onClick={() => setFooterDotOpen((prev) => !prev)}
-              aria-label="Toggle vault access"
-              className={`w-2.5 h-2.5 rounded-full transition ${
-                isPrivateTokenActive
-                  ? 'bg-amber-400 opacity-50 hover:opacity-100'
-                  : isLightMode
-                  ? 'bg-slate-400 opacity-40 hover:opacity-80'
-                  : 'bg-slate-600 opacity-40 hover:opacity-80'
-              }`}
-            />
-            {footerDotOpen && (
-              <div
-                className={`absolute bottom-7 left-1/2 -translate-x-1/2 p-2.5 rounded-xl border shadow-xl z-50 flex items-center gap-2 ${
-                  isPrivateTokenActive
-                    ? 'bg-zinc-950 border-amber-500/40'
-                    : isLightMode
-                    ? 'bg-[#f4f6fa] border-slate-300'
-                    : 'bg-slate-900 border-slate-700'
-                }`}
-              >
-                {isPrivateTokenActive ? (
-                  <button
-                    type="button"
-                    onClick={toggleSyncProfile}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-400 text-zinc-950 whitespace-nowrap"
-                  >
-                    Exit Vault
-                  </button>
-                ) : (
-                  <input
-                    type="password"
-                    value={footerPasscodeInput}
-                    onChange={(e) => handleFooterPasscodeChange(e.target.value)}
-                    placeholder="Passcode"
-                    autoFocus
-                    className={`w-24 px-2 py-1 rounded-lg border text-xs focus:outline-none ${
-                      isLightMode
-                        ? lightInputSurface
-                        : 'bg-slate-950 border-slate-700 text-white'
-                    }`}
-                  />
-                )}
-              </div>
-            )}
-          </div>
-
-          <a
-            href="https://vxngallery.vercel.app/"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open VXN Gallery"
-            aria-label="Open VXN Gallery"
-            className={`p-1.5 rounded-lg transition hover:opacity-100 opacity-80 ${
-              isPrivateTokenActive
-                ? 'text-amber-300 hover:bg-amber-500/15'
-                : isLightMode
-                ? 'text-slate-700 hover:bg-slate-300/70 hover:text-slate-950'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-            }`}
-          >
-            <Images className="w-4 h-4" />
-          </a>
-        </div>
-      </footer>
-
-      {/* Theater Mode Overlay */}
+      {/* Theater Mode Modal */}
       {isTheaterMode && activeLiveChannel && (
-        <div className="fixed inset-0 z-[100] bg-black/95 flex flex-col">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
-            <span style={displayTitleStyle} className="text-sm font-extrabold text-white">
+        <div className="fixed inset-0 z-[70] bg-black flex flex-col">
+          <div className="flex items-center justify-between px-4 py-2.5 bg-zinc-950 border-b border-zinc-800">
+            <span className="text-xs font-extrabold text-white flex items-center gap-2">
+              <Radio className="w-4 h-4 text-red-500 animate-pulse" />
               {getChannelDisplayName(activeLiveChannel)}
             </span>
             <button
               type="button"
               onClick={() => setIsTheaterMode(false)}
-              className="p-1.5 rounded-lg bg-slate-800 text-white hover:bg-slate-700"
+              className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold"
             >
-              <X className="w-4 h-4" />
+              Exit Theater (Esc)
             </button>
           </div>
-          <div className="flex-1 w-full">
+          <div className="flex-1 bg-black">
             <iframe
               src={activeLiveChannel.url}
               title={getChannelDisplayName(activeLiveChannel)}
@@ -6101,40 +5935,33 @@ function CinemaApp() {
 
       {/* Keyboard Shortcuts Modal */}
       {shortcutsModalOpen && (
-        <div
-          className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setShortcutsModalOpen(false)}
-        >
-          <div
-            className={`w-full max-w-sm border rounded-2xl p-5 space-y-4 shadow-2xl ${panelSurface}`}
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 ${panelSurface}`}>
             <div className="flex items-center justify-between">
-              <h4 style={displayTitleStyle} className={`text-base font-extrabold flex items-center gap-2 ${headingTextClass}`}>
-                <Keyboard className="w-4 h-4" /> Keyboard Shortcuts
+              <h4 className={`text-sm font-extrabold flex items-center gap-2 ${headingTextClass}`}>
+                <Keyboard className={`w-4 h-4 ${brandPrimaryText}`} /> Keyboard Shortcuts
               </h4>
-              <button type="button" onClick={() => setShortcutsModalOpen(false)}>
+              <button
+                type="button"
+                onClick={() => setShortcutsModalOpen(false)}
+                className="text-slate-400 hover:text-rose-500"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-2 text-xs font-medium">
+            <div className="space-y-1.5 text-xs font-medium">
               {[
-                ['/', 'Focus search bar'],
-                ['1 – 5', 'Switch main tabs'],
-                ['R', 'Shuffle Lucky mix'],
-                ['M', 'Toggle Live TV multi-grid'],
-                ['Esc', 'Close modals & search']
-              ].map(([keyLabel, desc]) => (
-                <div key={keyLabel} className="flex items-center justify-between">
-                  <span className={isLightMode ? 'text-slate-700' : 'text-slate-400'}>{desc}</span>
-                  <kbd
-                    className={`px-2 py-0.5 rounded border font-bold ${
-                      isLightMode
-                        ? 'bg-[#e6eaf0] border-slate-300 text-slate-900'
-                        : 'bg-slate-800 border-slate-700 text-slate-200'
-                    }`}
-                  >
-                    {keyLabel}
+                ['/', 'Focus search'],
+                ['1 – 5', 'Switch primary tabs'],
+                ['R', 'Shuffle Lucky Mix'],
+                ['M', 'Toggle Multi-Grid (Live)'],
+                ['Esc', 'Close modals / search'],
+                ['?', 'Toggle this modal']
+              ].map(([key, desc]) => (
+                <div key={key} className="flex items-center justify-between">
+                  <span className={isLightMode ? 'text-slate-700' : 'text-slate-300'}>{desc}</span>
+                  <kbd className={`px-2 py-0.5 rounded border text-[10px] font-extrabold ${secondaryButtonClass}`}>
+                    {key}
                   </kbd>
                 </div>
               ))}
@@ -6143,14 +5970,13 @@ function CinemaApp() {
         </div>
       )}
 
-      {/* Scroll to Top Button */}
+      {/* Scroll-to-Top Button */}
       {showScrollTopBtn && (
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className={`fixed right-5 z-40 p-3 rounded-full shadow-lg border transition ${
-            bottomNavMode ? 'bottom-24' : 'bottom-5'
-          } ${brandPrimaryBg} border-transparent`}
+          className={`fixed ${bottomNavMode ? 'bottom-20' : 'bottom-6'} right-4 z-40 p-2.5 rounded-full border shadow-lg transition ${secondaryButtonClass}`}
+          title="Back to top"
           aria-label="Scroll to top"
         >
           <ChevronDown className="w-4 h-4 rotate-180" />
@@ -6160,18 +5986,59 @@ function CinemaApp() {
       {/* Toast Notification */}
       {toastMessage && (
         <div
-          className={`fixed left-1/2 -translate-x-1/2 z-[110] px-4 py-2.5 rounded-xl text-xs font-extrabold shadow-xl flex items-center gap-2 ${
-            bottomNavMode ? 'bottom-24' : 'bottom-6'
-          } ${
+          className={`fixed ${bottomNavMode ? 'bottom-20' : 'bottom-6'} left-1/2 -translate-x-1/2 z-[80] px-4 py-2 rounded-full text-xs font-extrabold shadow-xl border flex items-center gap-2 ${
             isPrivateTokenActive
-              ? 'bg-amber-400 text-zinc-950'
-              : 'bg-slate-900 text-white border border-slate-700'
+              ? 'bg-zinc-900 border-amber-500/40 text-amber-200'
+              : 'bg-slate-900 border-slate-700 text-white'
           }`}
         >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
           <span>{toastMessage}</span>
         </div>
       )}
+
+      <footer
+        className={`border-t py-6 px-4 sm:px-6 text-center text-xs ${
+          isLightMode
+            ? 'border-slate-300/90 bg-[#dde2ea]/60 text-slate-600'
+            : 'border-slate-800/80 bg-[#050507]/80 text-slate-500'
+        } ${bottomNavMode ? 'pb-24' : ''}`}
+      >
+        <div className="max-w-7xl mx-auto flex items-center justify-center gap-4">
+          <div className="flex items-center gap-2">
+            <span>VXN Cinema</span>
+            <button
+              type="button"
+              onClick={() => setFooterDotOpen((p) => !p)}
+              className={`w-2 h-2 rounded-full transition ${
+                isPrivateTokenActive ? 'bg-amber-400' : 'bg-slate-500/40 hover:bg-rose-500'
+              }`}
+              title="Toggle Vault"
+              aria-label="Toggle vault access"
+            />
+            {footerDotOpen && (
+              <input
+                type="password"
+                value={footerPasscodeInput}
+                onChange={(e) => handleFooterPasscodeChange(e.target.value)}
+                placeholder="Passcode"
+                autoFocus
+                className="w-24 px-2 py-0.5 rounded text-[11px] border bg-slate-900 border-slate-700 text-white focus:outline-none"
+              />
+            )}
+          </div>
+          <a
+            href="https://vxngallery.vercel.app/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-white bg-gradient-to-r from-rose-500 via-amber-500 to-indigo-500 hover:opacity-90 transition"
+            title="Open VXN Gallery"
+          >
+            <Images className="w-3.5 h-3.5" />
+            <span>Gallery</span>
+          </a>
+        </div>
+      </footer>
     </div>
   );
 }
