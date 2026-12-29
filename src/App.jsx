@@ -36,7 +36,7 @@ import {
 // ============================================================================
 const CATALOG_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
 const D1_API_BASE = 'https://vxn-watchlater-api.v-620.workers.dev';
-const VXN_GALLERY_URL = 'https://vxn-gallery.pages.dev';
+const VXN_GALLERY_URL = 'https://vxngallery.vercel.app';
 const PUBLIC_PROFILE = 'public';
 const PRIVATE_PROFILE = 'private';
 const VAULT_PASSCODE = '300486';
