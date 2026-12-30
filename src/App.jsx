@@ -1,2484 +1,6138 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
-  Search,
+  Clapperboard,
+  Radio,
+  Dices,
   Users,
-  Bookmark,
   Heart,
-  Clock,
-  Star,
-  Play,
-  Images,
+  Menu,
   X,
-  Sparkles,
-  Check,
-  Copy,
+  Search,
+  SlidersHorizontal,
+  XCircle,
+  Info,
+  Maximize2,
+  Grid,
+  Tv,
+  Play,
+  ExternalLink,
   Shuffle,
+  CheckCircle2,
+  ArrowLeft,
+  Film,
   Calendar,
-  ChevronRight,
-  List,
-  LayoutGrid,
-  Send,
-  MessageSquare,
-  Trash2,
+  Download,
+  Upload,
+  RotateCw,
+  Pencil,
+  Check,
+  Pin,
+  Volume2,
+  VolumeX,
+  ChevronDown,
+  Keyboard,
+  Sun,
+  Moon,
+  Star,
+  Clock,
+  Copy,
+  Images,
+  Sparkles,
+  Crown,
+  MessageSquareText,
+  ListVideo,
   CheckSquare,
   Square,
-  Download,
-  Crown,
-  Film,
-  ArrowLeft,
-  Compass,
-  SlidersHorizontal,
-  ExternalLink
+  List,
+  LayoutGrid,
+  PanelBottom,
+  PanelTop,
+  Home
 } from 'lucide-react';
 
-// ============================================================================
-// CONFIGURATION
-// ============================================================================
-const CATALOG_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
-const D1_API_BASE = 'https://vxn-watchlater-api.v-620.workers.dev';
-const VXN_GALLERY_URL = 'https://vxngallery.vercel.app';
-const PUBLIC_PROFILE = 'public';
-const PRIVATE_PROFILE = 'private';
-const VAULT_PASSCODE = '300486';
-const BATCH_SIZE = 32;
+// --- Global Configuration ---
+const GITHUB_RAW_URL = 'https://raw.githubusercontent.com/sujxxx/vv/refs/heads/main/thumbs';
+const EMBED_TXT_URL = 'embed.txt';
+const DEFAULT_SEED_WATCH_LATER = [];
+const STUDIO_IDS = ['vixen', 'tushy', 'tushyraw', 'blacked', 'blackedraw'];
 
-const STUDIOS = [
-  {
-    id: 'vixen',
-    label: 'Vixen',
-    dot: 'bg-fuchsia-400',
-    text: 'text-fuchsia-200',
-    pill: 'bg-fuchsia-500/20 border-fuchsia-400/50 text-fuchsia-200 font-bold',
-    accentHex: '#e879f9',
-    glowRgba: 'rgba(232, 121, 249, 0.12)',
-    ringClass: 'border-fuchsia-400/40',
-    badgeBg: 'bg-fuchsia-500/20'
+const STUDIO_FILTER_COLORS = {
+  vixen: {
+    active: 'bg-fuchsia-600 text-white border-fuchsia-500 shadow-sm shadow-fuchsia-500/25',
+    inactiveDark: 'bg-fuchsia-500/10 text-fuchsia-300 border-fuchsia-500/35 hover:bg-fuchsia-500/20',
+    inactiveLight: 'bg-fuchsia-50 text-fuchsia-800 border-fuchsia-300 hover:bg-fuchsia-100',
+    cardDark: 'bg-gradient-to-b from-[#1a0f1c] via-[#110b13] to-[#0a070b] border-fuchsia-500/35 shadow-2xl shadow-black/75 hover:border-fuchsia-300/80 hover:shadow-fuchsia-500/15',
+    cardLight: 'bg-gradient-to-b from-fuchsia-50/95 to-[#f4f6fa] border-fuchsia-300/90 shadow-sm hover:border-fuchsia-500/80 hover:shadow-md',
+    titleHoverDark: 'group-hover:text-fuchsia-300',
+    titleHoverLight: 'group-hover:text-fuchsia-700',
+    perfTextDark: 'text-fuchsia-300 hover:text-fuchsia-200',
+    perfTextLight: 'text-fuchsia-700 hover:text-fuchsia-900',
+    thumbBorderDark: 'border-fuchsia-500/25',
+    thumbBorderLight: 'border-fuchsia-200'
   },
-  {
-    id: 'tushy',
-    label: 'Tushy',
-    dot: 'bg-cyan-400',
-    text: 'text-cyan-200',
-    pill: 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 font-bold',
-    accentHex: '#22d3ee',
-    glowRgba: 'rgba(34, 211, 238, 0.12)',
-    ringClass: 'border-cyan-400/40',
-    badgeBg: 'bg-cyan-500/20'
+  tushy: {
+    active: 'bg-cyan-600 text-white border-cyan-500 shadow-sm shadow-cyan-500/25',
+    inactiveDark: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/35 hover:bg-cyan-500/20',
+    inactiveLight: 'bg-cyan-50 text-cyan-900 border-cyan-300 hover:bg-cyan-100',
+    cardDark: 'bg-gradient-to-b from-[#0e1920] via-[#091116] to-[#06090c] border-cyan-500/35 shadow-2xl shadow-black/75 hover:border-cyan-300/80 hover:shadow-cyan-500/15',
+    cardLight: 'bg-gradient-to-b from-cyan-50/95 to-[#f4f6fa] border-cyan-300/90 shadow-sm hover:border-cyan-500/80 hover:shadow-md',
+    titleHoverDark: 'group-hover:text-cyan-300',
+    titleHoverLight: 'group-hover:text-cyan-800',
+    perfTextDark: 'text-cyan-300 hover:text-cyan-200',
+    perfTextLight: 'text-cyan-800 hover:text-cyan-950',
+    thumbBorderDark: 'border-cyan-500/25',
+    thumbBorderLight: 'border-cyan-200'
   },
-  {
-    id: 'tushyraw',
-    label: 'TushyRaw',
-    dot: 'bg-orange-400',
-    text: 'text-orange-200',
-    pill: 'bg-orange-500/20 border-orange-400/50 text-orange-200 font-bold',
-    accentHex: '#fb923c',
-    glowRgba: 'rgba(251, 146, 60, 0.12)',
-    ringClass: 'border-orange-400/40',
-    badgeBg: 'bg-orange-500/20'
+  tushyraw: {
+    active: 'bg-orange-600 text-white border-orange-500 shadow-sm shadow-orange-500/25',
+    inactiveDark: 'bg-orange-500/10 text-orange-300 border-orange-500/35 hover:bg-orange-500/20',
+    inactiveLight: 'bg-orange-50 text-orange-900 border-orange-300 hover:bg-orange-100',
+    cardDark: 'bg-gradient-to-b from-[#1d140e] via-[#120d0a] to-[#0a0705] border-orange-500/35 shadow-2xl shadow-black/75 hover:border-orange-300/80 hover:shadow-orange-500/15',
+    cardLight: 'bg-gradient-to-b from-orange-50/95 to-[#f4f6fa] border-orange-300/90 shadow-sm hover:border-orange-500/80 hover:shadow-md',
+    titleHoverDark: 'group-hover:text-orange-300',
+    titleHoverLight: 'group-hover:text-orange-800',
+    perfTextDark: 'text-orange-300 hover:text-orange-200',
+    perfTextLight: 'text-orange-800 hover:text-orange-950',
+    thumbBorderDark: 'border-orange-500/25',
+    thumbBorderLight: 'border-orange-200'
   },
-  {
-    id: 'blacked',
-    label: 'Blacked',
-    dot: 'bg-violet-400',
-    text: 'text-violet-200',
-    pill: 'bg-violet-500/20 border-violet-400/50 text-violet-200 font-bold',
-    accentHex: '#a78bfa',
-    glowRgba: 'rgba(167, 139, 250, 0.12)',
-    ringClass: 'border-violet-400/40',
-    badgeBg: 'bg-violet-500/20'
+  blacked: {
+    active: 'bg-violet-600 text-white border-violet-500 shadow-sm shadow-violet-500/25',
+    inactiveDark: 'bg-violet-500/10 text-violet-300 border-violet-500/35 hover:bg-violet-500/20',
+    inactiveLight: 'bg-violet-50 text-violet-900 border-violet-300 hover:bg-violet-100',
+    cardDark: 'bg-gradient-to-b from-[#161121] via-[#0e0b16] to-[#08060c] border-violet-500/35 shadow-2xl shadow-black/75 hover:border-violet-300/80 hover:shadow-violet-500/15',
+    cardLight: 'bg-gradient-to-b from-violet-50/95 to-[#f4f6fa] border-violet-300/90 shadow-sm hover:border-violet-500/80 hover:shadow-md',
+    titleHoverDark: 'group-hover:text-violet-300',
+    titleHoverLight: 'group-hover:text-violet-800',
+    perfTextDark: 'text-violet-300 hover:text-violet-200',
+    perfTextLight: 'text-violet-800 hover:text-violet-950',
+    thumbBorderDark: 'border-violet-500/25',
+    thumbBorderLight: 'border-violet-200'
   },
-  {
-    id: 'blackedraw',
-    label: 'BlackedRaw',
-    dot: 'bg-indigo-400',
-    text: 'text-indigo-200',
-    pill: 'bg-indigo-500/20 border-indigo-400/50 text-indigo-200 font-bold',
-    accentHex: '#818cf8',
-    glowRgba: 'rgba(129, 140, 248, 0.12)',
-    ringClass: 'border-indigo-400/40',
-    badgeBg: 'bg-indigo-500/20'
+  blackedraw: {
+    active: 'bg-indigo-600 text-white border-indigo-500 shadow-sm shadow-indigo-500/25',
+    inactiveDark: 'bg-indigo-500/10 text-indigo-300 border-indigo-500/35 hover:bg-indigo-500/20',
+    inactiveLight: 'bg-indigo-50 text-indigo-900 border-indigo-300 hover:bg-indigo-100',
+    cardDark: 'bg-gradient-to-b from-[#101524] via-[#0b0e18] to-[#06080e] border-indigo-500/35 shadow-2xl shadow-black/75 hover:border-indigo-300/80 hover:shadow-indigo-500/15',
+    cardLight: 'bg-gradient-to-b from-indigo-50/95 to-[#f4f6fa] border-indigo-300/90 shadow-sm hover:border-indigo-500/80 hover:shadow-md',
+    titleHoverDark: 'group-hover:text-indigo-300',
+    titleHoverLight: 'group-hover:text-indigo-800',
+    perfTextDark: 'text-indigo-300 hover:text-indigo-200',
+    perfTextLight: 'text-indigo-800 hover:text-indigo-950',
+    thumbBorderDark: 'border-indigo-500/25',
+    thumbBorderLight: 'border-indigo-200'
   }
+};
+
+const PERFORMER_TIER_RANKS = [
+  { id: 'GOAT', label: 'GOAT', badge: 'bg-amber-500/20 text-amber-400 border-amber-500/40' },
+  { id: 'Generational', label: 'Generational', badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
+  { id: 'Personal Favourite', label: 'Personal Favourite', badge: 'bg-rose-500/20 text-rose-400 border-rose-500/40' },
+  { id: 'Underrated', label: 'Underrated', badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' }
 ];
 
-// Homepage uses a curated mix of studio colors
-const HOME_MIX_THEME = {
-  accentHex: '#c084fc', // vibrant studio blend
-  glowRgba: 'rgba(167, 139, 250, 0.08)',
-  ringClass: 'border-white/20',
-  badgeBg: 'bg-white/10',
-  gradient: 'linear-gradient(90deg, #e879f9, #22d3ee, #fb923c, #a78bfa, #818cf8)'
-};
+const D1_API_BASE_URL = 'https://vxn-watchlater-api.v-620.workers.dev';
 
-// Vault uses a prominent premium gold theme
-const VAULT_GOLD_THEME = {
-  accentHex: '#f59e0b',
-  glowRgba: 'rgba(245, 158, 11, 0.11)',
-  ringClass: 'border-amber-400/40',
-  badgeBg: 'bg-amber-500/20',
-  gradient: 'linear-gradient(90deg, #fde68a, #f59e0b, #d97706)'
-};
+// Bump cache key to v2 so stale low-res / small-thumb URLs are not reused.
+const PIXHOST_THUMB_CACHE_KEY = 'vxn_pixhost_thumb_cache_v2';
+const pixhostThumbMemoryCache = new Map();
+const pixhostInFlightRequests = new Map();
 
-// ============================================================================
-// STORAGE, CACHE & PARSERS
-// ============================================================================
-const thumbCache = new Map();
-const thumbInFlight = new Map();
+const PUBLIC_PROFILE_ID = 'public';
+const PRIVATE_PROFILE_ID = 'private';
 
-const readLocal = (key, fallback) => {
+const PUBLIC_UNLOCK_PASSCODE = '300486';
+const CLOUD_FETCH_TIMEOUT_MS = 6500;
+
+const IDB_DB_NAME = 'vxn_cinema_vault_db';
+const IDB_STORE_NAME = 'profiles';
+
+const memoryStorageFallback = new Map();
+
+function safeGetStorage(key, fallbackValue = null) {
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const val = window.localStorage.getItem(key);
+      if (val !== null) return val;
+    }
   } catch {
-    return fallback;
+    // Incognito or sandboxed storage may throw SecurityError.
   }
-};
+  return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : fallbackValue;
+}
 
-const writeLocal = (key, val) => {
+function safeSetStorage(key, value) {
+  const stringVal = String(value);
+  memoryStorageFallback.set(key, stringVal);
   try {
-    localStorage.setItem(key, JSON.stringify(val));
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, stringVal);
+    }
   } catch {
-    // Ignore storage quota or private-mode errors
+    // Ignore storage quota or SecurityError in private browsing modes.
   }
-};
+}
 
-const cleanTitle = (s) =>
-  String(s || '')
-    .replace(/[\s\u00A0]*[-–—]+[\s\u00A0]*$/g, '')
-    .trim();
+function safeGetJsonStorage(key, fallbackObj) {
+  const raw = safeGetStorage(key, null);
+  if (raw === null || raw === undefined || raw === '') return fallbackObj;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallbackObj;
+  }
+}
 
-const isPixhost = (url) =>
-  /https?:\/\/(?:www\.)?pixhost\.to\/(gallery|show)\//i.test(String(url || ''));
+(function initPixhostThumbCache() {
+  const saved = safeGetJsonStorage(PIXHOST_THUMB_CACHE_KEY, {});
+  if (saved && typeof saved === 'object') {
+    Object.entries(saved).forEach(([k, v]) => {
+      if (typeof v === 'string' && v.length > 0) {
+        pixhostThumbMemoryCache.set(k, v);
+      }
+    });
+  }
+})();
+
+function persistPixhostThumbCache() {
+  try {
+    const obj = {};
+    const entries = Array.from(pixhostThumbMemoryCache.entries()).slice(-600);
+    entries.forEach(([k, v]) => {
+      obj[k] = v;
+    });
+    safeSetStorage(PIXHOST_THUMB_CACHE_KEY, JSON.stringify(obj));
+  } catch {
+    // Ignore cache persistence errors.
+  }
+}
+
+function isPixhostUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  return /https?:\/\/(?:www\.)?(?:pixhost\.to|img\d*\.pixhost\.to)\/(gallery|show|thumbs|images)\//i.test(
+    rawUrl.trim()
+  );
+}
 
 /**
- * Upgrades a Pixhost thumbnail URL (tXX.pixhost.to/thumbs/...)
- * to its full-resolution image URL (imgXX.pixhost.to/images/...).
+ * Normalizes a Pixhost image URL to its full-resolution counterpart when possible.
+ * Pixhost thumbnails typically live under `/thumbs/` on `t*.pixhost.to`, while full-res
+ * images live under `/images/` on `img*.pixhost.to`.
  */
-const upgradePixhostUrl = (url) => {
-  if (!url || typeof url !== 'string') return url;
-  return url
-    .replace(/\/\/t(\d+)\.pixhost\.to\/thumbs\//i, '//img$1.pixhost.to/images/')
-    .replace(/\/thumbs\//i, '/images/');
-};
+function upgradePixhostImageUrl(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!url || !/^https?:\/\//i.test(url)) return '';
 
-async function fetchThumb(galleryUrl) {
-  const clean = String(galleryUrl || '').trim();
-  if (!isPixhost(clean)) return null;
-  if (thumbCache.has(clean)) return thumbCache.get(clean);
-  if (thumbInFlight.has(clean)) return thumbInFlight.get(clean);
+  // Direct Pixhost thumbnail -> full image upgrade
+  if (/pixhost\.to\/thumbs\//i.test(url)) {
+    return url
+      .replace(/https?:\/\/t(\d+)\.pixhost\.to\/thumbs\//i, 'https://img$1.pixhost.to/images/')
+      .replace(/\/thumbs\//i, '/images/');
+  }
 
-  const task = (async () => {
+  return url;
+}
+
+/**
+ * Extracts the best candidate URLs (full-res first, then fallback thumb/endpoint)
+ * from a Worker JSON payload.
+ */
+function extractCandidateImageUrls(data, fallbackEndpoint) {
+  const candidates = [];
+  const pushUrl = (val) => {
+    if (typeof val !== 'string') return;
+    const trimmed = val.trim();
+    if (!trimmed) return;
+    const upgraded = upgradePixhostImageUrl(trimmed);
+    if (upgraded && !candidates.includes(upgraded)) {
+      candidates.push(upgraded);
+    }
+    if (!candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  };
+
+  if (data && typeof data === 'object') {
+    pushUrl(data.full);
+    pushUrl(data.fullUrl);
+    pushUrl(data.original);
+    pushUrl(data.image);
+    pushUrl(data.hd);
+    pushUrl(data.large);
+    pushUrl(data.thumbnail);
+    pushUrl(data.thumb);
+    pushUrl(data.url);
+    if (Array.isArray(data.images)) {
+      data.images.slice(0, 3).forEach(pushUrl);
+    }
+  }
+
+  if (fallbackEndpoint && !candidates.includes(fallbackEndpoint)) {
+    candidates.push(fallbackEndpoint);
+  }
+
+  return candidates;
+}
+
+/**
+ * Fetches high-resolution Pixhost image candidates from the Cloudflare Worker.
+ * Requests `size=full` / `hd=1` so workers that support high-res extraction return
+ * full images rather than small thumbnails.
+ */
+async function fetchPixhostThumbnailFromWorker(galleryUrl) {
+  const cleanGalleryUrl = String(galleryUrl || '').trim();
+  if (!isPixhostUrl(cleanGalleryUrl)) return [];
+
+  if (pixhostThumbMemoryCache.has(cleanGalleryUrl)) {
+    const cached = pixhostThumbMemoryCache.get(cleanGalleryUrl);
+    return Array.isArray(cached) ? cached : [cached];
+  }
+
+  if (pixhostInFlightRequests.has(cleanGalleryUrl)) {
+    return pixhostInFlightRequests.get(cleanGalleryUrl);
+  }
+
+  const reqPromise = (async () => {
     try {
-      const endpoint = `${D1_API_BASE}/thumb?url=${encodeURIComponent(clean)}`;
-      const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
-      if (!res.ok) return null;
-      const ct = res.headers.get('content-type') || '';
-      if (ct.includes('application/json')) {
-        const data = await res.json();
-        const rawUrl = data?.thumbnail || data?.thumb || data?.image || data?.url || null;
-        if (rawUrl && rawUrl.startsWith('http')) {
-          const result = {
-            highRes: upgradePixhostUrl(rawUrl),
-            fallback: rawUrl
-          };
-          thumbCache.set(clean, result);
-          return result;
+      const cleanBase = String(D1_API_BASE_URL || '').replace(/\/+$/, '');
+      if (!cleanBase.startsWith('https://')) return [];
+
+      // If the catalog already gave a direct /thumbs/ URL, try its upgraded /images/ URL first.
+      const directCandidates = [];
+      if (/pixhost\.to\/thumbs\//i.test(cleanGalleryUrl)) {
+        const upgraded = upgradePixhostImageUrl(cleanGalleryUrl);
+        if (upgraded && upgraded !== cleanGalleryUrl) {
+          directCandidates.push(upgraded);
         }
-      } else if (ct.startsWith('image/')) {
-        const result = { highRes: endpoint, fallback: endpoint };
-        thumbCache.set(clean, result);
-        return result;
+        directCandidates.push(cleanGalleryUrl);
       }
-      return null;
+
+      const endpoint = `${cleanBase}/thumb?url=${encodeURIComponent(cleanGalleryUrl)}&size=full&hd=1`;
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        credentials: 'omit'
+      });
+
+      if (!res.ok) {
+        if (directCandidates.length > 0) {
+          pixhostThumbMemoryCache.set(cleanGalleryUrl, directCandidates);
+          persistPixhostThumbCache();
+        }
+        return directCandidates;
+      }
+
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await res.json();
+        const extracted = extractCandidateImageUrls(data, null);
+        const merged = Array.from(new Set([...extracted, ...directCandidates])).filter((u) =>
+          /^https?:\/\//i.test(u)
+        );
+        if (merged.length > 0) {
+          pixhostThumbMemoryCache.set(cleanGalleryUrl, merged);
+          persistPixhostThumbCache();
+          return merged;
+        }
+        return directCandidates;
+      }
+
+      if (contentType.startsWith('image/')) {
+        const merged = Array.from(new Set([...directCandidates, endpoint]));
+        pixhostThumbMemoryCache.set(cleanGalleryUrl, merged);
+        persistPixhostThumbCache();
+        return merged;
+      }
+
+      return directCandidates;
     } catch {
-      return null;
+      return [];
     } finally {
-      thumbInFlight.delete(clean);
+      pixhostInFlightRequests.delete(cleanGalleryUrl);
     }
   })();
 
-  thumbInFlight.set(clean, task);
-  return task;
+  pixhostInFlightRequests.set(cleanGalleryUrl, reqPromise);
+  return reqPromise;
 }
 
-function parseCatalog(raw) {
-  const lines = String(raw || '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const items = [];
-  const castMap = {};
+function extractCdnStreamUrl(item) {
+  if (!item) return '';
+  const candidates = [
+    item.cdnLink,
+    item.streamUrl,
+    item.videoUrl,
+    item.link,
+    item.galleryLink
+  ];
+  for (const raw of candidates) {
+    const val = String(raw || '').trim();
+    if (!val || !/^https?:\/\//i.test(val)) continue;
+    if (
+      /\.(m3u8|mp4|webm|mpd|m4v)(\?|$)/i.test(val) ||
+      /cdn|stream|hls|media|video|b-cdn|cloudfront|akamai|vimeocdn/i.test(val)
+    ) {
+      return val;
+    }
+  }
+  return String(item.link || '').trim();
+}
 
-  for (const line of lines) {
-    const urls = line.match(/https?:\/\/[^\s]+/g) || [];
-    const link = urls[0] || '';
-    const galleryLink =
-      urls[1] ||
-      (link ? (link.includes('/gallery') ? link : `${link.replace(/\/+$/, '')}/gallery`) : '');
+/**
+ * High-resolution scene preview container.
+ * Tries full-resolution candidates first, automatically falls back through lower-res
+ * candidates on `onError`, and avoids CSS upscaling blur.
+ */
+function SceneCardThumbnail({
+  galleryUrl,
+  title,
+  studio,
+  isPrivateTokenActive,
+  isLightMode,
+  studioColors
+}) {
+  const containerRef = useRef(null);
+  const canTryPixhost = isPixhostUrl(galleryUrl);
 
-    let text = line;
-    urls.forEach((u) => {
-      text = text.replace(u, '');
-    });
-    text = cleanTitle(text);
-    if (!text) continue;
+  const getInitialCandidates = useCallback(() => {
+    if (!canTryPixhost) return [];
+    const cached = pixhostThumbMemoryCache.get(galleryUrl);
+    if (Array.isArray(cached) && cached.length > 0) return cached;
+    if (typeof cached === 'string' && cached.length > 0) return [cached];
+    if (/pixhost\.to\/thumbs\//i.test(galleryUrl)) {
+      const upgraded = upgradePixhostImageUrl(galleryUrl);
+      return upgraded && upgraded !== galleryUrl ? [upgraded, galleryUrl] : [galleryUrl];
+    }
+    return [];
+  }, [canTryPixhost, galleryUrl]);
 
-    const lower = text.toLowerCase();
-    let studio = 'other';
-    if (lower.includes('vixen')) studio = 'vixen';
-    else if (lower.includes('tushyraw') || lower.includes('tushy raw')) studio = 'tushyraw';
-    else if (lower.includes('tushy')) studio = 'tushy';
-    else if (lower.includes('blackedraw') || lower.includes('blacked raw')) studio = 'blackedraw';
-    else if (lower.includes('blacked')) studio = 'blacked';
+  const [candidates, setCandidates] = useState(getInitialCandidates);
+  const [candidateIndex, setCandidateIndex] = useState(0);
+  const [isVisible, setIsVisible] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [naturalDims, setNaturalDims] = useState(null);
 
-    const dateMatch = text.match(/\b(20\d{2}[./]\d{2}[./]\d{2}|\d{2}[./]\d{2}[./]20\d{2})\b/);
-    const dateStr = dateMatch ? dateMatch[0].replace(/\./g, '-') : '2000-01-01';
+  useEffect(() => {
+    setCandidates(getInitialCandidates());
+    setCandidateIndex(0);
+    setNaturalDims(null);
+  }, [getInitialCandidates]);
 
-    const body = text.replace(
-      /^(Vixen|TushyRaw|Tushy|BlackedRaw|Blacked)\s+(\d{4}[./]\d{2}[./]\d{2}|\d{2}[./]\d{2}[./]20\d{4})\s*/i,
-      ''
-    );
+  useEffect(() => {
+    if (!canTryPixhost || candidates.length > 0) return;
+    const node = containerRef.current;
+    if (!node) return;
 
-    let performers = [];
-    let sceneTitle = text;
-    if (body.includes(' - ') || body.includes(' — ')) {
-      const segs = body.split(/ - | — /);
-      performers = segs[0]
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean);
-      sceneTitle = segs.slice(1).join(' - ').trim();
-    } else if (body.includes(' ')) {
-      const idx = body.indexOf(' ');
-      performers = body
-        .slice(0, idx)
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean);
-      sceneTitle = body.slice(idx + 1).trim();
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return;
     }
 
-    const obj = {
-      uid: `${items.length}-${link || galleryLink || text}`,
-      id: link || galleryLink || text,
-      filename: text,
-      sceneTitle: cleanTitle(sceneTitle) || text,
-      link,
-      galleryLink,
-      studio,
-      dateStr,
-      performers
-    };
-    items.push(obj);
-    performers.forEach((p) => {
-      if (!castMap[p]) castMap[p] = [];
-      castMap[p].push(obj);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '320px 0px' }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [canTryPixhost, candidates.length]);
+
+  useEffect(() => {
+    if (!isVisible || !canTryPixhost || candidates.length > 0) return;
+    let cancelled = false;
+    setIsLoading(true);
+
+    fetchPixhostThumbnailFromWorker(galleryUrl).then((resolvedList) => {
+      if (cancelled) return;
+      if (Array.isArray(resolvedList) && resolvedList.length > 0) {
+        setCandidates(resolvedList);
+        setCandidateIndex(0);
+      }
+      setIsLoading(false);
     });
-  }
-  return { items, castMap };
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isVisible, canTryPixhost, galleryUrl, candidates.length]);
+
+  const activeImgSrc = candidateIndex < candidates.length ? candidates[candidateIndex] : null;
+
+  const handleImgError = useCallback(() => {
+    setCandidateIndex((prev) => prev + 1);
+  }, []);
+
+  const handleImgLoad = useCallback((e) => {
+    const img = e.currentTarget;
+    if (img?.naturalWidth && img?.naturalHeight) {
+      setNaturalDims({ w: img.naturalWidth, h: img.naturalHeight });
+    }
+  }, []);
+
+  const borderAccent = isPrivateTokenActive
+    ? 'bg-zinc-950/95 border-amber-500/25'
+    : isLightMode
+    ? `bg-slate-200/80 ${studioColors?.thumbBorderLight || 'border-slate-300/80'}`
+    : `bg-slate-950/95 ${studioColors?.thumbBorderDark || 'border-slate-800/80'}`;
+
+  return (
+    <a
+      ref={containerRef}
+      href={galleryUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={`Open ${title} gallery`}
+      className={`relative flex items-center justify-center w-full h-60 sm:h-72 overflow-hidden border-b group/thumb p-1.5 sm:p-2 ${borderAccent}`}
+    >
+      {activeImgSrc ? (
+        <>
+          <img
+            src={activeImgSrc}
+            alt={title}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onLoad={handleImgLoad}
+            onError={handleImgError}
+            style={
+              naturalDims
+                ? {
+                    maxWidth: `${Math.max(naturalDims.w, 120)}px`,
+                    maxHeight: `${Math.max(naturalDims.h, 120)}px`
+                  }
+                : undefined
+            }
+            className="w-full h-full object-contain rounded-lg shadow-sm transition-transform duration-300 group-hover/thumb:scale-[1.02]"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent opacity-0 group-hover/thumb:opacity-100 transition-opacity duration-300 flex items-end justify-between p-2.5 pointer-events-none">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-black/75 text-amber-200 text-[10px] font-bold backdrop-blur-xs">
+              {naturalDims && naturalDims.w >= 800
+                ? 'HD'
+                : naturalDims
+                ? `${naturalDims.w}×${naturalDims.h}`
+                : 'HQ'}
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 text-white text-[10px] font-bold backdrop-blur-xs">
+              <Images className="w-3 h-3" />
+              Gallery
+            </span>
+          </div>
+        </>
+      ) : (
+        <div
+          className={`w-full h-full rounded-xl border border-dashed flex flex-col items-center justify-center gap-2 px-4 text-center transition ${
+            isPrivateTokenActive
+              ? 'border-amber-500/30 bg-amber-950/15 text-amber-100/85'
+              : isLightMode
+              ? 'border-slate-300 bg-slate-100/90 text-slate-800'
+              : 'border-slate-700/80 bg-slate-900/65 text-slate-200'
+          }`}
+        >
+          <span
+            className={`text-[10px] font-extrabold uppercase tracking-widest opacity-65 ${
+              isPrivateTokenActive
+                ? 'text-amber-300'
+                : isLightMode
+                ? 'text-slate-600'
+                : 'text-slate-400'
+            }`}
+          >
+            {isLoading ? 'Loading HQ preview…' : `${studio}`}
+          </span>
+          <span
+            style={{ fontFamily: "'Fraunces', Georgia, serif" }}
+            className="text-sm sm:text-base font-extrabold leading-snug line-clamp-4 break-words"
+          >
+            {title}
+          </span>
+        </div>
+      )}
+    </a>
+  );
 }
 
-function matchesSearch(item, query, rating) {
-  const tokens = String(query || '')
+function sanitizeSyncKey(raw) {
+  return String(raw || '')
     .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (!tokens.length) return true;
-
-  const haystack = `${item.filename} ${item.performers.join(' ')} ${item.dateStr}`.toLowerCase();
-  return tokens.every((t) => {
-    if (t.startsWith('studio:')) return item.studio === t.slice(7);
-    if (t.startsWith('performer:'))
-      return item.performers.some((p) => p.toLowerCase().includes(t.slice(10)));
-    if (t.startsWith('rating:>=')) return rating >= parseFloat(t.slice(9));
-    if (t.startsWith('rating:')) return rating === parseFloat(t.slice(7));
-    if (t === 'solo:true') return item.performers.length === 1;
-    if (t === 'rated:true') return rating > 0;
-    return haystack.includes(t);
-  });
+    .replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-function sample(arr, n, seed = 0) {
-  if (!arr.length) return [];
-  const copy = [...arr];
-  let s = (seed * 9301 + 49297) % 233280;
-  const rand = () => {
-    s = (s * 9301 + 49297) % 233280;
-    return s / 233280;
-  };
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy.slice(0, n);
+function getProfileStorageKey(profileId, baseKey) {
+  const safeProfile = sanitizeSyncKey(profileId) || PUBLIC_PROFILE_ID;
+  return `${baseKey}__${safeProfile}`;
 }
 
-function emptyStore() {
+function createEmptyProfileState(darkMode = false) {
   return {
     v: 2,
     backend: 'd1',
     updatedAt: new Date().toISOString(),
+    darkMode,
     favorites: [],
-    watchLater: [],
+    watchLater: [...DEFAULT_SEED_WATCH_LATER],
     sceneRatings: {},
     sceneReviews: {},
     sceneRequests: [],
-    followedPerformers: []
+    followedPerformers: [],
+    performerMeta: {},
+    submittedPerformerDescriptions: [],
+    deletedTombstones: {
+      favorites: {},
+      watchLater: {},
+      followedPerformers: {},
+      ratings: {}
+    },
+    customChannelNames: {},
+    pinnedChannelIds: [],
+    savedMultiPresets: []
   };
 }
 
-// ============================================================================
-// COMPONENTS
-// ============================================================================
-function PreviewFrame({ url, title, studio, accentHex, className = 'aspect-[16/10]' }) {
-  const ref = useRef(null);
-  const [imgPair, setImgPair] = useState(() => (isPixhost(url) ? thumbCache.get(url) || null : null));
-  const [useFallback, setUseFallback] = useState(false);
-  const [visible, setVisible] = useState(false);
-  const [failed, setFailed] = useState(false);
+function normalizeSnapshot(raw, fallbackDarkMode = false) {
+  const base = createEmptyProfileState(fallbackDarkMode);
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    ...base,
+    ...raw,
+    v: 2,
+    backend: 'd1',
+    favorites: Array.isArray(raw.favorites) ? raw.favorites : [],
+    watchLater: Array.isArray(raw.watchLater) ? raw.watchLater : [],
+    sceneRatings: raw.sceneRatings && typeof raw.sceneRatings === 'object' ? raw.sceneRatings : {},
+    sceneReviews: raw.sceneReviews && typeof raw.sceneReviews === 'object' ? raw.sceneReviews : {},
+    sceneRequests: Array.isArray(raw.sceneRequests) ? raw.sceneRequests : [],
+    followedPerformers: Array.isArray(raw.followedPerformers) ? raw.followedPerformers : [],
+    performerMeta: raw.performerMeta && typeof raw.performerMeta === 'object' ? raw.performerMeta : {},
+    submittedPerformerDescriptions: Array.isArray(raw.submittedPerformerDescriptions)
+      ? raw.submittedPerformerDescriptions
+      : [],
+    deletedTombstones: {
+      favorites: raw.deletedTombstones?.favorites || {},
+      watchLater: raw.deletedTombstones?.watchLater || {},
+      followedPerformers: raw.deletedTombstones?.followedPerformers || {},
+      ratings: raw.deletedTombstones?.ratings || {}
+    },
+    customChannelNames:
+      raw.customChannelNames && typeof raw.customChannelNames === 'object' ? raw.customChannelNames : {},
+    pinnedChannelIds: Array.isArray(raw.pinnedChannelIds) ? raw.pinnedChannelIds : [],
+    savedMultiPresets: Array.isArray(raw.savedMultiPresets) ? raw.savedMultiPresets : []
+  };
+}
 
-  useEffect(() => {
-    setFailed(false);
-    setUseFallback(false);
-    setImgPair(isPixhost(url) ? thumbCache.get(url) || null : null);
-  }, [url]);
+function loadD1MirrorState(profileId, fallbackDarkMode = false) {
+  const key = getProfileStorageKey(profileId, 'vxn_d1_mirror');
+  const saved = safeGetJsonStorage(key, null);
+  return normalizeSnapshot(saved, fallbackDarkMode);
+}
 
-  useEffect(() => {
-    if (!isPixhost(url) || imgPair || failed) return;
-    const node = ref.current;
-    if (!node) return;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setVisible(true);
-          obs.disconnect();
-        }
-      },
-      { rootMargin: '220px' }
-    );
-    obs.observe(node);
-    return () => obs.disconnect();
-  }, [url, imgPair, failed]);
+function saveD1MirrorState(profileId, payload) {
+  const key = getProfileStorageKey(profileId, 'vxn_d1_mirror');
+  safeSetStorage(key, JSON.stringify(payload));
+}
 
-  useEffect(() => {
-    if (!visible || !isPixhost(url) || imgPair || failed) return;
-    let cancelled = false;
-    fetchThumb(url).then((resolved) => {
-      if (cancelled) return;
-      if (resolved) setImgPair(resolved);
-      else setFailed(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [visible, url, imgPair, failed]);
-
-  const activeSrc = imgPair ? (useFallback ? imgPair.fallback : imgPair.highRes) : null;
-  const meta = STUDIOS.find((s) => s.id === studio);
-
-  const handleImgError = () => {
-    if (imgPair && !useFallback && imgPair.fallback && imgPair.fallback !== imgPair.highRes) {
-      setUseFallback(true);
-    } else {
-      setFailed(true);
+function openVaultIdb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
     }
-  };
-
-  return (
-    <div
-      ref={ref}
-      className={`relative overflow-hidden bg-[#0e0e12] flex items-center justify-center ${className}`}
-    >
-      {activeSrc && !failed ? (
-        <img
-          src={activeSrc}
-          alt={title}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={handleImgError}
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-        />
-      ) : (
-        <div
-          className="w-full h-full flex flex-col items-center justify-center p-5 text-center"
-          style={{
-            background: `radial-gradient(circle at 50% 25%, ${
-              accentHex ? `${accentHex}1a` : 'rgba(255,255,255,0.04)'
-            }, #0b0b0e 78%)`
-          }}
-        >
-          <span
-            className={`text-[10px] font-bold uppercase tracking-[0.2em] mb-2 ${
-              meta?.text || 'text-zinc-400'
-            }`}
-          >
-            {studio}
-          </span>
-          <p className="scene-title text-base font-bold text-zinc-100 line-clamp-2 leading-snug max-w-[85%]">
-            {title}
-          </p>
-        </div>
-      )}
-    </div>
-  );
+    const req = indexedDB.open(IDB_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+        db.createObjectStore(IDB_STORE_NAME, { keyPath: 'profileId' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+  });
 }
 
-// ============================================================================
-// MAIN APP
-// ============================================================================
-export default function App() {
-  // Data
-  const [items, setItems] = useState([]);
-  const [castMap, setCastMap] = useState({});
-  const [loading, setLoading] = useState(true);
+async function saveSnapshotToIdb(profileId, payload) {
+  try {
+    const db = await openVaultIdb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      store.put({ profileId, payload, savedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Non-fatal fallback.
+  }
+}
 
-  // Sync & Vault
-  const [profileId, setProfileId] = useState(PUBLIC_PROFILE);
-  const [vaultUnlocked, setVaultUnlocked] = useState(false);
-  const [vaultModalOpen, setVaultModalOpen] = useState(false);
-  const [passcode, setPasscode] = useState('');
-  const [store, setStore] = useState(() => ({
-    ...emptyStore(),
-    ...readLocal(`atelier_state_${PUBLIC_PROFILE}`, {})
-  }));
-  const hydratedRef = useRef(false);
+async function loadSnapshotFromIdb(profileId) {
+  try {
+    const db = await openVaultIdb();
+    const record = await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      const req = store.get(profileId);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return record?.payload || null;
+  } catch {
+    return null;
+  }
+}
 
-  // Navigation & Overlays
-  const [view, setView] = useState('discover'); // discover | cast | library
-  const [commandOpen, setCommandOpen] = useState(false);
-  const [commandQuery, setCommandQuery] = useState('');
-  const [activeScene, setActiveScene] = useState(null);
-  const [noteDraft, setNoteDraft] = useState('');
-  const [toast, setToast] = useState(null);
+function safeGetUrlSyncParam() {
+  try {
+    if (typeof window === 'undefined' || !window.location || !window.location.search) {
+      return '';
+    }
+    const params = new URLSearchParams(window.location.search);
+    return sanitizeSyncKey(params.get('sync') || params.get('profile') || '');
+  } catch {
+    return '';
+  }
+}
 
-  // Discover Filters & Shuffle
-  const [query, setQuery] = useState('');
-  const [studio, setStudio] = useState('all');
-  const [sort, setSort] = useState('date_desc');
-  const [limit, setLimit] = useState(BATCH_SIZE);
-  const [shuffleSeed, setShuffleSeed] = useState(0);
+function cleanTrailingHyphens(rawTitle) {
+  return String(rawTitle || '')
+    .replace(/[\s\u00A0]*[-–—]+[\s\u00A0]*$/g, '')
+    .trim();
+}
 
-  // Cast State
-  const [selectedPerf, setSelectedPerf] = useState(null);
-  const [perfQuery, setPerfQuery] = useState('');
-  const [perfStudio, setPerfStudio] = useState('all');
-  const [perfCostar, setPerfCostar] = useState('all');
+function isD1Configured() {
+  const cleanUrl = String(D1_API_BASE_URL || '').trim();
+  return cleanUrl.startsWith('https://') && !cleanUrl.includes('REPLACE_WITH_');
+}
 
-  // Library State
-  const [libTab, setLibTab] = useState('watched'); // watched | queue | performers | inbox
-  const [libView, setLibView] = useState('grid');
-  const [libQuery, setLibQuery] = useState('');
-  const [libFilterLiked, setLibFilterLiked] = useState(false);
-  const [libSort, setLibSort] = useState('recent'); // recent | rating_desc | studio
-  const [selectedIds, setSelectedIds] = useState([]);
-  const [selectedFavPerformers, setSelectedFavPerformers] = useState([]);
+function buildD1Headers() {
+  return {
+    'Content-Type': 'application/json',
+    Accept: 'application/json'
+  };
+}
 
-  // Suggest Bar
-  const [reqText, setReqText] = useState('');
-  const [reqStudio, setReqStudio] = useState('vixen');
+function extractStateFromD1Response(data) {
+  if (!data || typeof data !== 'object') return null;
+  if (data.state && typeof data.state === 'object') return data.state;
+  if (data.data?.state && typeof data.data.state === 'object') return data.data.state;
+  if (Array.isArray(data.rows) && data.rows[0]?.state && typeof data.rows[0].state === 'object') {
+    return data.rows[0].state;
+  }
+  if (Array.isArray(data) && data[0]?.state && typeof data[0].state === 'object') {
+    return data[0].state;
+  }
+  if (Array.isArray(data.favorites) || Array.isArray(data.watchLater) || data.sceneRatings) {
+    return data;
+  }
+  return null;
+}
 
-  const isVault = profileId === PRIVATE_PROFILE;
-  const canEdit = isVault || vaultUnlocked;
+function parsePowerSearchQuery(rawQuery) {
+  const tokens = String(rawQuery || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
 
-  // Dynamic theme: specific studio on studio page, Gold in Vault, multi-studio mix on Homepage
-  const activeStudioMeta = useMemo(
-    () => (view === 'discover' ? STUDIOS.find((s) => s.id === studio) : null),
-    [view, studio]
+  const parsed = {
+    includeStudios: [],
+    excludeStudios: [],
+    includePerformers: [],
+    excludePerformers: [],
+    ratingFilter: null,
+    unratedOnly: false,
+    ratedOnly: false,
+    soloOnly: false,
+    collabOnly: false,
+    freeTerms: []
+  };
+
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+
+    if (lower.startsWith('-studio:')) {
+      const val = lower.slice(8).trim();
+      if (val) parsed.excludeStudios.push(val);
+    } else if (lower.startsWith('studio:')) {
+      const val = lower.slice(7).trim();
+      if (val) parsed.includeStudios.push(val);
+    } else if (lower.startsWith('-performer:') || lower.startsWith('-cast:')) {
+      const val = lower.replace(/^-(performer|cast):/, '').replace(/_/g, ' ').trim();
+      if (val) parsed.excludePerformers.push(val);
+    } else if (lower.startsWith('performer:') || lower.startsWith('cast:')) {
+      const val = lower.replace(/^(performer|cast):/, '').replace(/_/g, ' ').trim();
+      if (val) parsed.includePerformers.push(val);
+    } else if (lower === 'unrated:true' || lower === 'unrated:1') {
+      parsed.unratedOnly = true;
+    } else if (lower === 'unrated:false' || lower === 'rated:true') {
+      parsed.ratedOnly = true;
+    } else if (lower === 'solo:true' || lower === 'solo:1') {
+      parsed.soloOnly = true;
+    } else if (lower === 'solo:false') {
+      parsed.collabOnly = true;
+    } else if (lower.startsWith('rating:')) {
+      const expr = lower.slice(7).trim();
+      const match = expr.match(/^(>=|<=|>|<|=)?(\d+(?:\.\d+)?)$/);
+      if (match) {
+        parsed.ratingFilter = {
+          op: match[1] || '=',
+          val: parseFloat(match[2])
+        };
+      } else {
+        parsed.freeTerms.push(lower);
+      }
+    } else {
+      parsed.freeTerms.push(lower);
+    }
+  }
+
+  return parsed;
+}
+
+function matchesPowerSearch(item, parsedQuery, ratingScore) {
+  if (parsedQuery.includeStudios.length > 0 && !parsedQuery.includeStudios.includes(item.studio)) {
+    return false;
+  }
+  if (parsedQuery.excludeStudios.includes(item.studio)) {
+    return false;
+  }
+
+  const lowerPerfs = item.performers.map((p) => p.toLowerCase());
+  for (const incPerf of parsedQuery.includePerformers) {
+    if (!lowerPerfs.some((p) => p.includes(incPerf))) return false;
+  }
+  for (const excPerf of parsedQuery.excludePerformers) {
+    if (lowerPerfs.some((p) => p.includes(excPerf))) return false;
+  }
+
+  if (parsedQuery.unratedOnly && ratingScore > 0) return false;
+  if (parsedQuery.ratedOnly && ratingScore <= 0) return false;
+  if (parsedQuery.soloOnly && item.performers.length !== 1) return false;
+  if (parsedQuery.collabOnly && item.performers.length <= 1) return false;
+
+  if (parsedQuery.ratingFilter) {
+    if (ratingScore <= 0) return false;
+    const { op, val } = parsedQuery.ratingFilter;
+    if (op === '>' && !(ratingScore > val)) return false;
+    if (op === '>=' && !(ratingScore >= val)) return false;
+    if (op === '<' && !(ratingScore < val)) return false;
+    if (op === '<=' && !(ratingScore <= val)) return false;
+    if (op === '=' && !(ratingScore === val)) return false;
+  }
+
+  if (parsedQuery.freeTerms.length > 0) {
+    const fullText = `${item.filename} ${item.link} ${item.galleryLink || ''} ${item.performers.join(' ')} ${item.dateStr}`.toLowerCase();
+    if (!parsedQuery.freeTerms.every((t) => fullText.includes(t))) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+const FALLBACK_EMBEDS = `
+<iframe src="https://thedaddy.li/cast/stream-503.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-506.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-507.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-508.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-509.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-520.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-518.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-501.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+<iframe src="https://thedaddy.li/cast/stream-505.php" width="100%" height="100%" style="border:0;" allowfullscreen></iframe>
+`;
+
+const STUDIO_ACCENTS = {
+  home: {
+    heroText: 'Catalog & Discovery',
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    accentText: 'text-rose-600',
+    selection: 'selection:bg-rose-600 selection:text-white'
+  },
+  live: {
+    heroText: 'Live Broadcast & Multi-Grid',
+    badgeClass: 'bg-red-50 text-red-700 border-red-200',
+    accentText: 'text-red-600',
+    selection: 'selection:bg-red-600 selection:text-white'
+  },
+  lucky: {
+    heroText: 'Random Reel Shuffle',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    accentText: 'text-amber-600',
+    selection: 'selection:bg-amber-500 selection:text-slate-950'
+  },
+  vixen: {
+    heroText: 'Vixen Studio Archive',
+    badgeClass: 'bg-pink-50 text-pink-700 border-pink-200',
+    accentText: 'text-pink-600',
+    selection: 'selection:bg-pink-600 selection:text-white'
+  },
+  tushy: {
+    heroText: 'Tushy Studio Archive',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    accentText: 'text-amber-600',
+    selection: 'selection:bg-amber-600 selection:text-white'
+  },
+  tushyraw: {
+    heroText: 'TushyRaw Studio Archive',
+    badgeClass: 'bg-orange-50 text-orange-700 border-orange-200',
+    accentText: 'text-orange-600',
+    selection: 'selection:bg-orange-600 selection:text-white'
+  },
+  blacked: {
+    heroText: 'Blacked Studio Archive',
+    badgeClass: 'bg-purple-50 text-purple-700 border-purple-200',
+    accentText: 'text-purple-600',
+    selection: 'selection:bg-purple-600 selection:text-white'
+  },
+  blackedraw: {
+    heroText: 'BlackedRaw Studio Archive',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    accentText: 'text-indigo-600',
+    selection: 'selection:bg-indigo-600 selection:text-white'
+  },
+  performers: {
+    heroText: 'Performers Directory & Granular Controls',
+    badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/30',
+    accentText: 'text-rose-500',
+    selection: 'selection:bg-rose-600'
+  },
+  watchlist: {
+    heroText: 'Watched Scenes',
+    badgeClass: 'bg-rose-500/10 text-rose-400 border-rose-500/30',
+    accentText: 'text-rose-500',
+    selection: 'selection:bg-rose-600'
+  },
+  watchlater: {
+    heroText: 'Watch Later Queue',
+    badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+    accentText: 'text-sky-600',
+    selection: 'selection:bg-sky-600 selection:text-white'
+  }
+};
+
+const PAGE_BATCH_SIZE = 36;
+
+function parseEmbedText(rawText) {
+  const channels = [];
+  const lines = String(rawText || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  lines.forEach((line, idx) => {
+    let srcUrl = '';
+    const match = line.match(/src=["']([^"']+)["']/i);
+    if (match && match[1]) {
+      srcUrl = match[1];
+    } else if (line.startsWith('http://') || line.startsWith('https://')) {
+      srcUrl = line;
+    }
+
+    if (srcUrl) {
+      let channelNum = `Live Channel ${idx + 1}`;
+      const streamMatch = srcUrl.match(/stream-(\d+)/i);
+      if (streamMatch) {
+        channelNum = `Stream #${streamMatch[1]}`;
+      }
+      channels.push({
+        id: idx,
+        defaultName: channelNum,
+        url: srcUrl,
+        rawTag: line
+      });
+    }
+  });
+
+  return channels;
+}
+
+function buildGalleryUrl(item) {
+  if (!item) return '#';
+  const rawLink = String(item.link || '').trim();
+  if (rawLink) {
+    if (rawLink.includes('/gallery')) return rawLink;
+    if (/\/video[s]?\/?/i.test(rawLink)) {
+      return rawLink.replace(/\/video[s]?\/?/i, '/gallery/');
+    }
+    const cleanBase = rawLink.replace(/\/+$/, '');
+    return `${cleanBase}/gallery`;
+  }
+  return 'https://www.vixen.com/gallery';
+}
+
+function parseCatalogText(rawText) {
+  const lines = String(rawText || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const parsedItems = [];
+  const perfMap = {};
+
+  for (const line of lines) {
+    const urlMatches = line.match(/https?:\/\/[^\s]+/g);
+    let link = '';
+    let galleryLink = '';
+    let textPart = line;
+
+    if (urlMatches && urlMatches.length > 0) {
+      link = urlMatches[0];
+      if (urlMatches.length > 1) {
+        galleryLink = urlMatches[1];
+      }
+      for (const u of urlMatches) {
+        textPart = textPart.replace(u, '');
+      }
+    }
+
+    textPart = cleanTrailingHyphens(textPart);
+
+    if (textPart.length > 0) {
+      const filename = textPart;
+      const lowerName = filename.toLowerCase();
+
+      let studio = 'other';
+      if (lowerName.includes('vixen')) studio = 'vixen';
+      else if (lowerName.includes('tushyraw') || lowerName.includes('tushy raw')) studio = 'tushyraw';
+      else if (lowerName.includes('tushy')) studio = 'tushy';
+      else if (lowerName.includes('blackedraw') || lowerName.includes('blacked raw')) studio = 'blackedraw';
+      else if (lowerName.includes('blacked')) studio = 'blacked';
+
+      const dateMatch = filename.match(/\b(20\d{2}[./]\d{2}[./]\d{2}|\d{2}[./]\d{2}[./]20\d{2})\b/);
+      const dateStr = dateMatch ? dateMatch[0].replace(/\./g, '-') : '2000-01-01';
+
+      let performers = [];
+      let sceneTitle = filename;
+
+      const cleanMiddle = filename.replace(
+        /^(Vixen|TushyRaw|Tushy|BlackedRaw|Blacked)\s+(\d{4}[./]\d{2}[./]\d{2}|\d{2}[./]\d{2}[./]20\d{4})\s*/i,
+        ''
+      );
+      if (cleanMiddle.includes(' - ')) {
+        const segments = cleanMiddle.split(' - ');
+        if (segments[0]) {
+          performers = segments[0]
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
+        }
+        if (segments.length > 1) {
+          sceneTitle = segments.slice(1).join(' - ').trim();
+        }
+      } else if (cleanMiddle.includes(' — ')) {
+        const segments = cleanMiddle.split(' — ');
+        if (segments[0]) {
+          performers = segments[0]
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
+        }
+        if (segments.length > 1) {
+          sceneTitle = segments.slice(1).join(' — ').trim();
+        }
+      } else if (cleanMiddle.includes(' ')) {
+        const firstSpace = cleanMiddle.indexOf(' ');
+        if (firstSpace !== -1) {
+          const rawPerformers = cleanMiddle.substring(0, firstSpace);
+          performers = rawPerformers
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
+          sceneTitle = cleanMiddle.substring(firstSpace + 1).trim();
+        }
+      }
+
+      sceneTitle = cleanTrailingHyphens(sceneTitle) || cleanTrailingHyphens(filename);
+
+      const itemObj = {
+        uid: `${parsedItems.length}-${link || galleryLink || filename}`,
+        id: link || galleryLink || filename,
+        filename,
+        sceneTitle,
+        link,
+        galleryLink: galleryLink || buildGalleryUrl({ link, studio }),
+        studio,
+        dateStr,
+        performers
+      };
+
+      parsedItems.push(itemObj);
+
+      performers.forEach((perf) => {
+        if (!perfMap[perf]) perfMap[perf] = [];
+        perfMap[perf].push(itemObj);
+      });
+    }
+  }
+
+  return { items: parsedItems, performersMap: perfMap };
+}
+
+function sortItemsList(list, sortOrder, orderedLinks = null) {
+  return [...list].sort((a, b) => {
+    if (sortOrder === 'recent_added' && Array.isArray(orderedLinks)) {
+      const idxA = orderedLinks.indexOf(a.link);
+      const idxB = orderedLinks.indexOf(b.link);
+      const safeA = idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA;
+      const safeB = idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB;
+      return safeA - safeB;
+    }
+    if (sortOrder === 'oldest_added' && Array.isArray(orderedLinks)) {
+      const idxA = orderedLinks.indexOf(a.link);
+      const idxB = orderedLinks.indexOf(b.link);
+      const safeA = idxA === -1 ? -1 : idxA;
+      const safeB = idxB === -1 ? -1 : idxB;
+      return safeB - safeA;
+    }
+    if (sortOrder === 'date_desc') {
+      return new Date(b.dateStr) - new Date(a.dateStr);
+    }
+    if (sortOrder === 'date_asc') {
+      return new Date(a.dateStr) - new Date(b.dateStr);
+    }
+    if (sortOrder === 'title_asc') {
+      return a.sceneTitle.localeCompare(b.sceneTitle);
+    }
+    if (sortOrder === 'title_desc') {
+      return b.sceneTitle.localeCompare(a.sceneTitle);
+    }
+    return 0;
+  });
+}
+
+function getRandomSubarray(arr, size) {
+  if (!Array.isArray(arr) || arr.length === 0) return [];
+  const targetSize = Math.min(size, arr.length);
+  const shuffled = arr.slice(0);
+  let i = arr.length;
+  const min = Math.max(0, i - targetSize);
+  while (i-- > min) {
+    const index = Math.floor((i + 1) * Math.random());
+    const temp = shuffled[index];
+    shuffled[index] = shuffled[i];
+    shuffled[i] = temp;
+  }
+  return shuffled.slice(min);
+}
+
+function CinemaApp() {
+  const [darkMode, setDarkMode] = useState(() => {
+    const saved = safeGetStorage('vxn_dark_mode', null);
+    return saved === null ? false : saved === 'true';
+  });
+
+  const [bottomNavMode, setBottomNavMode] = useState(() => {
+    const saved = safeGetStorage('vxn_bottom_nav', null);
+    return saved === null ? true : saved === 'true';
+  });
+
+  const [watchedViewMode, setWatchedViewMode] = useState(() => {
+    const saved = safeGetStorage('vxn_watched_view', 'cards');
+    return saved === 'compact' ? 'compact' : 'cards';
+  });
+
+  const [activeProfileId, setActiveProfileId] = useState(() => {
+    const urlKey = safeGetUrlSyncParam();
+    if (urlKey === PRIVATE_PROFILE_ID) return PRIVATE_PROFILE_ID;
+    if (urlKey === PUBLIC_PROFILE_ID) return PUBLIC_PROFILE_ID;
+    const storedMode = safeGetStorage('vxn_d1_mode', 'public');
+    return storedMode === 'private' ? PRIVATE_PROFILE_ID : PUBLIC_PROFILE_ID;
+  });
+
+  const initialProfileState = useMemo(
+    () => loadD1MirrorState(activeProfileId, darkMode),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
   );
 
-  const isHomepage = view === 'discover' && studio === 'all' && !isVault;
-  const accentHex = isVault
-    ? VAULT_GOLD_THEME.accentHex
-    : activeStudioMeta?.accentHex || HOME_MIX_THEME.accentHex;
-  const glowRgba = isVault
-    ? VAULT_GOLD_THEME.glowRgba
-    : activeStudioMeta?.glowRgba || HOME_MIX_THEME.glowRgba;
+  const [isPublicListsUnlocked, setIsPublicListsUnlocked] = useState(false);
+  const [footerDotOpen, setFooterDotOpen] = useState(false);
+  const [footerPasscodeInput, setFooterPasscodeInput] = useState('');
+  const [copiedFlag, setCopiedFlag] = useState('');
 
-  const notify = useCallback((msg) => {
-    setToast(msg);
-    setTimeout(() => setToast((t) => (t === msg ? null : t)), 2400);
+  const [sceneRatings, setSceneRatings] = useState(initialProfileState.sceneRatings);
+  const [sceneReviews, setSceneReviews] = useState(initialProfileState.sceneReviews);
+  const [reviewDrafts, setReviewDrafts] = useState({});
+  const [sceneRequests, setSceneRequests] = useState(initialProfileState.sceneRequests);
+  const [sceneRequestDraft, setSceneRequestDraft] = useState('');
+  const [sceneRequestStudioDraft, setSceneRequestStudioDraft] = useState('vixen');
+  const [sceneRequestListFilter, setSceneRequestListFilter] = useState('all');
+  const [sceneRequestKindFilter, setSceneRequestKindFilter] = useState('all');
+  const [brokenLinkDraft, setBrokenLinkDraft] = useState('');
+  const [brokenLinkTypeDraft, setBrokenLinkTypeDraft] = useState('broken_watch');
+  const [brokenLinkStudioDraft, setBrokenLinkStudioDraft] = useState('vixen');
+  const [followedPerformers, setFollowedPerformers] = useState(initialProfileState.followedPerformers);
+  const [performerMeta, setPerformerMeta] = useState(initialProfileState.performerMeta);
+  const [submittedPerformerDescriptions, setSubmittedPerformerDescriptions] = useState(
+    initialProfileState.submittedPerformerDescriptions
+  );
+  const [deletedTombstones, setDeletedTombstones] = useState(initialProfileState.deletedTombstones);
+
+  const [recapViewOpen, setRecapViewOpen] = useState(false);
+  const [recapSelectedAttributes] = useState([
+    'favourites',
+    'GOAT',
+    'Generational',
+    'Personal Favourite',
+    'Underrated'
+  ]);
+  const [smartFilterChip, setSmartFilterChip] = useState('all');
+  const [listStudioFilter, setListStudioFilter] = useState('all');
+
+  const [watchedSearchQuery, setWatchedSearchQuery] = useState('');
+  const [watchedHeartedOnly, setWatchedHeartedOnly] = useState(false);
+  const [selectedPlaylistIds, setSelectedPlaylistIds] = useState([]);
+  const [playlistPreviewText, setPlaylistPreviewText] = useState('');
+
+  const [itemsData, setItemsData] = useState([]);
+  const [performersMap, setPerformersMap] = useState({});
+  const [liveChannels, setLiveChannels] = useState([]);
+  const [isLoadingData, setIsLoadingData] = useState(true);
+
+  const [currentTab, setCurrentTab] = useState('home');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [selectedPerformerFilter, setSelectedPerformerFilter] = useState(null);
+  const [selectedPerformerStudioFilter, setSelectedPerformerStudioFilter] = useState('all');
+  const [selectedCoStarFilter, setSelectedCoStarFilter] = useState(null);
+
+  const [favorites, setFavorites] = useState(initialProfileState.favorites);
+  const [watchlistSort, setWatchlistSort] = useState('recent_added');
+
+  const [watchLater, setWatchLater] = useState(initialProfileState.watchLater);
+  const [watchLaterSort, setWatchLaterSort] = useState('recent_added');
+
+  const [studioDicePicks, setStudioDicePicks] = useState({});
+
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [quickSearchQuery, setQuickSearchQuery] = useState('');
+  const [quickSearchExpanded, setQuickSearchExpanded] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advStudio, setAdvStudio] = useState('all');
+  const [advPerformer, setAdvPerformer] = useState('all');
+  const [advYear, setAdvYear] = useState('all');
+  const [advMonth, setAdvMonth] = useState('all');
+  const [advSort, setAdvSort] = useState('date_desc');
+
+  const [homeVisibleCount, setHomeVisibleCount] = useState(PAGE_BATCH_SIZE);
+  const [studioVisibleCount, setStudioVisibleCount] = useState(PAGE_BATCH_SIZE);
+
+  const [studioSearchQuery, setStudioSearchQuery] = useState('');
+  const [studioYearFilter, setStudioYearFilter] = useState('all');
+  const [studioMonthFilter, setStudioMonthFilter] = useState('all');
+  const [studioSort, setStudioSort] = useState('date_desc');
+  const [perfSearchQuery, setPerfSearchQuery] = useState('');
+  const [perfSort, setPerfSort] = useState('followed');
+  const [perfTierFilter] = useState('all');
+  const [liveSearchQuery, setLiveSearchQuery] = useState('');
+
+  const [currentLiveChannelIndex, setCurrentLiveChannelIndex] = useState(0);
+  const [isTheaterMode, setIsTheaterMode] = useState(false);
+  const [isMultiStreamMode, setIsMultiStreamMode] = useState(false);
+  const [activeMultiLayout, setActiveMultiLayout] = useState('2');
+  const [multiStreamSlots, setMultiStreamSlots] = useState({});
+  const [slotReloadTokens, setSlotReloadTokens] = useState({});
+  const [soloSlotIndex, setSoloSlotIndex] = useState(null);
+
+  const [customChannelNames, setCustomChannelNames] = useState(initialProfileState.customChannelNames);
+  const [pinnedChannelIds, setPinnedChannelIds] = useState(initialProfileState.pinnedChannelIds);
+  const [savedMultiPresets, setSavedMultiPresets] = useState(initialProfileState.savedMultiPresets);
+  const [editingChannelId, setEditingChannelId] = useState(null);
+  const [editingChannelDraft, setEditingChannelDraft] = useState('');
+
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const [luckySeed, setLuckySeed] = useState(0);
+  const [toastMessage, setToastMessage] = useState(null);
+  const [showScrollTopBtn, setShowScrollTopBtn] = useState(false);
+  const [showStickyHomeSearch, setShowStickyHomeSearch] = useState(false);
+
+  const searchInputRef = useRef(null);
+  const homeHeroSearchAnchorRef = useRef(null);
+  const topBarSearchContainerRef = useRef(null);
+  const topBarSearchInputRef = useRef(null);
+  const importFileInputRef = useRef(null);
+  const hydratedProfileRef = useRef('');
+  const lastPushedSnapshotRef = useRef('');
+  const initialMountHandledRef = useRef(false);
+  const dirtySinceLastPushRef = useRef(false);
+  const lastLocalEditAtRef = useRef(0);
+  const remoteUpdatedAtRef = useRef(0);
+  const isPrivateBrowsingRef = useRef(false);
+
+  const isPrivateMode = activeProfileId === PRIVATE_PROFILE_ID;
+  const isPublicTokenMode = !isPrivateMode;
+  const isPublicRemovalLocked = isPublicTokenMode && !isPublicListsUnlocked;
+  const canAccessBookmarkLists = isPrivateMode || isPublicListsUnlocked;
+  const isPrivateTokenActive = activeProfileId === PRIVATE_PROFILE_ID;
+
+  useEffect(() => {
+    try {
+      const testKey = '__vxn_ls_test__';
+      window.localStorage.setItem(testKey, '1');
+      window.localStorage.removeItem(testKey);
+      isPrivateBrowsingRef.current = false;
+    } catch {
+      isPrivateBrowsingRef.current = true;
+    }
   }, []);
 
-  // Fetch catalog
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
+    safeSetStorage('vxn_bottom_nav', String(bottomNavMode));
+  }, [bottomNavMode]);
+
+  useEffect(() => {
+    safeSetStorage('vxn_watched_view', watchedViewMode);
+  }, [watchedViewMode]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (!document.getElementById('vxn-display-fonts')) {
+      const link = document.createElement('link');
+      link.id = 'vxn-display-fonts';
+      link.rel = 'stylesheet';
+      link.href =
+        'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap';
+      document.head.appendChild(link);
+    }
+  }, []);
+
+  const showToast = useCallback((msg) => {
+    setToastMessage(msg);
+  }, []);
+
+  const markLocalEdit = useCallback(() => {
+    dirtySinceLastPushRef.current = true;
+    lastLocalEditAtRef.current = Date.now();
+  }, []);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      const y = window.scrollY;
+      setShowScrollTopBtn(y > 520);
+      if (currentTab === 'home') {
+        const anchorBottom = homeHeroSearchAnchorRef.current
+          ? homeHeroSearchAnchorRef.current.getBoundingClientRect().bottom
+          : 260;
+        setShowStickyHomeSearch(anchorBottom < 56 || y > 320);
+      } else {
+        setShowStickyHomeSearch(false);
+      }
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll();
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, [currentTab]);
+
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (
+        topBarSearchContainerRef.current &&
+        !topBarSearchContainerRef.current.contains(e.target)
+      ) {
+        setQuickSearchOpen(false);
+        if (!quickSearchQuery.trim() && !searchInput.trim()) setQuickSearchExpanded(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [quickSearchQuery, searchInput]);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = setTimeout(() => setToastMessage(null), 2600);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+
+  const buildCurrentSyncPayload = useCallback(
+    () => ({
+      v: 2,
+      backend: 'd1',
+      updatedAt: new Date().toISOString(),
+      darkMode,
+      favorites,
+      watchLater,
+      sceneRatings,
+      sceneReviews,
+      sceneRequests,
+      followedPerformers,
+      performerMeta,
+      submittedPerformerDescriptions,
+      deletedTombstones,
+      customChannelNames,
+      pinnedChannelIds,
+      savedMultiPresets
+    }),
+    [
+      darkMode,
+      favorites,
+      watchLater,
+      sceneRatings,
+      sceneReviews,
+      sceneRequests,
+      followedPerformers,
+      performerMeta,
+      submittedPerformerDescriptions,
+      deletedTombstones,
+      customChannelNames,
+      pinnedChannelIds,
+      savedMultiPresets
+    ]
+  );
+
+  useEffect(() => {
+    safeSetStorage('vxn_dark_mode', String(darkMode));
+    safeSetStorage('vxn_d1_mode', isPrivateMode ? 'private' : 'public');
+    if (!activeProfileId) return;
+    if (hydratedProfileRef.current !== activeProfileId) return;
+
+    const snapshot = buildCurrentSyncPayload();
+    saveD1MirrorState(activeProfileId, snapshot);
+    if (!isPrivateBrowsingRef.current) {
+      saveSnapshotToIdb(activeProfileId, snapshot);
+    }
+  }, [activeProfileId, isPrivateMode, darkMode, buildCurrentSyncPayload]);
+
+  const mergeSnapshotsNonDestructively = useCallback((remote, local) => {
+    const r = normalizeSnapshot(remote);
+    const l = normalizeSnapshot(local);
+
+    const mergeTombMap = (key) => ({
+      ...(r.deletedTombstones[key] || {}),
+      ...(l.deletedTombstones[key] || {})
+    });
+
+    const tombstones = {
+      favorites: mergeTombMap('favorites'),
+      watchLater: mergeTombMap('watchLater'),
+      followedPerformers: mergeTombMap('followedPerformers'),
+      ratings: mergeTombMap('ratings')
+    };
+
+    const unionWithTombstones = (arrA, arrB, tombMap) => {
+      const a = Array.isArray(arrA) ? arrA : [];
+      const b = Array.isArray(arrB) ? arrB : [];
+      return Array.from(new Set([...b, ...a])).filter((id) => !tombMap[id]);
+    };
+
+    const mergedRatings = { ...r.sceneRatings, ...l.sceneRatings };
+    Object.keys(tombstones.ratings).forEach((k) => {
+      if (!l.sceneRatings[k] && !r.sceneRatings[k]) delete mergedRatings[k];
+    });
+
+    const mergedReviews = { ...r.sceneReviews };
+    Object.entries(l.sceneReviews).forEach(([k, val]) => {
+      const remoteList = Array.isArray(mergedReviews[k]) ? mergedReviews[k] : [];
+      const localList = Array.isArray(val) ? val : val ? [String(val)] : [];
+      const combined = Array.from(
+        new Set([...remoteList, ...localList].map((s) => String(s).trim()).filter(Boolean))
+      );
+      if (combined.length > 0) mergedReviews[k] = combined;
+    });
+
+    const mergedPerformerMeta = { ...r.performerMeta };
+    Object.entries(l.performerMeta).forEach(([perf, meta]) => {
+      const prev = mergedPerformerMeta[perf] || { rank: '', description: '' };
+      mergedPerformerMeta[perf] = {
+        rank: meta?.rank || prev.rank || '',
+        description:
+          meta?.description && meta.description.trim().length > 0
+            ? meta.description
+            : prev.description || ''
+      };
+    });
+
+    const reqMap = new Map();
+    [...r.sceneRequests, ...l.sceneRequests].forEach((req) => {
+      if (req?.id) reqMap.set(req.id, { ...reqMap.get(req.id), ...req });
+    });
+
+    const subMap = new Map();
+    [...r.submittedPerformerDescriptions, ...l.submittedPerformerDescriptions].forEach((s) => {
+      if (s?.id) subMap.set(s.id, s);
+    });
+
+    return {
+      v: 2,
+      backend: 'd1',
+      updatedAt: new Date().toISOString(),
+      darkMode: typeof l.darkMode === 'boolean' ? l.darkMode : Boolean(r.darkMode),
+      favorites: unionWithTombstones(r.favorites, l.favorites, tombstones.favorites),
+      watchLater: unionWithTombstones(r.watchLater, l.watchLater, tombstones.watchLater),
+      followedPerformers: unionWithTombstones(
+        r.followedPerformers,
+        l.followedPerformers,
+        tombstones.followedPerformers
+      ),
+      sceneRatings: mergedRatings,
+      sceneReviews: mergedReviews,
+      sceneRequests: Array.from(reqMap.values()),
+      performerMeta: mergedPerformerMeta,
+      submittedPerformerDescriptions: Array.from(subMap.values()),
+      deletedTombstones: tombstones,
+      customChannelNames: { ...r.customChannelNames, ...l.customChannelNames },
+      pinnedChannelIds: Array.from(new Set([...r.pinnedChannelIds, ...l.pinnedChannelIds])),
+      savedMultiPresets:
+        l.savedMultiPresets.length > 0 ? l.savedMultiPresets : r.savedMultiPresets
+    };
+  }, []);
+
+  const applyParsedSyncState = useCallback((raw) => {
+    const parsed = normalizeSnapshot(raw);
+    setFavorites(parsed.favorites);
+    setWatchLater(parsed.watchLater);
+    setSceneRatings(parsed.sceneRatings);
+
+    const normalizedReviews = {};
+    Object.entries(parsed.sceneReviews).forEach(([k, v]) => {
+      if (Array.isArray(v)) {
+        normalizedReviews[k] = v.map((s) => String(s).trim()).filter(Boolean);
+      } else if (typeof v === 'string' && v.trim()) {
+        normalizedReviews[k] = [v.trim()];
+      }
+    });
+    setSceneReviews(normalizedReviews);
+
+    setSceneRequests(parsed.sceneRequests.map((r) => ({ ...r, status: r.status || 'new' })));
+    setFollowedPerformers(parsed.followedPerformers);
+    setPerformerMeta(parsed.performerMeta);
+    setSubmittedPerformerDescriptions(parsed.submittedPerformerDescriptions);
+    setDeletedTombstones(parsed.deletedTombstones);
+
+    if (typeof raw?.darkMode === 'boolean') setDarkMode(raw.darkMode);
+    setCustomChannelNames(parsed.customChannelNames);
+    setPinnedChannelIds(parsed.pinnedChannelIds);
+    setSavedMultiPresets(parsed.savedMultiPresets);
+
+    lastPushedSnapshotRef.current = JSON.stringify({
+      darkMode: Boolean(parsed.darkMode),
+      favorites: parsed.favorites,
+      watchLater: parsed.watchLater,
+      sceneRatings: parsed.sceneRatings,
+      sceneReviews: normalizedReviews,
+      sceneRequests: parsed.sceneRequests,
+      followedPerformers: parsed.followedPerformers,
+      performerMeta: parsed.performerMeta,
+      submittedPerformerDescriptions: parsed.submittedPerformerDescriptions,
+      customChannelNames: parsed.customChannelNames,
+      pinnedChannelIds: parsed.pinnedChannelIds,
+      savedMultiPresets: parsed.savedMultiPresets
+    });
+    return true;
+  }, []);
+
+  const pushStateToD1 = useCallback(
+    async (overridePayload, isManual = false, explicitProfileId) => {
+      const targetProfileId =
+        sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
+      if (!isManual && hydratedProfileRef.current !== targetProfileId) {
+        return false;
+      }
+      const payload = overridePayload || buildCurrentSyncPayload();
+
+      const comparable = JSON.stringify({
+        darkMode: payload.darkMode,
+        favorites: payload.favorites,
+        watchLater: payload.watchLater,
+        sceneRatings: payload.sceneRatings,
+        sceneReviews: payload.sceneReviews,
+        sceneRequests: payload.sceneRequests,
+        followedPerformers: payload.followedPerformers,
+        performerMeta: payload.performerMeta,
+        customChannelNames: payload.customChannelNames,
+        pinnedChannelIds: payload.pinnedChannelIds,
+        savedMultiPresets: payload.savedMultiPresets
+      });
+
+      if (!isManual && comparable === lastPushedSnapshotRef.current) {
+        return true;
+      }
+
+      if (!isD1Configured()) {
+        return false;
+      }
+
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller
+        ? setTimeout(() => controller.abort(), CLOUD_FETCH_TIMEOUT_MS)
+        : null;
+
       try {
-        const res = await fetch(CATALOG_URL);
-        if (res.ok && !cancelled) {
-          const parsed = parseCatalog(await res.text());
-          setItems(parsed.items);
-          setCastMap(parsed.castMap);
+        const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
+        const endpoint = `${cleanUrl}/state/${encodeURIComponent(targetProfileId)}`;
+        const res = await fetch(endpoint, {
+          method: 'PUT',
+          headers: buildD1Headers(),
+          credentials: 'omit',
+          body: JSON.stringify({
+            profile_id: targetProfileId,
+            state: payload,
+            updated_at: new Date().toISOString()
+          }),
+          signal: controller ? controller.signal : undefined
+        });
+
+        if (!res.ok) {
+          throw new Error(`D1 write failed (${res.status})`);
+        }
+
+        lastPushedSnapshotRef.current = comparable;
+        dirtySinceLastPushRef.current = false;
+        return true;
+      } catch {
+        return false;
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
+    },
+    [activeProfileId, buildCurrentSyncPayload]
+  );
+
+  const pullStateFromD1 = useCallback(
+    async (explicitProfileId) => {
+      const targetProfileId =
+        sanitizeSyncKey(explicitProfileId || activeProfileId) || PUBLIC_PROFILE_ID;
+      const idbSnapshot = isPrivateBrowsingRef.current
+        ? null
+        : await loadSnapshotFromIdb(targetProfileId);
+      const localProfileSnapshot = idbSnapshot || loadD1MirrorState(targetProfileId, darkMode);
+
+      if (!isD1Configured()) {
+        applyParsedSyncState(localProfileSnapshot);
+        hydratedProfileRef.current = targetProfileId;
+        return false;
+      }
+
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller
+        ? setTimeout(() => controller.abort(), CLOUD_FETCH_TIMEOUT_MS)
+        : null;
+
+      try {
+        const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
+        const endpoint = `${cleanUrl}/state/${encodeURIComponent(targetProfileId)}?t=${Date.now()}`;
+        const res = await fetch(endpoint, {
+          method: 'GET',
+          headers: buildD1Headers(),
+          cache: 'no-store',
+          credentials: 'omit',
+          signal: controller ? controller.signal : undefined
+        });
+
+        if (!res.ok) {
+          throw new Error(`D1 read failed (${res.status})`);
+        }
+
+        const data = await res.json();
+        const savedState = extractStateFromD1Response(data);
+
+        if (savedState && typeof savedState === 'object') {
+          const remoteTs = Date.parse(savedState.updatedAt || data?.updated_at || '') || 0;
+          const hasPendingLocalEdit =
+            dirtySinceLastPushRef.current || Date.now() - lastLocalEditAtRef.current < 2500;
+
+          const currentSnapshot = hasPendingLocalEdit
+            ? buildCurrentSyncPayload()
+            : localProfileSnapshot;
+
+          const merged = normalizeSnapshot({
+            ...mergeSnapshotsNonDestructively(savedState, currentSnapshot),
+            updatedAt:
+              hasPendingLocalEdit || remoteTs === 0
+                ? new Date().toISOString()
+                : savedState.updatedAt
+          });
+
+          remoteUpdatedAtRef.current = Math.max(remoteUpdatedAtRef.current, remoteTs);
+          applyParsedSyncState(merged);
+          saveD1MirrorState(targetProfileId, merged);
+          if (!isPrivateBrowsingRef.current) {
+            await saveSnapshotToIdb(targetProfileId, merged);
+          }
+
+          if (hasPendingLocalEdit) {
+            await pushStateToD1(merged, true, targetProfileId);
+          }
+        } else if (hydratedProfileRef.current !== targetProfileId) {
+          applyParsedSyncState(localProfileSnapshot);
+        }
+        return true;
+      } catch {
+        if (hydratedProfileRef.current !== targetProfileId) {
+          applyParsedSyncState(localProfileSnapshot);
+        }
+        return false;
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+        hydratedProfileRef.current = targetProfileId;
+      }
+    },
+    [
+      activeProfileId,
+      applyParsedSyncState,
+      buildCurrentSyncPayload,
+      darkMode,
+      mergeSnapshotsNonDestructively,
+      pushStateToD1
+    ]
+  );
+
+  const switchSyncProfile = useCallback(
+    (targetProfileId) => {
+      const nextProfileId =
+        targetProfileId === PRIVATE_PROFILE_ID ? PRIVATE_PROFILE_ID : PUBLIC_PROFILE_ID;
+      if (nextProfileId === activeProfileId) return;
+
+      dirtySinceLastPushRef.current = false;
+      hydratedProfileRef.current = '';
+      setActiveProfileId(nextProfileId);
+      safeSetStorage('vxn_d1_mode', nextProfileId === PRIVATE_PROFILE_ID ? 'private' : 'public');
+      if (nextProfileId === PUBLIC_PROFILE_ID) {
+        setIsPublicListsUnlocked(false);
+      }
+      setFooterDotOpen(false);
+      setFooterPasscodeInput('');
+      setSelectedPlaylistIds([]);
+      setPlaylistPreviewText('');
+
+      const immediateLocal = loadD1MirrorState(nextProfileId, darkMode);
+      applyParsedSyncState(immediateLocal);
+      pullStateFromD1(nextProfileId);
+
+      showToast(
+        nextProfileId === PRIVATE_PROFILE_ID ? 'Switched to Private Vault' : 'Switched to Public Mode'
+      );
+    },
+    [activeProfileId, applyParsedSyncState, darkMode, pullStateFromD1, showToast]
+  );
+
+  const handleFooterPasscodeChange = useCallback(
+    (rawVal) => {
+      setFooterPasscodeInput(rawVal);
+      if (rawVal.trim() === PUBLIC_UNLOCK_PASSCODE) {
+        setIsPublicListsUnlocked(true);
+        setFooterDotOpen(false);
+        setFooterPasscodeInput('');
+        if (activeProfileId !== PRIVATE_PROFILE_ID) {
+          switchSyncProfile(PRIVATE_PROFILE_ID);
+        } else {
+          showToast('Vault unlocked & synced');
+        }
+      }
+    },
+    [activeProfileId, switchSyncProfile, showToast]
+  );
+
+  useEffect(() => {
+    if (initialMountHandledRef.current) return;
+    initialMountHandledRef.current = true;
+    pullStateFromD1(activeProfileId);
+  }, [activeProfileId, pullStateFromD1]);
+
+  useEffect(() => {
+    const onFocusOrVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        pullStateFromD1(activeProfileId);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        pullStateFromD1(activeProfileId);
+      }
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      clearInterval(intervalId);
+    };
+  }, [activeProfileId, pullStateFromD1]);
+
+  useEffect(() => {
+    if (!activeProfileId || hydratedProfileRef.current !== activeProfileId) return;
+    const timer = setTimeout(() => {
+      pushStateToD1(undefined, false, activeProfileId);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [
+    activeProfileId,
+    darkMode,
+    favorites,
+    watchLater,
+    sceneRatings,
+    sceneReviews,
+    sceneRequests,
+    followedPerformers,
+    performerMeta,
+    submittedPerformerDescriptions,
+    deletedTombstones,
+    customChannelNames,
+    pinnedChannelIds,
+    savedMultiPresets,
+    pushStateToD1
+  ]);
+
+  useEffect(() => {
+    const flushOnExit = () => {
+      if (!activeProfileId || !isD1Configured()) return;
+      if (hydratedProfileRef.current !== activeProfileId) return;
+      const payload = buildCurrentSyncPayload();
+      const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
+      const endpoint = `${cleanUrl}/state/${encodeURIComponent(activeProfileId)}`;
+      try {
+        fetch(endpoint, {
+          method: 'PUT',
+          headers: buildD1Headers(),
+          credentials: 'omit',
+          body: JSON.stringify({
+            profile_id: activeProfileId,
+            state: payload,
+            updated_at: new Date().toISOString()
+          }),
+          keepalive: true
+        }).catch(() => {});
+      } catch {
+        // Ignore exit flush errors.
+      }
+    };
+
+    window.addEventListener('pagehide', flushOnExit);
+    window.addEventListener('beforeunload', flushOnExit);
+    return () => {
+      window.removeEventListener('pagehide', flushOnExit);
+      window.removeEventListener('beforeunload', flushOnExit);
+    };
+  }, [activeProfileId, buildCurrentSyncPayload]);
+
+  const copyTextWithFallback = useCallback(
+    (text, labelKey, successMsg) => {
+      if (!text) return;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard
+            .writeText(text)
+            .then(() => {
+              setCopiedFlag(labelKey);
+              setTimeout(() => setCopiedFlag(''), 2000);
+              showToast(successMsg);
+            })
+            .catch(() => {});
         }
       } catch {
-        // Offline / fallback
-      } finally {
-        if (!cancelled) setLoading(false);
+        // Fallback below.
+      }
+
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        setCopiedFlag(labelKey);
+        setTimeout(() => setCopiedFlag(''), 2000);
+        showToast(successMsg);
+      } catch {
+        showToast('Copy failed — please select and copy manually');
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoadingData(false);
+
+    (async () => {
+      try {
+        const res = await fetch(GITHUB_RAW_URL);
+        if (res.ok) {
+          const text = await res.text();
+          if (!cancelled) {
+            const parsed = parseCatalogText(text);
+            setItemsData(parsed.items);
+            setPerformersMap(parsed.performersMap);
+          }
+        }
+      } catch {
+        // Fallback to empty catalog on network failure.
+      }
+
+      try {
+        const embedRes = await fetch(EMBED_TXT_URL);
+        if (embedRes.ok) {
+          const embedText = await embedRes.text();
+          const parsedChannels = parseEmbedText(embedText);
+          if (!cancelled && parsedChannels.length > 0) {
+            setLiveChannels(parsedChannels);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to embedded streams.
+      }
+
+      if (!cancelled) {
+        setLiveChannels(parseEmbedText(FALLBACK_EMBEDS));
       }
     })();
+
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Pull state from Cloudflare D1
-  const pullCloud = useCallback(async (target) => {
-    try {
-      const res = await fetch(`${D1_API_BASE}/state/${encodeURIComponent(target)}?t=${Date.now()}`, {
-        cache: 'no-store'
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const remote = data?.state || data?.data?.state || data;
-        if (remote && typeof remote === 'object') {
-          const merged = { ...emptyStore(), ...remote };
-          setStore(merged);
-          writeLocal(`atelier_state_${target}`, merged);
-        }
-      }
-    } catch {
-      // Keep local mirror
-    } finally {
-      hydratedRef.current = true;
-    }
+  const switchTab = useCallback((tabId) => {
+    setCurrentTab(tabId);
+    setMobileMenuOpen(false);
+    setQuickSearchOpen(false);
+    setQuickSearchExpanded(false);
+    setSelectedPerformerFilter(null);
+    setSelectedPerformerStudioFilter('all');
+    setSelectedCoStarFilter(null);
+    setSmartFilterChip('all');
+    setListStudioFilter('all');
+    setWatchedHeartedOnly(false);
+    setWatchedSearchQuery('');
+    setStudioYearFilter('all');
+    setStudioMonthFilter('all');
+    setStudioVisibleCount(PAGE_BATCH_SIZE);
   }, []);
 
-  useEffect(() => {
-    pullCloud(profileId);
-  }, [profileId, pullCloud]);
+  const handleQuickTopBarSearch = useCallback((rawVal) => {
+    setQuickSearchQuery(rawVal);
+    setQuickSearchOpen(rawVal.trim().length > 0);
+  }, []);
 
-  // Keep selected favourite performers synced with followed list
-  useEffect(() => {
-    setSelectedFavPerformers((prev) => {
-      const followed = store.followedPerformers || [];
-      const kept = prev.filter((p) => followed.includes(p));
-      if (prev.length === 0 && followed.length > 0) return followed;
-      return kept;
-    });
-  }, [store.followedPerformers]);
+  const syncHomeSearchQuery = useCallback((rawVal) => {
+    setSearchInput(rawVal);
+    setDebouncedSearch(rawVal.toLowerCase().trim());
+    setHomeVisibleCount(PAGE_BATCH_SIZE);
+  }, []);
 
-  const mutateStore = useCallback(
-    (fn) => {
-      setStore((prev) => {
-        const next = {
-          ...(typeof fn === 'function' ? fn(prev) : fn),
-          updatedAt: new Date().toISOString()
-        };
-        writeLocal(`atelier_state_${profileId}`, next);
-        if (hydratedRef.current) {
-          fetch(`${D1_API_BASE}/state/${encodeURIComponent(profileId)}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              profile_id: profileId,
-              state: next,
-              updated_at: next.updatedAt
-            })
-          }).catch(() => {});
+  const selectPerformer = useCallback((perfName) => {
+    setCurrentTab('performers');
+    setSelectedPerformerFilter(perfName);
+    setSelectedPerformerStudioFilter('all');
+    setSelectedCoStarFilter(null);
+    setQuickSearchOpen(false);
+    setQuickSearchExpanded(false);
+    setMobileMenuOpen(false);
+  }, []);
+
+  const toggleFavorite = useCallback(
+    (link) => {
+      if (!link) return;
+      const exists = favorites.includes(link);
+      if (exists && isPublicRemovalLocked) {
+        showToast('Watchlist removal is locked in public mode');
+        return;
+      }
+      markLocalEdit();
+      if (exists) {
+        setDeletedTombstones((prev) => ({
+          ...prev,
+          favorites: { ...(prev.favorites || {}), [link]: Date.now() }
+        }));
+        setFavorites((prev) => prev.filter((l) => l !== link));
+        showToast('Removed from Watched');
+      } else {
+        setDeletedTombstones((prev) => {
+          const nextFav = { ...(prev.favorites || {}) };
+          delete nextFav[link];
+          return { ...prev, favorites: nextFav };
+        });
+        setFavorites((prev) => [link, ...prev.filter((l) => l !== link)]);
+        showToast('Added to Watched');
+      }
+    },
+    [favorites, isPublicRemovalLocked, markLocalEdit, showToast]
+  );
+
+  const toggleWatchLater = useCallback(
+    (link) => {
+      if (!link) return;
+      const exists = watchLater.includes(link);
+      if (exists && isPublicRemovalLocked) {
+        showToast('Watch Later removal is locked in public mode');
+        return;
+      }
+      markLocalEdit();
+      if (exists) {
+        setDeletedTombstones((prev) => ({
+          ...prev,
+          watchLater: { ...(prev.watchLater || {}), [link]: Date.now() }
+        }));
+        setWatchLater((prev) => prev.filter((l) => l !== link));
+        showToast('Removed from Watch Later');
+      } else {
+        setDeletedTombstones((prev) => {
+          const nextWL = { ...(prev.watchLater || {}) };
+          delete nextWL[link];
+          return { ...prev, watchLater: nextWL };
+        });
+        setWatchLater((prev) => [link, ...prev.filter((l) => l !== link)]);
+        showToast('Added to Watch Later');
+      }
+    },
+    [watchLater, isPublicRemovalLocked, markLocalEdit, showToast]
+  );
+
+  const rateScene = useCallback(
+    (ratingKey, scoreVal) => {
+      if (!ratingKey) return;
+      markLocalEdit();
+      const clampedScore = Math.max(1, Math.min(10, Number(scoreVal)));
+      setSceneRatings((prev) => {
+        const next = { ...prev };
+        if (next[ratingKey] === clampedScore) {
+          delete next[ratingKey];
+          setDeletedTombstones((tPrev) => ({
+            ...tPrev,
+            ratings: { ...(tPrev.ratings || {}), [ratingKey]: Date.now() }
+          }));
+          showToast('Cleared scene rating');
+        } else {
+          next[ratingKey] = clampedScore;
+          setDeletedTombstones((tPrev) => {
+            const nextRatings = { ...(tPrev.ratings || {}) };
+            delete nextRatings[ratingKey];
+            return { ...tPrev, ratings: nextRatings };
+          });
+          showToast(`Rated ${clampedScore} / 10`);
         }
         return next;
       });
     },
-    [profileId]
+    [markLocalEdit, showToast]
   );
 
-  // Global Shortcuts
-  useEffect(() => {
-    const onKey = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCommandOpen((o) => !o);
+  const addSceneReview = useCallback(
+    (ratingKey, rawPhrase) => {
+      if (!ratingKey) return;
+      const cleanPhrase = String(rawPhrase || '').trim();
+      if (!cleanPhrase) return;
+      markLocalEdit();
+      setSceneReviews((prev) => {
+        const existing = Array.isArray(prev[ratingKey]) ? prev[ratingKey] : [];
+        return {
+          ...prev,
+          [ratingKey]: [...existing, cleanPhrase]
+        };
+      });
+      setReviewDrafts((prev) => ({ ...prev, [ratingKey]: '' }));
+      showToast('Added review note');
+    },
+    [markLocalEdit, showToast]
+  );
+
+  const removeSceneReview = useCallback(
+    (ratingKey, indexToRemove) => {
+      if (!ratingKey) return;
+      if (isPublicRemovalLocked) {
+        showToast('Removing review notes is locked in public mode');
         return;
       }
-      if (e.key === 'Escape') {
-        setCommandOpen(false);
-        setActiveScene(null);
-        setVaultModalOpen(false);
+      markLocalEdit();
+      setSceneReviews((prev) => {
+        const existing = Array.isArray(prev[ratingKey]) ? prev[ratingKey] : [];
+        const updated = existing.filter((_, idx) => idx !== indexToRemove);
+        const next = { ...prev };
+        if (updated.length > 0) next[ratingKey] = updated;
+        else delete next[ratingKey];
+        return next;
+      });
+      showToast('Removed review note');
+    },
+    [isPublicRemovalLocked, markLocalEdit, showToast]
+  );
+
+  const submitSceneRequest = useCallback(
+    async (rawRequest, studioTag) => {
+      const text = String(rawRequest || '').trim();
+      if (!text) return;
+      markLocalEdit();
+
+      const newRequest = {
+        id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        text,
+        studio: studioTag || 'any',
+        status: 'new',
+        createdAt: new Date().toISOString()
+      };
+
+      const nextRequests = [newRequest, ...sceneRequests];
+      setSceneRequests(nextRequests);
+      setSceneRequestDraft('');
+
+      if (isD1Configured()) {
+        try {
+          const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
+          const endpoint = `${cleanUrl}/state/${encodeURIComponent(PRIVATE_PROFILE_ID)}`;
+          const getRes = await fetch(`${endpoint}?t=${Date.now()}`, {
+            method: 'GET',
+            headers: buildD1Headers(),
+            cache: 'no-store',
+            credentials: 'omit'
+          });
+          let existingPrivateState = {};
+          if (getRes.ok) {
+            const data = await getRes.json();
+            const extracted = extractStateFromD1Response(data);
+            if (extracted && typeof extracted === 'object') {
+              existingPrivateState = extracted;
+            }
+          }
+          const existingPrivateRequests = Array.isArray(existingPrivateState.sceneRequests)
+            ? existingPrivateState.sceneRequests
+            : [];
+          const mergedPrivatePayload = {
+            ...existingPrivateState,
+            v: 2,
+            backend: 'd1',
+            updatedAt: new Date().toISOString(),
+            sceneRequests: [newRequest, ...existingPrivateRequests]
+          };
+          await fetch(endpoint, {
+            method: 'PUT',
+            headers: buildD1Headers(),
+            credentials: 'omit',
+            body: JSON.stringify({
+              profile_id: PRIVATE_PROFILE_ID,
+              state: mergedPrivatePayload,
+              updated_at: new Date().toISOString()
+            })
+          });
+        } catch {
+          // Local state retains the submission if network is offline.
+        }
+      }
+      showToast('Scene suggestion sent to private list!');
+    },
+    [markLocalEdit, sceneRequests, showToast]
+  );
+
+  const updateSceneRequestStatus = useCallback(
+    (requestId, nextStatus) => {
+      markLocalEdit();
+      setSceneRequests((prev) =>
+        prev.map((req) => (req.id === requestId ? { ...req, status: nextStatus } : req))
+      );
+      showToast(`Marked request as ${nextStatus}`);
+    },
+    [markLocalEdit, showToast]
+  );
+
+  const dismissSceneRequest = useCallback(
+    (requestId) => {
+      markLocalEdit();
+      setSceneRequests((prev) => prev.filter((req) => req.id !== requestId));
+      showToast('Removed scene request');
+    },
+    [markLocalEdit, showToast]
+  );
+
+  const submitBrokenLinkReport = useCallback(
+    async (rawDetails, issueType, studioTag) => {
+      const text = String(rawDetails || '').trim();
+      if (!text) return;
+      markLocalEdit();
+
+      const kindLabel =
+        issueType === 'wrong_gallery' ? 'Incorrect Gallery Link' : 'Broken Watch Link';
+
+      const newReport = {
+        id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        kind: 'broken_link',
+        issueType: issueType || 'broken_watch',
+        text: `[${kindLabel}] ${text}`,
+        studio: studioTag || 'any',
+        status: 'new',
+        createdAt: new Date().toISOString()
+      };
+
+      const nextRequests = [newReport, ...sceneRequests];
+      setSceneRequests(nextRequests);
+      setBrokenLinkDraft('');
+
+      if (isD1Configured()) {
+        try {
+          const cleanUrl = D1_API_BASE_URL.replace(/\/+$/, '');
+          const endpoint = `${cleanUrl}/state/${encodeURIComponent(PRIVATE_PROFILE_ID)}`;
+          const getRes = await fetch(`${endpoint}?t=${Date.now()}`, {
+            method: 'GET',
+            headers: buildD1Headers(),
+            cache: 'no-store',
+            credentials: 'omit'
+          });
+          let existingPrivateState = {};
+          if (getRes.ok) {
+            const data = await getRes.json();
+            const extracted = extractStateFromD1Response(data);
+            if (extracted && typeof extracted === 'object') {
+              existingPrivateState = extracted;
+            }
+          }
+          const existingPrivateRequests = Array.isArray(existingPrivateState.sceneRequests)
+            ? existingPrivateState.sceneRequests
+            : [];
+          const mergedPrivatePayload = {
+            ...existingPrivateState,
+            v: 2,
+            backend: 'd1',
+            updatedAt: new Date().toISOString(),
+            sceneRequests: [newReport, ...existingPrivateRequests]
+          };
+          await fetch(endpoint, {
+            method: 'PUT',
+            headers: buildD1Headers(),
+            credentials: 'omit',
+            body: JSON.stringify({
+              profile_id: PRIVATE_PROFILE_ID,
+              state: mergedPrivatePayload,
+              updated_at: new Date().toISOString()
+            })
+          });
+        } catch {
+          // Local state retains the report if network is offline.
+        }
+      }
+      showToast('Link issue report sent to Vault!');
+    },
+    [markLocalEdit, sceneRequests, showToast]
+  );
+
+  const toggleFollowPerformer = useCallback(
+    (perfName) => {
+      if (!perfName) return;
+      markLocalEdit();
+      const exists = followedPerformers.includes(perfName);
+      if (exists) {
+        setDeletedTombstones((prev) => ({
+          ...prev,
+          followedPerformers: { ...(prev.followedPerformers || {}), [perfName]: Date.now() }
+        }));
+        setFollowedPerformers((prev) => prev.filter((p) => p !== perfName));
+        showToast(`Unfollowed ${perfName}`);
+      } else {
+        setDeletedTombstones((prev) => {
+          const nextFollowed = { ...(prev.followedPerformers || {}) };
+          delete nextFollowed[perfName];
+          return { ...prev, followedPerformers: nextFollowed };
+        });
+        setFollowedPerformers((prev) => [perfName, ...prev]);
+        showToast(`Following ${perfName}`);
+      }
+    },
+    [followedPerformers, markLocalEdit, showToast]
+  );
+
+  const setPerformerRank = useCallback(
+    (perfName, rankValue) => {
+      if (!perfName) return;
+      markLocalEdit();
+      setPerformerMeta((prev) => {
+        const current = prev[perfName] || { rank: '', description: '' };
+        const nextRank = current.rank === rankValue ? '' : rankValue;
+        showToast(
+          nextRank ? `Set ${perfName} tier to ${nextRank}` : `Cleared ${perfName} tier rank`
+        );
+        return {
+          ...prev,
+          [perfName]: { ...current, rank: nextRank }
+        };
+      });
+    },
+    [markLocalEdit, showToast]
+  );
+
+  const setPerformerDescription = useCallback(
+    (perfName, desc) => {
+      if (!perfName) return;
+      markLocalEdit();
+      const cleanDesc = String(desc || '');
+      setPerformerMeta((prev) => {
+        const current = prev[perfName] || { rank: '', description: '' };
+        return {
+          ...prev,
+          [perfName]: { ...current, description: cleanDesc }
+        };
+      });
+
+      const trimmed = cleanDesc.trim();
+      if (!isPrivateTokenActive && trimmed.length > 0) {
+        const submissionEntry = {
+          id: `desc-${perfName}-${trimmed.toLowerCase().slice(0, 40)}`,
+          performer: perfName,
+          description: trimmed,
+          submittedAt: new Date().toISOString()
+        };
+        setSubmittedPerformerDescriptions((prev) => {
+          const filtered = prev.filter(
+            (item) => !(item.performer === perfName && item.description === trimmed)
+          );
+          return [submissionEntry, ...filtered];
+        });
+      }
+    },
+    [isPrivateTokenActive, markLocalEdit]
+  );
+
+  const exportAllTiersAsMessageTxt = useCallback(() => {
+    const lines = [
+      'VXN CINEMA — PERFORMER TIER LIST',
+      `Generated on ${new Date().toLocaleDateString()}`,
+      ''
+    ];
+    let anyFound = false;
+    PERFORMER_TIER_RANKS.forEach((tier) => {
+      const members = Object.keys(performersMap).filter(
+        (name) => performerMeta[name]?.rank === tier.id
+      );
+      if (members.length > 0) {
+        anyFound = true;
+        lines.push(`${tier.label.toUpperCase()} (${members.length})`);
+        members.forEach((name) => {
+          const isFav = followedPerformers.includes(name) ? ' [FAV]' : '';
+          const desc = performerMeta[name]?.description?.trim();
+          lines.push(`  - ${name}${isFav}${desc ? ` — "${desc}"` : ''}`);
+        });
+        lines.push('');
+      }
+    });
+    if (!anyFound) {
+      showToast('Assign at least one performer rank before exporting tiers');
+      return;
+    }
+    lines.push('— Shared via VXN Cinema');
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'vxn-performer-tiers-msg.txt';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Exported Performer Tier List (.TXT message)');
+  }, [performersMap, performerMeta, followedPerformers, showToast]);
+
+  const moveAllWatchLaterToWatchlist = useCallback(() => {
+    if (watchLater.length === 0) return;
+    markLocalEdit();
+    setDeletedTombstones((prev) => {
+      const nextFav = { ...(prev.favorites || {}) };
+      watchLater.forEach((l) => delete nextFav[l]);
+      return { ...prev, favorites: nextFav };
+    });
+    setFavorites((prev) => Array.from(new Set([...watchLater, ...prev])));
+    showToast(`Added ${watchLater.length} Watch Later scenes to Watched`);
+  }, [markLocalEdit, watchLater, showToast]);
+
+  const matchesSmartChip = useCallback(
+    (item) => {
+      if (smartFilterChip === 'all') return true;
+      const key = item.link || item.id;
+      const reviews = sceneReviews[key];
+      const hasRev = Array.isArray(reviews) && reviews.length > 0;
+      const ratingVal = sceneRatings[key] || 0;
+      const inFav = Boolean(item.link && favorites.includes(item.link));
+      const inWL = Boolean(item.link && watchLater.includes(item.link));
+      const hasFollowed = item.performers.some((p) => followedPerformers.includes(p));
+
+      if (smartFilterChip === 'has_review') return hasRev;
+      if (smartFilterChip === 'in_watchlist') return inFav;
+      if (smartFilterChip === 'in_watchlater') return inWL;
+      if (smartFilterChip === 'rated_8_plus') return ratingVal >= 8;
+      if (smartFilterChip === 'followed_perf') return hasFollowed;
+      return true;
+    },
+    [smartFilterChip, sceneReviews, sceneRatings, favorites, watchLater, followedPerformers]
+  );
+
+  const rollStudioDice = useCallback(
+    (studioId) => {
+      const studioPool = itemsData.filter((i) => i.studio === studioId);
+      if (studioPool.length === 0) {
+        showToast(`No scenes available in ${studioId.toUpperCase()}`);
         return;
       }
-      const tag = e.target?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      if (e.key === '/') {
-        e.preventDefault();
-        setCommandOpen(true);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+      const picks = getRandomSubarray(studioPool, 4);
+      setStudioDicePicks((prev) => ({
+        ...prev,
+        [studioId]: {
+          rollId: (prev[studioId]?.rollId || 0) + 1,
+          uids: picks.map((p) => p.uid)
+        }
+      }));
+      showToast(`Rolled ${picks.length} random ${studioId.toUpperCase()} scenes!`);
+    },
+    [itemsData, showToast]
+  );
+
+  const clearStudioDice = useCallback((studioId) => {
+    setStudioDicePicks((prev) => {
+      const next = { ...prev };
+      delete next[studioId];
+      return next;
+    });
   }, []);
 
-  // Actions
-  const toggleWatched = useCallback(
-    (link) => {
-      if (!link) return;
-      const exists = store.favorites.includes(link);
-      if (exists && !canEdit) return notify('Unlock Vault to remove items');
-      mutateStore((s) => ({
-        ...s,
-        favorites: exists ? s.favorites.filter((l) => l !== link) : [link, ...s.favorites]
-      }));
-      notify(exists ? 'Removed from Liked' : 'Added to Liked');
-    },
-    [store.favorites, canEdit, mutateStore, notify]
+  const resetAdvancedFilters = useCallback(() => {
+    setAdvStudio('all');
+    setAdvPerformer('all');
+    setAdvYear('all');
+    setAdvMonth('all');
+    setAdvSort('date_desc');
+    setSmartFilterChip('all');
+    setSearchInput('');
+    setDebouncedSearch('');
+    setHomeVisibleCount(PAGE_BATCH_SIZE);
+  }, []);
+
+  const getChannelDisplayName = useCallback(
+    (ch) => (!ch ? 'Live Stream' : customChannelNames[ch.id] || ch.defaultName),
+    [customChannelNames]
   );
 
-  const toggleQueue = useCallback(
-    (link) => {
-      if (!link) return;
-      const exists = store.watchLater.includes(link);
-      if (exists && !canEdit) return notify('Unlock Vault to remove items');
-      mutateStore((s) => ({
-        ...s,
-        watchLater: exists ? s.watchLater.filter((l) => l !== link) : [link, ...s.watchLater]
-      }));
-      notify(exists ? 'Removed from Queue' : 'Saved to Watch Later');
-    },
-    [store.watchLater, canEdit, mutateStore, notify]
-  );
-
-  const rateScene = useCallback(
-    (key, score) => {
-      if (!key) return;
-      mutateStore((s) => {
-        const next = { ...s.sceneRatings };
-        if (next[key] === score) delete next[key];
-        else next[key] = score;
-        return { ...s, sceneRatings: next };
+  const saveChannelRename = useCallback(
+    (channelId) => {
+      markLocalEdit();
+      const trimmed = editingChannelDraft.trim();
+      setCustomChannelNames((prev) => {
+        const next = { ...prev };
+        if (trimmed) next[channelId] = trimmed;
+        else delete next[channelId];
+        return next;
       });
-      notify(store.sceneRatings[key] === score ? 'Rating cleared' : `Rated ${score} / 10`);
+      setEditingChannelId(null);
+      setEditingChannelDraft('');
     },
-    [store.sceneRatings, mutateStore, notify]
+    [editingChannelDraft, markLocalEdit]
   );
 
-  const saveNote = useCallback(
-    (key, text) => {
-      const clean = text.trim();
-      if (!clean) return;
-      mutateStore((s) => ({
-        ...s,
-        sceneReviews: {
-          ...s.sceneReviews,
-          [key]: [...(s.sceneReviews[key] || []), clean]
-        }
-      }));
-      setNoteDraft('');
-      notify('Note saved');
-    },
-    [mutateStore, notify]
-  );
-
-  const deleteNote = useCallback(
-    (key, idx) => {
-      if (!canEdit) return notify('Unlock Vault to delete notes');
-      mutateStore((s) => {
-        const updated = (s.sceneReviews[key] || []).filter((_, i) => i !== idx);
-        const next = { ...s.sceneReviews };
-        if (updated.length) next[key] = updated;
-        else delete next[key];
-        return { ...s, sceneReviews: next };
-      });
-    },
-    [canEdit, mutateStore, notify]
-  );
-
-  const toggleFollow = useCallback(
-    (name) => {
-      const exists = store.followedPerformers.includes(name);
-      mutateStore((s) => ({
-        ...s,
-        followedPerformers: exists
-          ? s.followedPerformers.filter((p) => p !== name)
-          : [name, ...s.followedPerformers]
-      }));
-      setSelectedFavPerformers((prev) =>
-        exists ? prev.filter((p) => p !== name) : [name, ...prev]
+  const togglePinChannel = useCallback(
+    (channelId) => {
+      markLocalEdit();
+      setPinnedChannelIds((prev) =>
+        prev.includes(channelId) ? prev.filter((id) => id !== channelId) : [channelId, ...prev]
       );
-      notify(exists ? `Removed ${name} from Favourites` : `Added ${name} to Favourites`);
     },
-    [store.followedPerformers, mutateStore, notify]
+    [markLocalEdit]
   );
 
-  const submitSuggestion = useCallback(() => {
-    const clean = reqText.trim();
-    if (!clean) return;
-    const entry = {
-      id: `req-${Date.now()}`,
-      text: clean,
-      studio: reqStudio,
-      status: 'new',
-      createdAt: new Date().toISOString()
+  const assignStreamToSlot = useCallback((slotIdx, rawVal) => {
+    setMultiStreamSlots((prev) => {
+      const next = { ...prev };
+      if (rawVal === '') delete next[slotIdx];
+      else next[slotIdx] = Number(rawVal);
+      return next;
+    });
+  }, []);
+
+  const autoFillMultiGridSlots = useCallback(() => {
+    const slotCount = parseInt(activeMultiLayout, 10) || 2;
+    const orderedIds = [
+      ...pinnedChannelIds.filter((id) => liveChannels.some((c) => c.id === id)),
+      ...liveChannels.map((c) => c.id).filter((id) => !pinnedChannelIds.includes(id))
+    ];
+    const usedIds = new Set(Object.values(multiStreamSlots));
+    const remainingPool = orderedIds.filter((id) => !usedIds.has(id));
+    let poolIdx = 0;
+
+    setMultiStreamSlots((prev) => {
+      const next = { ...prev };
+      for (let i = 0; i < slotCount; i += 1) {
+        if (next[i] === undefined && poolIdx < remainingPool.length) {
+          next[i] = remainingPool[poolIdx];
+          poolIdx += 1;
+        }
+      }
+      return next;
+    });
+    showToast('Auto-filled empty grid slots');
+  }, [activeMultiLayout, pinnedChannelIds, liveChannels, multiStreamSlots, showToast]);
+
+  const clearAllMultiGridSlots = useCallback(() => {
+    setMultiStreamSlots({});
+    setSoloSlotIndex(null);
+    showToast('Cleared all grid slots');
+  }, [showToast]);
+
+  const swapMultiGridSlots = useCallback((slotA, slotB) => {
+    if (slotA === slotB) return;
+    setMultiStreamSlots((prev) => {
+      const next = { ...prev };
+      const valA = next[slotA];
+      const valB = next[slotB];
+      if (valB === undefined) delete next[slotA];
+      else next[slotA] = valB;
+      if (valA === undefined) delete next[slotB];
+      else next[slotB] = valA;
+      return next;
+    });
+  }, []);
+
+  const reloadMultiStreamSlot = useCallback((slotKey) => {
+    setSlotReloadTokens((prev) => ({
+      ...prev,
+      [slotKey]: (prev[slotKey] || 0) + 1
+    }));
+  }, []);
+
+  const promoteSlotToSinglePlayer = useCallback((channelId) => {
+    setCurrentLiveChannelIndex(channelId);
+    setIsMultiStreamMode(false);
+    setSoloSlotIndex(null);
+  }, []);
+
+  const saveCurrentMultiPreset = useCallback(() => {
+    markLocalEdit();
+    const newPreset = {
+      id: `preset-${Date.now()}`,
+      name: `Grid ${activeMultiLayout} (${savedMultiPresets.length + 1})`,
+      layout: activeMultiLayout,
+      slots: { ...multiStreamSlots }
     };
-    mutateStore((s) => ({ ...s, sceneRequests: [entry, ...(s.sceneRequests || [])] }));
-    setReqText('');
-    notify('Sent to Vault inbox');
-  }, [reqText, reqStudio, mutateStore, notify]);
+    setSavedMultiPresets((prev) => [...prev, newPreset]);
+    showToast(`Saved ${newPreset.name}`);
+  }, [activeMultiLayout, markLocalEdit, savedMultiPresets.length, multiStreamSlots, showToast]);
 
-  const checkPasscode = (val) => {
-    setPasscode(val);
-    if (val.trim() === VAULT_PASSCODE) {
-      setVaultUnlocked(true);
-      setProfileId(PRIVATE_PROFILE);
-      setVaultModalOpen(false);
-      setPasscode('');
-      notify('Vault unlocked');
+  const exportWatchlist = useCallback(
+    (format) => {
+      if (favorites.length === 0) {
+        showToast('Watched list is empty');
+        return;
+      }
+      const content = format === 'json' ? JSON.stringify(favorites, null, 2) : favorites.join('\n');
+      const mime = format === 'json' ? 'application/json' : 'text/plain';
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vxn-watched.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported Watched (.${format.toUpperCase()})`);
+    },
+    [favorites, showToast]
+  );
+
+  const handleImportWatchlist = useCallback(
+    (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const raw = String(reader.result || '').trim();
+          let imported = [];
+          if (raw.startsWith('[')) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              imported = parsed.filter((x) => typeof x === 'string' && x.trim().length > 0);
+            }
+          } else {
+            imported = raw
+              .split('\n')
+              .map((l) => l.trim())
+              .filter(Boolean);
+          }
+          markLocalEdit();
+          setDeletedTombstones((prev) => {
+            const nextFav = { ...(prev.favorites || {}) };
+            imported.forEach((l) => delete nextFav[l]);
+            return { ...prev, favorites: nextFav };
+          });
+          setFavorites((prev) => Array.from(new Set([...imported, ...prev])));
+          showToast(`Imported ${imported.length} items to Watched`);
+        } catch {
+          showToast('Invalid watchlist file');
+        } finally {
+          e.target.value = '';
+        }
+      };
+      reader.readAsText(file);
+    },
+    [markLocalEdit, showToast]
+  );
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (quickSearchOpen || quickSearchExpanded) {
+          setQuickSearchOpen(false);
+          setQuickSearchExpanded(false);
+        } else if (shortcutsModalOpen) setShortcutsModalOpen(false);
+        else if (footerDotOpen) setFooterDotOpen(false);
+        else if (isTheaterMode) setIsTheaterMode(false);
+        return;
+      }
+
+      const tag = e.target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        if (currentTab === 'home' && !showStickyHomeSearch) {
+          searchInputRef.current?.focus();
+        } else {
+          setQuickSearchExpanded(true);
+          setTimeout(() => {
+            topBarSearchInputRef.current?.focus();
+            if (currentTab !== 'home' && quickSearchQuery.trim().length > 0) {
+              setQuickSearchOpen(true);
+            }
+          }, 20);
+        }
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsModalOpen((prev) => !prev);
+      } else if (e.key.toLowerCase() === 'r' && currentTab === 'lucky') {
+        e.preventDefault();
+        setLuckySeed((s) => s + 1);
+      } else if (e.key.toLowerCase() === 'm' && currentTab === 'live') {
+        e.preventDefault();
+        setIsMultiStreamMode((prev) => !prev);
+      } else if (e.key === '1') switchTab('home');
+      else if (e.key === '2') switchTab('live');
+      else if (e.key === '3') switchTab('lucky');
+      else if (e.key === '4') switchTab('performers');
+      else if (e.key === '5') switchTab('watchlist');
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    quickSearchOpen,
+    quickSearchExpanded,
+    quickSearchQuery,
+    shortcutsModalOpen,
+    footerDotOpen,
+    isTheaterMode,
+    currentTab,
+    showStickyHomeSearch,
+    switchTab
+  ]);
+
+  const activeTheme = STUDIO_ACCENTS[currentTab] || STUDIO_ACCENTS.home;
+
+  const displayTitleStyle = useMemo(
+    () => ({
+      fontFamily: "'Fraunces', Georgia, serif"
+    }),
+    []
+  );
+
+  const sortedPerformersList = useMemo(
+    () => Object.keys(performersMap).sort((a, b) => a.localeCompare(b)),
+    [performersMap]
+  );
+
+  const quickSearchResults = useMemo(() => {
+    const q = quickSearchQuery.trim();
+    if (!q) return [];
+    const parsedQuery = parsePowerSearchQuery(q);
+    return itemsData
+      .filter((item) => {
+        const ratingScore = sceneRatings[item.link || item.id] || 0;
+        return matchesPowerSearch(item, parsedQuery, ratingScore);
+      })
+      .slice(0, 8);
+  }, [itemsData, quickSearchQuery, sceneRatings]);
+
+  const onThisDayScenes = useMemo(() => {
+    const now = new Date();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const suffix = `-${mm}-${dd}`;
+    return itemsData.filter((item) => item.dateStr.endsWith(suffix)).slice(0, 8);
+  }, [itemsData]);
+
+  const watchedLinksUnion = useMemo(() => {
+    const ratedLinks = itemsData
+      .filter((item) => (sceneRatings[item.link || item.id] || 0) > 0 && item.link)
+      .map((item) => item.link);
+    return Array.from(new Set([...favorites, ...ratedLinks]));
+  }, [itemsData, favorites, sceneRatings]);
+
+  const watchlistItems = useMemo(() => {
+    const byLink = new Map(itemsData.filter((i) => i.link).map((i) => [i.link, i]));
+    const q = watchedSearchQuery.trim();
+    const parsedQuery = q ? parsePowerSearchQuery(q) : null;
+
+    const mapped = watchedLinksUnion
+      .map((link) => byLink.get(link))
+      .filter((item) => {
+        if (!item) return false;
+        if (listStudioFilter !== 'all' && item.studio !== listStudioFilter) return false;
+        if (watchedHeartedOnly && !favorites.includes(item.link)) return false;
+        if (parsedQuery) {
+          const ratingScore = sceneRatings[item.link || item.id] || 0;
+          if (!matchesPowerSearch(item, parsedQuery, ratingScore)) return false;
+        }
+        return true;
+      });
+    return sortItemsList(mapped, watchlistSort, watchedLinksUnion);
+  }, [
+    itemsData,
+    watchedLinksUnion,
+    favorites,
+    listStudioFilter,
+    watchedHeartedOnly,
+    watchedSearchQuery,
+    sceneRatings,
+    watchlistSort
+  ]);
+
+  const watchLaterItems = useMemo(() => {
+    const byLink = new Map(itemsData.filter((i) => i.link).map((i) => [i.link, i]));
+    const mapped = watchLater
+      .map((link) => byLink.get(link))
+      .filter((item) => Boolean(item) && (listStudioFilter === 'all' || item.studio === listStudioFilter));
+    return sortItemsList(mapped, watchLaterSort, watchLater);
+  }, [itemsData, watchLater, listStudioFilter, watchLaterSort]);
+
+  const toggleSelectPlaylistItem = useCallback((itemId) => {
+    setSelectedPlaylistIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+    );
+  }, []);
+
+  const handleSelectAllOrClearPlaylist = useCallback(() => {
+    const visibleIds = watchlistItems.map((item) => item.id || item.uid);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedPlaylistIds.includes(id));
+    if (allSelected) {
+      setSelectedPlaylistIds([]);
+      showToast('Cleared selection');
+    } else {
+      setSelectedPlaylistIds(visibleIds);
+      showToast(`Selected ${visibleIds.length} watched scenes`);
     }
-  };
+  }, [watchlistItems, selectedPlaylistIds, showToast]);
 
-  const copyToClipboard = (text, label = 'Copied') => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    notify(label);
-  };
+  const handleBuildCdnStreamPlaylist = useCallback(() => {
+    const selectedItems = watchlistItems.filter((item) =>
+      selectedPlaylistIds.includes(item.id || item.uid)
+    );
+    const targetList = selectedItems.length > 0 ? selectedItems : watchlistItems;
+    const cdnLines = targetList
+      .map((item) => extractCdnStreamUrl(item))
+      .filter((url) => Boolean(url));
 
-  const handleShuffle = () => {
-    setShuffleSeed((s) => s + 1);
-    setSort('shuffle');
-    setLimit(BATCH_SIZE);
-    notify('Catalog shuffled');
-  };
+    if (cdnLines.length === 0) {
+      showToast('No CDN stream links found in selection');
+      return;
+    }
 
-  // Derived Datasets
-  const filteredDiscover = useMemo(() => {
-    const list = items.filter((item) => {
-      if (studio !== 'all' && item.studio !== studio) return false;
-      // Search query only applies when inside a studio page
-      if (studio !== 'all' && query.trim()) {
-        return matchesSearch(item, query, store.sceneRatings[item.link || item.id] || 0);
+    const playlistText = cdnLines.join('\n');
+    setPlaylistPreviewText(playlistText);
+    copyTextWithFallback(
+      playlistText,
+      'cdnPlaylist',
+      `Stream playlist copied (${cdnLines.length} CDN links)`
+    );
+  }, [watchlistItems, selectedPlaylistIds, copyTextWithFallback, showToast]);
+
+  const handleDownloadCdnPlaylist = useCallback(() => {
+    const text =
+      playlistPreviewText ||
+      watchlistItems
+        .filter((item) => selectedPlaylistIds.includes(item.id || item.uid))
+        .map((item) => extractCdnStreamUrl(item))
+        .filter(Boolean)
+        .join('\n');
+    if (!text) {
+      showToast('Select scenes and build a CDN playlist first');
+      return;
+    }
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'vxn-cdn-stream-playlist.m3u';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Downloaded CDN stream playlist (.M3U)');
+  }, [playlistPreviewText, watchlistItems, selectedPlaylistIds, showToast]);
+
+  const homeFilteredItems = useMemo(() => {
+    const parsedQuery = parsePowerSearchQuery(debouncedSearch);
+    const filtered = itemsData.filter((item) => {
+      if (advStudio !== 'all' && item.studio !== advStudio) return false;
+      if (advPerformer !== 'all' && !item.performers.includes(advPerformer)) return false;
+      if (advYear !== 'all') {
+        const yr = item.dateStr.slice(0, 4);
+        if (advYear === 'older') {
+          if (parseInt(yr, 10) > 2021) return false;
+        } else if (yr !== advYear) {
+          return false;
+        }
+      }
+      if (advMonth !== 'all' && item.dateStr.slice(5, 7) !== advMonth) return false;
+      if (!matchesSmartChip(item)) return false;
+      const ratingScore = sceneRatings[item.link || item.id] || 0;
+      return matchesPowerSearch(item, parsedQuery, ratingScore);
+    });
+    return sortItemsList(filtered, advSort);
+  }, [
+    itemsData,
+    debouncedSearch,
+    advStudio,
+    advPerformer,
+    advYear,
+    advMonth,
+    advSort,
+    matchesSmartChip,
+    sceneRatings
+  ]);
+
+  const luckyScenes = useMemo(() => {
+    void luckySeed;
+    return getRandomSubarray(itemsData, 12);
+  }, [itemsData, luckySeed]);
+
+  const directoryPerformers = useMemo(() => {
+    const q = perfSearchQuery.toLowerCase().trim();
+    const list = sortedPerformersList
+      .map((name) => {
+        const meta = performerMeta[name] || {};
+        const rank = meta.rank || '';
+        const followed = followedPerformers.includes(name);
+        const count = (performersMap[name] || []).length;
+        return { name, rank, followed, count };
+      })
+      .filter((p) => {
+        if (q && !p.name.toLowerCase().includes(q)) return false;
+        if (perfTierFilter !== 'all' && p.rank !== perfTierFilter) return false;
+        return true;
+      });
+
+    list.sort((a, b) => {
+      if (perfSort === 'followed') {
+        if (a.followed !== b.followed) return a.followed ? -1 : 1;
+        return b.count - a.count;
+      }
+      if (perfSort === 'count_desc') return b.count - a.count;
+      if (perfSort === 'count_asc') return a.count - b.count;
+      return a.name.localeCompare(b.name);
+    });
+    return list;
+  }, [sortedPerformersList, performerMeta, followedPerformers, performersMap, perfSearchQuery, perfTierFilter, perfSort]);
+
+  const studioFilteredItems = useMemo(() => {
+    if (!STUDIO_IDS.includes(currentTab)) return [];
+    const q = studioSearchQuery.toLowerCase().trim();
+    const filtered = itemsData.filter((item) => {
+      if (item.studio !== currentTab) return false;
+      if (studioYearFilter !== 'all' && item.dateStr.slice(0, 4) !== studioYearFilter) return false;
+      if (studioMonthFilter !== 'all' && item.dateStr.slice(5, 7) !== studioMonthFilter) return false;
+      if (q) {
+        const hay = `${item.filename} ${item.performers.join(' ')} ${item.dateStr}`.toLowerCase();
+        if (!hay.includes(q)) return false;
       }
       return true;
     });
-    if (sort === 'shuffle') {
-      return sample(list, list.length, shuffleSeed || 1);
-    }
-    return [...list].sort((a, b) => b.dateStr.localeCompare(a.dateStr));
-  }, [items, studio, query, sort, shuffleSeed, store.sceneRatings]);
+    return sortItemsList(filtered, studioSort);
+  }, [itemsData, currentTab, studioSearchQuery, studioYearFilter, studioMonthFilter, studioSort]);
 
-  const luckyRow = useMemo(() => sample(items, 4, shuffleSeed + 7), [items, shuffleSeed]);
-
-  const onThisDay = useMemo(() => {
-    const d = new Date();
-    const suffix = `-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    return items.filter((i) => i.dateStr.endsWith(suffix)).slice(0, 4);
-  }, [items]);
-
-  const commandResults = useMemo(() => {
-    if (!commandQuery.trim()) return [];
-    return items
-      .filter((i) => matchesSearch(i, commandQuery, store.sceneRatings[i.link || i.id] || 0))
-      .slice(0, 12);
-  }, [items, commandQuery, store.sceneRatings]);
-
-  const watchedUnion = useMemo(() => {
-    const rated = items
-      .filter((i) => (store.sceneRatings[i.link || i.id] || 0) > 0 && i.link)
-      .map((i) => i.link);
-    return Array.from(new Set([...store.favorites, ...rated]));
-  }, [items, store.favorites, store.sceneRatings]);
-
-  const libraryItems = useMemo(() => {
-    const links = libTab === 'watched' ? watchedUnion : store.watchLater;
-    const byLink = new Map(items.filter((i) => i.link).map((i) => [i.link, i]));
-    let list = links
-      .map((l) => byLink.get(l))
-      .filter(Boolean)
-      .filter((i) => matchesSearch(i, libQuery, store.sceneRatings[i.link || i.id] || 0));
-
-    if (libFilterLiked) {
-      list = list.filter((i) => store.favorites.includes(i.link));
-    }
-
-    if (libSort === 'rating_desc') {
-      list = [...list].sort(
-        (a, b) =>
-          (store.sceneRatings[b.link || b.id] || 0) -
-          (store.sceneRatings[a.link || a.id] || 0)
-      );
-    } else if (libSort === 'studio') {
-      list = [...list].sort(
-        (a, b) => a.studio.localeCompare(b.studio) || a.sceneTitle.localeCompare(b.sceneTitle)
-      );
-    }
-    // 'recent' preserves the insertion order in favorites / watchLater
-    return list;
-  }, [
-    items,
-    libTab,
-    watchedUnion,
-    store.watchLater,
-    store.favorites,
-    libQuery,
-    libFilterLiked,
-    libSort,
-    store.sceneRatings
-  ]);
-
-  const castList = useMemo(() => {
-    const q = perfQuery.toLowerCase().trim();
-    return Object.keys(castMap)
-      .filter((n) => !q || n.toLowerCase().includes(q))
-      .map((name) => ({
-        name,
-        count: castMap[name].length,
-        followed: store.followedPerformers.includes(name)
-      }))
-      .sort((a, b) => (a.followed !== b.followed ? (a.followed ? -1 : 1) : b.count - a.count));
-  }, [castMap, perfQuery, store.followedPerformers]);
-
-  const perfStudios = useMemo(() => {
-    if (!selectedPerf) return [];
+  const studioTimelineStats = useMemo(() => {
+    if (!STUDIO_IDS.includes(currentTab)) return { years: [] };
     const counts = {};
-    (castMap[selectedPerf] || []).forEach((s) => {
-      counts[s.studio] = (counts[s.studio] || 0) + 1;
+    itemsData.forEach((item) => {
+      if (item.studio !== currentTab) return;
+      const yr = item.dateStr.slice(0, 4);
+      if (/^20\d{2}$/.test(yr)) {
+        counts[yr] = (counts[yr] || 0) + 1;
+      }
     });
-    return Object.entries(counts)
-      .map(([id, count]) => ({ id, count }))
-      .sort((a, b) => b.count - a.count);
-  }, [selectedPerf, castMap]);
+    const years = Object.entries(counts)
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([year, count]) => ({ year, count }));
+    return { years };
+  }, [itemsData, currentTab]);
 
-  const perfCostars = useMemo(() => {
-    if (!selectedPerf) return [];
-    const counts = {};
-    (castMap[selectedPerf] || []).forEach((s) => {
-      if (perfStudio !== 'all' && s.studio !== perfStudio) return;
-      s.performers.forEach((p) => {
-        if (p !== selectedPerf) {
-          counts[p] = (counts[p] || 0) + 1;
+  const activeStudioDiceScenes = useMemo(() => {
+    const pick = studioDicePicks[currentTab];
+    if (!pick || !Array.isArray(pick.uids) || pick.uids.length === 0) return [];
+    const byUid = new Map(itemsData.map((i) => [i.uid, i]));
+    return pick.uids.map((uid) => byUid.get(uid)).filter(Boolean);
+  }, [studioDicePicks, currentTab, itemsData]);
+
+  const STUDIO_VAULT_PALETTES = {
+    home: {
+      primaryBg: 'bg-gradient-to-r from-rose-500 via-rose-600 to-pink-500 text-white shadow-sm shadow-rose-500/25',
+      primaryHoverBg: 'hover:from-rose-400 hover:via-rose-500 hover:to-pink-400',
+      primaryText: 'text-rose-400',
+      primaryHoverText: 'hover:text-rose-300',
+      accentText: 'text-rose-300 hover:text-rose-200',
+      inputFocus: 'focus:ring-rose-400/35 focus:border-rose-300',
+      borderFocus: 'focus:border-rose-400',
+      badgeClass: 'bg-gradient-to-r from-rose-500/20 via-pink-500/15 to-rose-500/20 text-rose-200 border-rose-400/45',
+      selection: 'selection:bg-rose-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-rose-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(244,63,94,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(244,63,94,0.18),rgba(12,11,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-rose-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#151014] via-[#0e0b0d] to-[#080607] border-rose-500/30 shadow-2xl shadow-black/75 hover:border-rose-300/80 hover:shadow-rose-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#140f13] to-[#0b090b] border-rose-400/35 shadow-2xl shadow-black/70 ring-1 ring-rose-400/10'
+    },
+    live: {
+      primaryBg: 'bg-gradient-to-r from-red-500 via-red-600 to-rose-500 text-white shadow-sm shadow-red-500/25',
+      primaryHoverBg: 'hover:from-red-400 hover:via-red-500 hover:to-rose-400',
+      primaryText: 'text-red-400',
+      primaryHoverText: 'hover:text-red-300',
+      accentText: 'text-red-300 hover:text-red-200',
+      inputFocus: 'focus:ring-red-400/35 focus:border-red-300',
+      borderFocus: 'focus:border-red-400',
+      badgeClass: 'bg-gradient-to-r from-red-500/20 via-rose-500/15 to-red-500/20 text-red-200 border-red-400/45',
+      selection: 'selection:bg-red-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-red-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(239,68,68,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(239,68,68,0.18),rgba(12,11,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-red-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#161011] via-[#0e0b0c] to-[#080607] border-red-500/30 shadow-2xl shadow-black/75 hover:border-red-300/80 hover:shadow-red-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#150f10] to-[#0b090a] border-red-400/35 shadow-2xl shadow-black/70 ring-1 ring-red-400/10'
+    },
+    lucky: {
+      primaryBg: 'bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-300 text-zinc-950 shadow-sm shadow-emerald-500/25',
+      primaryHoverBg: 'hover:from-emerald-300 hover:via-teal-300 hover:to-cyan-200',
+      primaryText: 'text-emerald-400',
+      primaryHoverText: 'hover:text-emerald-300',
+      accentText: 'text-emerald-300 hover:text-cyan-200',
+      inputFocus: 'focus:ring-emerald-400/35 focus:border-emerald-300',
+      borderFocus: 'focus:border-emerald-400',
+      badgeClass: 'bg-gradient-to-r from-emerald-500/20 via-teal-500/15 to-emerald-500/20 text-emerald-200 border-emerald-400/45',
+      selection: 'selection:bg-emerald-400 selection:text-zinc-950',
+      pageShell: 'bg-[#050507] text-emerald-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(16,185,129,0.15),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.17),rgba(10,14,15,0.96)_62%,rgba(5,5,7,1)_100%)] border-emerald-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#0e1614] via-[#0a0f0e] to-[#060908] border-emerald-500/30 shadow-2xl shadow-black/75 hover:border-emerald-300/80 hover:shadow-emerald-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#0d1513] to-[#080c0b] border-emerald-400/35 shadow-2xl shadow-black/70 ring-1 ring-emerald-400/10'
+    },
+    vixen: {
+      primaryBg: 'bg-gradient-to-r from-fuchsia-500 via-pink-500 to-rose-400 text-white shadow-sm shadow-fuchsia-500/25',
+      primaryHoverBg: 'hover:from-fuchsia-400 hover:via-pink-400 hover:to-rose-300',
+      primaryText: 'text-fuchsia-400',
+      primaryHoverText: 'hover:text-fuchsia-300',
+      accentText: 'text-fuchsia-300 hover:text-pink-200',
+      inputFocus: 'focus:ring-fuchsia-400/35 focus:border-fuchsia-300',
+      borderFocus: 'focus:border-fuchsia-400',
+      badgeClass: 'bg-gradient-to-r from-fuchsia-500/20 via-pink-500/15 to-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/45',
+      selection: 'selection:bg-fuchsia-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-fuchsia-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(217,70,239,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(217,70,239,0.18),rgba(13,10,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-fuchsia-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#160f17] via-[#0e0a0f] to-[#080609] border-fuchsia-500/30 shadow-2xl shadow-black/75 hover:border-fuchsia-300/80 hover:shadow-fuchsia-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#150e16] to-[#0b080c] border-fuchsia-400/35 shadow-2xl shadow-black/70 ring-1 ring-fuchsia-400/10'
+    },
+    tushy: {
+      primaryBg: 'bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-500 text-zinc-950 shadow-sm shadow-cyan-500/25',
+      primaryHoverBg: 'hover:from-cyan-300 hover:via-sky-400 hover:to-blue-400',
+      primaryText: 'text-cyan-400',
+      primaryHoverText: 'hover:text-cyan-300',
+      accentText: 'text-cyan-300 hover:text-sky-200',
+      inputFocus: 'focus:ring-cyan-400/35 focus:border-cyan-300',
+      borderFocus: 'focus:border-cyan-400',
+      badgeClass: 'bg-gradient-to-r from-cyan-500/20 via-sky-500/15 to-cyan-500/20 text-cyan-200 border-cyan-400/45',
+      selection: 'selection:bg-cyan-400 selection:text-zinc-950',
+      pageShell: 'bg-[#050507] text-cyan-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(6,182,212,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(6,182,212,0.18),rgba(10,13,17,0.96)_62%,rgba(5,5,7,1)_100%)] border-cyan-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#0d151a] via-[#090e12] to-[#06080a] border-cyan-500/30 shadow-2xl shadow-black/75 hover:border-cyan-300/80 hover:shadow-cyan-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#0c1418] to-[#080c0f] border-cyan-400/35 shadow-2xl shadow-black/70 ring-1 ring-cyan-400/10'
+    },
+    tushyraw: {
+      primaryBg: 'bg-gradient-to-r from-orange-500 via-red-500 to-rose-500 text-white shadow-sm shadow-orange-500/25',
+      primaryHoverBg: 'hover:from-orange-400 hover:via-red-400 hover:to-rose-400',
+      primaryText: 'text-orange-400',
+      primaryHoverText: 'hover:text-orange-300',
+      accentText: 'text-orange-300 hover:text-red-200',
+      inputFocus: 'focus:ring-orange-400/35 focus:border-orange-300',
+      borderFocus: 'focus:border-orange-400',
+      badgeClass: 'bg-gradient-to-r from-orange-500/20 via-red-500/15 to-orange-500/20 text-orange-200 border-orange-400/45',
+      selection: 'selection:bg-orange-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-orange-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(249,115,22,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(249,115,22,0.18),rgba(14,11,10,0.96)_62%,rgba(5,5,7,1)_100%)] border-orange-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#17120d] via-[#0f0c09] to-[#080706] border-orange-500/30 shadow-2xl shadow-black/75 hover:border-orange-300/80 hover:shadow-orange-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#16110c] to-[#0c0907] border-orange-400/35 shadow-2xl shadow-black/70 ring-1 ring-orange-400/10'
+    },
+    blacked: {
+      primaryBg: 'bg-gradient-to-r from-violet-500 via-purple-600 to-indigo-500 text-white shadow-sm shadow-violet-500/25',
+      primaryHoverBg: 'hover:from-violet-400 hover:via-purple-500 hover:to-indigo-400',
+      primaryText: 'text-violet-400',
+      primaryHoverText: 'hover:text-violet-300',
+      accentText: 'text-violet-300 hover:text-purple-200',
+      inputFocus: 'focus:ring-violet-400/35 focus:border-violet-300',
+      borderFocus: 'focus:border-violet-400',
+      badgeClass: 'bg-gradient-to-r from-violet-500/20 via-purple-500/15 to-violet-500/20 text-violet-200 border-violet-400/45',
+      selection: 'selection:bg-violet-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-violet-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(139,92,246,0.17),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(139,92,246,0.19),rgba(11,10,17,0.96)_62%,rgba(5,5,7,1)_100%)] border-violet-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#120f1a] via-[#0c0a12] to-[#07060a] border-violet-500/30 shadow-2xl shadow-black/75 hover:border-violet-300/80 hover:shadow-violet-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#110e18] to-[#09080e] border-violet-400/35 shadow-2xl shadow-black/70 ring-1 ring-violet-400/10'
+    },
+    blackedraw: {
+      primaryBg: 'bg-gradient-to-r from-indigo-500 via-blue-600 to-sky-500 text-white shadow-sm shadow-indigo-500/25',
+      primaryHoverBg: 'hover:from-indigo-400 hover:via-blue-500 hover:to-sky-400',
+      primaryText: 'text-indigo-400',
+      primaryHoverText: 'hover:text-indigo-300',
+      accentText: 'text-indigo-300 hover:text-sky-200',
+      inputFocus: 'focus:ring-indigo-400/35 focus:border-indigo-300',
+      borderFocus: 'focus:border-indigo-400',
+      badgeClass: 'bg-gradient-to-r from-indigo-500/20 via-blue-500/15 to-indigo-500/20 text-indigo-200 border-indigo-400/45',
+      selection: 'selection:bg-indigo-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-indigo-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(99,102,241,0.17),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(99,102,241,0.19),rgba(10,12,19,0.96)_62%,rgba(5,5,7,1)_100%)] border-indigo-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#0e121c] via-[#090c13] to-[#06070b] border-indigo-500/30 shadow-2xl shadow-black/75 hover:border-indigo-300/80 hover:shadow-indigo-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#0d111a] to-[#080a10] border-indigo-400/35 shadow-2xl shadow-black/70 ring-1 ring-indigo-400/10'
+    },
+    performers: {
+      primaryBg: 'bg-gradient-to-r from-rose-500 via-fuchsia-500 to-pink-500 text-white shadow-sm shadow-rose-500/25',
+      primaryHoverBg: 'hover:from-rose-400 hover:via-fuchsia-400 hover:to-pink-400',
+      primaryText: 'text-rose-400',
+      primaryHoverText: 'hover:text-rose-300',
+      accentText: 'text-rose-300 hover:text-fuchsia-200',
+      inputFocus: 'focus:ring-rose-400/35 focus:border-rose-300',
+      borderFocus: 'focus:border-rose-400',
+      badgeClass: 'bg-gradient-to-r from-rose-500/20 via-fuchsia-500/15 to-rose-500/20 text-rose-200 border-rose-400/45',
+      selection: 'selection:bg-rose-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-rose-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(244,63,94,0.15),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(244,63,94,0.17),rgba(13,10,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-rose-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#161015] via-[#0e0a0d] to-[#080608] border-rose-500/30 shadow-2xl shadow-black/75 hover:border-rose-300/80 hover:shadow-rose-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#150f14] to-[#0b080b] border-rose-400/35 shadow-2xl shadow-black/70 ring-1 ring-rose-400/10'
+    },
+    watchlist: {
+      primaryBg: 'bg-gradient-to-r from-rose-500 via-pink-500 to-fuchsia-500 text-white shadow-sm shadow-rose-500/25',
+      primaryHoverBg: 'hover:from-rose-400 hover:via-pink-400 hover:to-fuchsia-400',
+      primaryText: 'text-rose-400',
+      primaryHoverText: 'hover:text-rose-300',
+      accentText: 'text-rose-300 hover:text-pink-200',
+      inputFocus: 'focus:ring-rose-400/35 focus:border-rose-300',
+      borderFocus: 'focus:border-rose-400',
+      badgeClass: 'bg-gradient-to-r from-rose-500/20 via-pink-500/15 to-rose-500/20 text-rose-200 border-rose-400/45',
+      selection: 'selection:bg-rose-500 selection:text-white',
+      pageShell: 'bg-[#050507] text-rose-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(244,63,94,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(244,63,94,0.18),rgba(13,10,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-rose-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#161015] via-[#0e0a0d] to-[#080608] border-rose-500/30 shadow-2xl shadow-black/75 hover:border-rose-300/80 hover:shadow-rose-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#150f14] to-[#0b080b] border-rose-400/35 shadow-2xl shadow-black/70 ring-1 ring-rose-400/10'
+    },
+    watchlater: {
+      primaryBg: 'bg-gradient-to-r from-sky-500 via-cyan-500 to-blue-500 text-zinc-950 shadow-sm shadow-sky-500/25',
+      primaryHoverBg: 'hover:from-sky-400 hover:via-cyan-400 hover:to-blue-400',
+      primaryText: 'text-sky-400',
+      primaryHoverText: 'hover:text-sky-300',
+      accentText: 'text-sky-300 hover:text-cyan-200',
+      inputFocus: 'focus:ring-sky-400/35 focus:border-sky-300',
+      borderFocus: 'focus:border-sky-400',
+      badgeClass: 'bg-gradient-to-r from-sky-500/20 via-cyan-500/15 to-sky-500/20 text-sky-200 border-sky-400/45',
+      selection: 'selection:bg-sky-400 selection:text-zinc-950',
+      pageShell: 'bg-[#050507] text-sky-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(14,165,233,0.16),transparent)]',
+      heroShell: 'bg-[radial-gradient(circle_at_top,rgba(14,165,233,0.18),rgba(10,13,18,0.96)_62%,rgba(5,5,7,1)_100%)] border-sky-400/25',
+      cardSurface: 'bg-gradient-to-b from-[#0d141c] via-[#090d13] to-[#06080b] border-sky-500/30 shadow-2xl shadow-black/75 hover:border-sky-300/80 hover:shadow-sky-500/15',
+      panelSurface: 'bg-gradient-to-b from-[#0c131a] to-[#080b10] border-sky-400/35 shadow-2xl shadow-black/70 ring-1 ring-sky-400/10'
+    }
+  };
+
+  const publicPalette = STUDIO_VAULT_PALETTES[currentTab] || STUDIO_VAULT_PALETTES.home;
+  const isLightMode = !isPrivateTokenActive && !darkMode;
+
+  const brandPrimaryBg = isPrivateTokenActive
+    ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-400 text-zinc-950 shadow-sm shadow-amber-500/25'
+    : publicPalette.primaryBg;
+  const brandPrimaryHoverBg = isPrivateTokenActive
+    ? 'hover:from-amber-300 hover:via-amber-400 hover:to-yellow-300'
+    : publicPalette.primaryHoverBg;
+  const brandPrimaryText = isPrivateTokenActive
+    ? 'text-amber-400'
+    : isLightMode
+    ? 'text-rose-700'
+    : publicPalette.primaryText;
+  const brandPrimaryHoverText = isPrivateTokenActive
+    ? 'hover:text-amber-300'
+    : isLightMode
+    ? 'hover:text-rose-800'
+    : publicPalette.primaryHoverText;
+  const brandAccentText = isPrivateTokenActive
+    ? 'text-amber-300 hover:text-yellow-200'
+    : isLightMode
+    ? 'text-rose-700 hover:text-rose-900'
+    : publicPalette.accentText;
+  const brandInputFocus = isPrivateTokenActive
+    ? 'focus:ring-amber-400/35 focus:border-amber-300'
+    : publicPalette.inputFocus;
+  const brandBorderFocus = isPrivateTokenActive
+    ? 'focus:border-amber-400'
+    : publicPalette.borderFocus;
+  const brandBadgeClass = isPrivateTokenActive
+    ? 'bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-amber-500/20 text-amber-200 border-amber-400/45 shadow-inner shadow-amber-400/10'
+    : isLightMode
+    ? 'bg-slate-200/80 text-slate-900 border-slate-300/90'
+    : publicPalette.badgeClass;
+  const brandSelectionClass = isPrivateTokenActive
+    ? 'selection:bg-amber-400 selection:text-zinc-950'
+    : publicPalette.selection;
+
+  const pageShellSurface = isPrivateTokenActive
+    ? 'bg-[#050507] text-amber-50 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(245,158,11,0.16),transparent)]'
+    : isLightMode
+    ? 'bg-[#e6eaf0] text-slate-950'
+    : publicPalette.pageShell;
+
+  const headerShellSurface = isPrivateTokenActive
+    ? 'bg-[#07070b]/95 border-amber-400/30 shadow-xl shadow-amber-950/35 ring-1 ring-amber-400/10'
+    : isLightMode
+    ? 'bg-[#eef1f6]/95 border-slate-300/90 shadow-sm ring-1 ring-slate-900/5'
+    : 'bg-[#07070b]/95 border-white/15 shadow-xl shadow-black/50 ring-1 ring-white/5';
+
+  const heroShellSurface = isPrivateTokenActive
+    ? 'bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.18),rgba(12,11,16,0.96)_62%,rgba(5,5,7,1)_100%)] border-amber-400/25'
+    : isLightMode
+    ? 'bg-gradient-to-b from-[#dde3ec] via-[#e2e7ef] to-[#e6eaf0] border-slate-300/90'
+    : publicPalette.heroShell;
+
+  const cardSurfaceDefault = isPrivateTokenActive
+    ? 'bg-gradient-to-b from-[#15120d] via-[#0e0c09] to-[#080706] border-amber-500/30 shadow-2xl shadow-black/75 hover:border-amber-300/80 hover:shadow-amber-500/15'
+    : isLightMode
+    ? 'bg-[#f4f6fa] border-slate-300/90 shadow-sm hover:border-slate-400 hover:shadow-md'
+    : publicPalette.cardSurface;
+
+  const panelSurface = isPrivateTokenActive
+    ? 'bg-gradient-to-b from-[#14110c] to-[#0b0a08] border-amber-400/35 shadow-2xl shadow-black/70 ring-1 ring-amber-400/10'
+    : isLightMode
+    ? 'bg-[#f1f4f9] border-slate-300/90 shadow-sm ring-1 ring-slate-900/5'
+    : publicPalette.panelSurface;
+
+  const lightInputSurface =
+    'bg-[#e9edf4] border-slate-300 text-slate-950 placeholder-slate-500 focus:bg-white';
+
+  const lightDividerBorder = isLightMode ? 'border-slate-300/90' : 'border-slate-800';
+  const headingTextClass = isPrivateTokenActive
+    ? 'text-amber-100'
+    : isLightMode
+    ? 'text-slate-950'
+    : 'text-white';
+  const secondaryButtonClass = isLightMode
+    ? 'bg-[#f4f6fa] border-slate-300 text-slate-900 hover:bg-slate-200/80 shadow-2xs'
+    : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800';
+
+  const headerGroupSurface = isPrivateTokenActive
+    ? 'bg-zinc-900/90 border border-amber-500/25'
+    : isLightMode
+    ? 'bg-[#e2e6ee]/90 border border-slate-300/90'
+    : 'bg-slate-900/80 border border-slate-700/80';
+
+  const performerRecapSummary = useMemo(() => {
+    const allPerformers = sortedPerformersList;
+    const groups = [
+      {
+        id: 'favourites',
+        label: 'Favourites',
+        captionPhrase: 'my favourites are',
+        stars: followedPerformers
+      },
+      ...PERFORMER_TIER_RANKS.map((tier) => ({
+        id: tier.id,
+        label: tier.label,
+        captionPhrase:
+          tier.id === 'GOAT'
+            ? 'my GOATs are'
+            : tier.id === 'Generational'
+            ? 'my generational stars are'
+            : tier.id === 'Personal Favourite'
+            ? 'my personal favourites are'
+            : 'my underrated picks are',
+        stars: allPerformers.filter((name) => performerMeta[name]?.rank === tier.id)
+      }))
+    ];
+
+    const selectedGroups = groups.filter((g) => recapSelectedAttributes.includes(g.id));
+    const combinedNames = Array.from(new Set(selectedGroups.flatMap((g) => g.stars)));
+    const captionLines = selectedGroups
+      .filter((g) => g.stars.length > 0)
+      .map((g) => `${g.captionPhrase} ${g.stars.join(', ')}`);
+
+    const captionText =
+      captionLines.length > 0
+        ? captionLines.join(' • ')
+        : combinedNames.length > 0
+        ? `my picks are ${combinedNames.join(', ')}`
+        : '';
+
+    return { groups, selectedGroups, combinedNames, captionText };
+  }, [sortedPerformersList, followedPerformers, performerMeta, recapSelectedAttributes]);
+
+  const groupedSceneRequests = useMemo(() => {
+    const filtered = sceneRequests.filter((req) => {
+      const studioMatches =
+        sceneRequestListFilter === 'all' || (req.studio || 'any') === sceneRequestListFilter;
+      const isBrokenReport =
+        req.kind === 'broken_link' || /^\[(Broken Link|Incorrect Gallery Link)\]/i.test(req.text || '');
+      const kindMatches =
+        sceneRequestKindFilter === 'all' ||
+        (sceneRequestKindFilter === 'reports' && isBrokenReport) ||
+        (sceneRequestKindFilter === 'suggestions' && !isBrokenReport);
+      return studioMatches && kindMatches;
+    });
+
+    const groups = {};
+    filtered.forEach((req) => {
+      const key = req.studio || 'any';
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(req);
+    });
+    return groups;
+  }, [sceneRequests, sceneRequestListFilter, sceneRequestKindFilter]);
+
+  const vaultReportCount = useMemo(
+    () =>
+      sceneRequests.filter(
+        (req) =>
+          req.kind === 'broken_link' ||
+          /^\[(Broken Link|Incorrect Gallery Link)\]/i.test(req.text || '')
+      ).length,
+    [sceneRequests]
+  );
+
+  const performerInsights = useMemo(() => {
+    if (!selectedPerformerFilter) return null;
+    const scenes = performersMap[selectedPerformerFilter] || [];
+    const studioCounts = {};
+    const coStarCounts = {};
+    const years = [];
+
+    scenes.forEach((scene) => {
+      studioCounts[scene.studio] = (studioCounts[scene.studio] || 0) + 1;
+      const yr = parseInt(scene.dateStr.substring(0, 4), 10);
+      if (yr >= 2000) years.push(yr);
+      scene.performers.forEach((coStar) => {
+        if (coStar !== selectedPerformerFilter) {
+          coStarCounts[coStar] = (coStarCounts[coStar] || 0) + 1;
         }
       });
     });
-    return Object.entries(counts)
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [selectedPerf, castMap, perfStudio]);
 
-  const activePerfScenes = useMemo(() => {
-    if (!selectedPerf) return [];
-    return (castMap[selectedPerf] || []).filter((s) => {
-      if (perfStudio !== 'all' && s.studio !== perfStudio) return false;
-      if (perfCostar !== 'all' && !s.performers.includes(perfCostar)) return false;
-      return true;
+    const coStars = Object.entries(coStarCounts)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+
+    const activeYears =
+      years.length > 0
+        ? Math.min(...years) === Math.max(...years)
+          ? `${Math.min(...years)}`
+          : `${Math.min(...years)} – ${Math.max(...years)}`
+        : null;
+
+    let filteredScenes = scenes;
+    if (selectedPerformerStudioFilter !== 'all') {
+      filteredScenes = filteredScenes.filter((s) => s.studio === selectedPerformerStudioFilter);
+    }
+    if (selectedCoStarFilter) {
+      filteredScenes = filteredScenes.filter((s) => s.performers.includes(selectedCoStarFilter));
+    }
+
+    return {
+      scenes: sortItemsList(filteredScenes, 'date_desc'),
+      totalCount: scenes.length,
+      studioCounts,
+      coStars,
+      activeYears
+    };
+  }, [selectedPerformerFilter, selectedPerformerStudioFilter, selectedCoStarFilter, performersMap]);
+
+  const filteredLiveChannels = useMemo(() => {
+    let list = [...liveChannels];
+    if (liveSearchQuery.trim().length > 0) {
+      const q = liveSearchQuery.toLowerCase().trim();
+      list = list.filter((c) => getChannelDisplayName(c).toLowerCase().includes(q));
+    }
+    list.sort((a, b) => {
+      const aPinned = pinnedChannelIds.includes(a.id) ? 0 : 1;
+      const bPinned = pinnedChannelIds.includes(b.id) ? 0 : 1;
+      if (aPinned !== bPinned) return aPinned - bPinned;
+      return a.id - b.id;
     });
-  }, [selectedPerf, castMap, perfStudio, perfCostar]);
+    return list;
+  }, [liveChannels, liveSearchQuery, getChannelDisplayName, pinnedChannelIds]);
 
-  const favPerformersFiltered = useMemo(() => {
-    const q = libQuery.toLowerCase().trim();
-    return (store.followedPerformers || []).filter((n) => !q || n.toLowerCase().includes(q));
-  }, [store.followedPerformers, libQuery]);
+  const activeLiveChannel = liveChannels[currentLiveChannelIndex] || liveChannels[0] || null;
 
-  const exportMessage = useMemo(() => {
-    const list = selectedFavPerformers.length ? selectedFavPerformers : [];
-    return `my favourite performers are : ${list.join(', ')}`;
-  }, [selectedFavPerformers]);
-
-  const handleExport = () => {
-    const list = selectedIds.length
-      ? libraryItems.filter((i) => selectedIds.includes(i.id))
-      : libraryItems;
-    const lines = list
-      .map((i) => `${i.studio.toUpperCase()} - ${i.sceneTitle} | ${i.link}`)
-      .filter(Boolean);
-    if (!lines.length) return notify('No items to export');
-    copyToClipboard(lines.join('\n'), `Exported ${lines.length} items to clipboard`);
-  };
-
-  // ============================================================================
-  // SCENE CARD
-  // ============================================================================
-  const SceneCard = ({ item, selectable = false }) => {
-    const key = item.link || item.id;
-    const rating = store.sceneRatings[key] || 0;
-    const isFav = store.favorites.includes(item.link);
-    const isQueued = store.watchLater.includes(item.link);
-    const notesCount = (store.sceneReviews[key] || []).length;
-    const isSelected = selectedIds.includes(item.id);
-    const st = STUDIOS.find((s) => s.id === item.studio);
+  const renderCompactSceneRow = (item, options = {}) => {
+    const ratingKey = item.link || item.id;
+    const currentRating = sceneRatings[ratingKey] || 0;
+    const isFav = favorites.includes(item.link);
+    const isWatchLater = watchLater.includes(item.link);
+    const isWatchLaterLocked = isWatchLater && isPublicRemovalLocked;
+    const isFavLocked = isFav && isPublicRemovalLocked;
+    const galleryHref = item.galleryLink || buildGalleryUrl(item);
+    const cleanTitle = cleanTrailingHyphens(item.sceneTitle);
+    const studioColors = STUDIO_FILTER_COLORS[item.studio];
+    const itemSelectId = item.id || item.uid;
+    const isSelected = Boolean(options.selectable && options.selectedIds?.includes(itemSelectId));
 
     return (
-      <article
-        className={`group rounded-2xl border overflow-hidden flex flex-col transition-all duration-300 ${
-          isFav
-            ? 'bg-[#1a1116] border-rose-500/50 ring-1 ring-rose-500/30 shadow-[0_6px_22px_rgba(244,63,94,0.12)]'
-            : isSelected
-            ? 'bg-[#15151b] ring-1'
-            : 'bg-[#121216] border-white/[0.1] hover:border-white/[0.24] hover:bg-[#17171d]'
+      <div
+        key={item.uid}
+        className={`px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition ${
+          isSelected
+            ? 'bg-amber-500/10'
+            : isPrivateTokenActive
+            ? 'hover:bg-amber-500/10'
+            : darkMode
+            ? 'hover:bg-slate-800/70'
+            : 'hover:bg-slate-200/60'
         }`}
-        style={
-          !isFav && isSelected
-            ? { borderColor: accentHex, boxShadow: `0 0 0 1px ${accentHex}55` }
-            : undefined
-        }
       >
-        <div onClick={() => setActiveScene(item)} className="relative cursor-pointer">
-          <PreviewFrame
-            url={item.galleryLink}
-            title={item.sceneTitle}
-            studio={item.studio}
-            accentHex={st?.accentHex || accentHex}
-          />
-
-          <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-[2px]">
-            <a
-              href={item.link || '#'}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="px-3.5 py-2 rounded-xl bg-white text-zinc-950 text-xs font-extrabold flex items-center gap-1.5 hover:scale-[1.03] transition"
-            >
-              <Play className="w-3.5 h-3.5 fill-zinc-950" /> Watch
-            </a>
+        <div className="min-w-0 flex-1 flex items-start sm:items-center gap-2">
+          {options.selectable && (
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveScene(item);
-              }}
-              className="px-3 py-2 rounded-xl bg-zinc-900/95 text-white border border-white/25 text-xs font-bold hover:bg-zinc-800 transition"
-            >
-              Inspect
-            </button>
-          </div>
-
-          {isFav && (
-            <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-rose-600/95 text-white text-[10px] font-extrabold uppercase tracking-wider flex items-center gap-1 shadow">
-              <Heart className="w-2.5 h-2.5 fill-white" /> Liked
-            </span>
-          )}
-
-          {rating > 0 && (
-            <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/85 backdrop-blur-md border border-amber-400/50 text-amber-300 text-[11px] font-extrabold flex items-center gap-1">
-              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-              {rating}
-            </span>
-          )}
-
-          {selectable && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedIds((prev) =>
-                  prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]
-                );
-              }}
-              className={`absolute ${isFav ? 'bottom-2.5 left-2.5' : 'top-2.5 left-2.5'} p-1.5 rounded-lg bg-black/80 border border-white/25 text-white`}
+              onClick={() => options.onToggleSelect?.(itemSelectId)}
+              className="shrink-0 mt-0.5 sm:mt-0 text-amber-300 hover:text-amber-200"
+              title={isSelected ? 'Deselect' : 'Select for playlist'}
             >
               {isSelected ? (
-                <CheckSquare className="w-3.5 h-3.5 text-amber-400" />
+                <CheckSquare className="w-4 h-4 text-amber-400" />
               ) : (
-                <Square className="w-3.5 h-3.5 opacity-80" />
+                <Square className="w-4 h-4 opacity-60" />
               )}
             </button>
           )}
-        </div>
-
-        <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <p
+              style={displayTitleStyle}
+              className={`text-xs font-extrabold truncate ${
+                isPrivateTokenActive
+                  ? 'text-amber-50'
+                  : darkMode
+                  ? 'text-white'
+                  : 'text-slate-950'
+              }`}
+              title={cleanTitle}
+            >
+              {cleanTitle}
+            </p>
+            <p
+              className={`text-[11px] sm:text-[10px] mt-0.5 leading-snug break-words ${
+                isPrivateTokenActive
+                  ? 'text-amber-200/60'
+                  : darkMode
+                  ? 'text-slate-400'
+                  : 'text-slate-700'
+              }`}
+            >
               <span
-                className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
-                  st?.pill || 'bg-zinc-800 border-zinc-600 text-zinc-200'
+                className={`uppercase font-extrabold px-1.5 py-0.5 rounded border mr-1 text-[9px] ${
+                  isLightMode
+                    ? studioColors?.inactiveLight || 'bg-slate-200 text-slate-800 border-slate-300'
+                    : studioColors?.inactiveDark || 'bg-slate-800 text-slate-300 border-slate-700'
                 }`}
               >
                 {item.studio}
               </span>
-              <span className="text-[11px] font-semibold text-zinc-400 tabular-nums">
-                {item.dateStr}
-              </span>
-            </div>
-
-            <h3
-              onClick={() => setActiveScene(item)}
-              className="scene-title text-[17px] font-bold text-white leading-snug line-clamp-2 cursor-pointer group-hover:text-zinc-100 transition"
-            >
-              {item.sceneTitle}
-            </h3>
-
-            <p className="text-xs font-medium text-zinc-300 line-clamp-1">
               {item.performers.length > 0 ? (
-                item.performers.map((p, idx) => (
-                  <React.Fragment key={p + idx}>
+                item.performers.map((perf, idx) => (
+                  <React.Fragment key={perf + idx}>
                     {idx > 0 && ', '}
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedPerf(p);
-                        setView('cast');
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectPerformer(perf);
                       }}
-                      className="hover:text-white hover:underline transition"
+                      className={`hover:underline cursor-pointer font-bold ${brandAccentText}`}
                     >
-                      {p}
+                      {perf}
                     </button>
                   </React.Fragment>
                 ))
               ) : (
-                <span className="italic text-zinc-500">Solo / Unlisted</span>
+                <span>{item.dateStr}</span>
               )}
             </p>
           </div>
-
-          <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-white/[0.09]">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => toggleWatched(item.link)}
-                className={`p-1.5 rounded-lg border transition ${
-                  isFav
-                    ? 'text-rose-300 bg-rose-500/20 border-rose-500/40'
-                    : 'text-zinc-400 border-transparent hover:text-white hover:bg-white/10'
-                }`}
-                title="Like / Watched"
-              >
-                <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-rose-400 text-rose-400' : ''}`} />
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleQueue(item.link)}
-                className={`p-1.5 rounded-lg border transition ${
-                  isQueued
-                    ? 'text-sky-300 bg-sky-500/20 border-sky-500/40'
-                    : 'text-zinc-400 border-transparent hover:text-white hover:bg-white/10'
-                }`}
-                title="Watch Later"
-              >
-                <Clock className="w-3.5 h-3.5" />
-              </button>
-              {notesCount > 0 && (
-                <span className="inline-flex items-center gap-1 px-1.5 text-[11px] font-bold text-zinc-300">
-                  <MessageSquare className="w-3 h-3" /> {notesCount}
-                </span>
-              )}
-            </div>
-
-            <a
-              href={item.galleryLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 border transition hover:brightness-110"
-              style={{
-                color: st?.accentHex || '#fde68a',
-                backgroundColor: `${st?.accentHex || '#fbbf24'}1f`,
-                borderColor: `${st?.accentHex || '#fbbf24'}66`
-              }}
-              title="Open Gallery"
-            >
-              <Images className="w-3.5 h-3.5" />
-              <span>Gallery</span>
-            </a>
-          </div>
         </div>
-      </article>
+
+        <div className="flex items-center justify-end gap-1.5 shrink-0">
+          {canAccessBookmarkLists && (
+            <>
+              <button
+                type="button"
+                onClick={() => toggleWatchLater(item.link)}
+                aria-disabled={isWatchLaterLocked}
+                className={`p-1.5 rounded-md transition ${
+                  isWatchLaterLocked
+                    ? 'text-sky-500/80 cursor-not-allowed'
+                    : isWatchLater
+                    ? 'text-sky-600'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-sky-400'
+                    : 'text-slate-600 hover:text-sky-700'
+                }`}
+                title={isWatchLater ? 'In Watch Later' : 'Add to Watch Later'}
+              >
+                <Clock className={`w-3.5 h-3.5 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleFavorite(item.link)}
+                aria-disabled={isFavLocked}
+                className={`p-1.5 rounded-md transition ${
+                  isFavLocked
+                    ? 'text-rose-500/80 cursor-not-allowed'
+                    : isFav
+                    ? 'text-rose-600'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-rose-500'
+                    : 'text-slate-600 hover:text-rose-700'
+                }`}
+                title={isFav ? 'Hearted in Watched' : 'Heart scene'}
+              >
+                <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-rose-500' : ''}`} />
+              </button>
+            </>
+          )}
+          <select
+            value={currentRating > 0 ? String(currentRating) : ''}
+            onChange={(e) => {
+              if (e.target.value) rateScene(ratingKey, Number(e.target.value));
+            }}
+            aria-label={`Rate ${cleanTitle}`}
+            className={`px-1.5 py-1 rounded-md border text-[10px] font-extrabold focus:outline-none ${
+              isPrivateTokenActive || darkMode
+                ? 'bg-slate-900 border-slate-700 text-amber-400'
+                : 'bg-amber-100 border-amber-300 text-amber-950'
+            }`}
+          >
+            <option value="">Rate</option>
+            {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
+              <option key={n} value={String(n)}>
+                {n}/10
+              </option>
+            ))}
+          </select>
+          <a
+            href={item.link || '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => options.closeQuickSearch && setQuickSearchOpen(false)}
+            className={`p-1.5 rounded-lg border transition ${
+              isPrivateTokenActive || darkMode
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'
+            }`}
+            title="Watch Scene"
+          >
+            <Play className="w-3.5 h-3.5" />
+          </a>
+          <a
+            href={galleryHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => options.closeQuickSearch && setQuickSearchOpen(false)}
+            className={`p-1.5 rounded-lg border transition ${
+              isPrivateTokenActive || darkMode
+                ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
+                : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300'
+            }`}
+            title="Open Gallery"
+          >
+            <Images className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      </div>
     );
   };
 
-  const navItems = [
-    { id: 'discover', label: 'Discover', icon: Compass },
-    { id: 'cast', label: 'Cast', icon: Users },
-    { id: 'library', label: 'Library', icon: Bookmark, badge: watchedUnion.length }
-  ];
+  const renderSceneCard = (
+    item,
+    isSpotlight = false,
+    adaptToStudio = false,
+    selectionOptions = null
+  ) => {
+    const ratingKey = item.link || item.id;
+    const currentRating = sceneRatings[ratingKey] || 0;
+    const currentReviews = Array.isArray(sceneReviews[ratingKey]) ? sceneReviews[ratingKey] : [];
+    const draftText = reviewDrafts[ratingKey] || '';
+    const isFav = favorites.includes(item.link);
+    const isWatchLater = watchLater.includes(item.link);
+    const isWatchLaterLocked = isWatchLater && isPublicRemovalLocked;
+    const isFavLocked = isFav && isPublicRemovalLocked;
+    const studioColors = STUDIO_FILTER_COLORS[item.studio];
+    const galleryHref = item.galleryLink || buildGalleryUrl(item);
+    const cleanTitle = cleanTrailingHyphens(item.sceneTitle);
+    const itemSelectId = item.id || item.uid;
+    const isSelectedForPlaylist = Boolean(
+      selectionOptions?.enabled && selectionOptions.selectedIds?.includes(itemSelectId)
+    );
 
-  const handleAdminDotClick = () => {
-    if (isVault) {
-      setProfileId(PUBLIC_PROFILE);
-      setVaultUnlocked(false);
-      notify('Vault locked');
-    } else {
-      setVaultModalOpen(true);
-    }
-  };
+    const cardSurfaceClass = isSpotlight
+      ? isPrivateTokenActive || darkMode
+        ? 'bg-gradient-to-b from-[#1a243b] to-[#131c2e] border-amber-400/60 shadow-lg shadow-amber-500/10 hover:border-amber-400'
+        : 'bg-gradient-to-b from-amber-100/90 to-[#f4f6fa] border-amber-400 shadow-sm hover:border-amber-500'
+      : adaptToStudio && !isPrivateTokenActive && studioColors
+      ? isLightMode
+        ? studioColors.cardLight
+        : studioColors.cardDark
+      : cardSurfaceDefault;
 
-  // ============================================================================
-  // SHELL
-  // ============================================================================
-  return (
-    <div className="min-h-screen bg-[#0a0a0c] text-zinc-100 font-sans selection:bg-white selection:text-zinc-950 flex relative overflow-x-clip">
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&display=swap');
-        .scene-title {
-          font-family: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
-          letter-spacing: -0.025em;
-        }
-        .studio-mix-text {
-          background: linear-gradient(90deg, #e879f9, #22d3ee, #fb923c, #a78bfa, #818cf8);
-          -webkit-background-clip: text;
-          -webkit-text-fill-color: transparent;
-        }
-        .vault-gold-text {
-          background: linear-gradient(90deg, #fef08a, #f59e0b, #d97706);
-          -webkit-background-clip: text;
-          -webkit-text-fill-color: transparent;
-        }
-      `}</style>
+    const titleHoverClass = isPrivateTokenActive
+      ? 'text-amber-50 group-hover:text-amber-300'
+      : adaptToStudio && studioColors
+      ? isLightMode
+        ? `text-slate-950 ${studioColors.titleHoverLight}`
+        : `text-white ${studioColors.titleHoverDark}`
+      : darkMode
+      ? 'text-white group-hover:text-rose-400'
+      : 'text-slate-950 group-hover:text-rose-700';
 
-      {/* Subtle Ambient Page Glow (toned down) */}
+    const performerLinkClass = isPrivateTokenActive
+      ? 'text-amber-300 hover:text-yellow-200'
+      : adaptToStudio && studioColors
+      ? isLightMode
+        ? studioColors.perfTextLight
+        : studioColors.perfTextDark
+      : brandAccentText;
+
+    return (
       <div
-        className="pointer-events-none fixed inset-0 z-0 transition-all duration-700"
-        style={{
-          '--studio-accent': accentHex,
-          '--studio-glow': glowRgba,
-          background: isHomepage
-            ? `radial-gradient(ellipse 35% 30% at 20% 0%, rgba(232,121,249,0.06), transparent 70%),
-               radial-gradient(ellipse 35% 30% at 50% 0%, rgba(34,211,238,0.06), transparent 70%),
-               radial-gradient(ellipse 35% 30% at 80% 0%, rgba(251,146,60,0.06), transparent 70%)`
-            : `radial-gradient(ellipse 60% 35% at 50% -5%, ${glowRgba}, transparent 70%)`
-        }}
-      />
+        key={item.uid}
+        className={`relative border rounded-2xl overflow-hidden transition duration-300 flex flex-col justify-between group ${cardSurfaceClass} ${
+          isSelectedForPlaylist ? 'ring-2 ring-amber-400 border-amber-400' : ''
+        }`}
+      >
+        <div>
+          <SceneCardThumbnail
+            galleryUrl={galleryHref}
+            title={cleanTitle}
+            studio={item.studio}
+            isPrivateTokenActive={isPrivateTokenActive}
+            isLightMode={isLightMode}
+            studioColors={studioColors}
+          />
 
-      {/* Desktop Sidebar Rail */}
-      <aside className="hidden lg:flex flex-col w-64 shrink-0 sticky top-0 h-screen border-r border-white/[0.1] bg-[#0c0c0f]/95 backdrop-blur-xl px-4 py-6 justify-between z-20">
-        <div className="space-y-7">
-          {/* Brand + Admin Dot */}
-          <div className="flex items-center justify-between px-2">
-            <button
-              type="button"
-              onClick={() => {
-                setView('discover');
-                setStudio('all');
-                setSelectedPerf(null);
-              }}
-              className="flex items-center gap-3 group text-left"
-            >
-              <div
-                className="w-9 h-9 rounded-xl flex items-center justify-center border-2 transition"
-                style={{
-                  backgroundColor: `${accentHex}22`,
-                  borderColor: `${accentHex}88`,
-                  color: accentHex
-                }}
-              >
-                {isVault ? <Crown className="w-4 h-4" /> : <Film className="w-4 h-4" />}
-              </div>
-              <div>
-                <p className="text-base font-black tracking-tight leading-none text-white">
-                  VXN{' '}
-                  <span
-                    className={
-                      isVault ? 'vault-gold-text' : isHomepage ? 'studio-mix-text' : ''
-                    }
-                    style={!isVault && !isHomepage ? { color: accentHex } : undefined}
+          <div className="p-4 sm:p-5 space-y-2.5 sm:space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {selectionOptions?.enabled && (
+                  <button
+                    type="button"
+                    onClick={() => selectionOptions.onToggle(itemSelectId)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border transition ${
+                      isSelectedForPlaylist
+                        ? 'bg-amber-400 text-zinc-950 border-amber-400'
+                        : isLightMode
+                        ? 'bg-white text-slate-800 border-slate-300 hover:border-amber-500'
+                        : 'bg-zinc-900 text-amber-200 border-amber-500/35 hover:border-amber-400'
+                    }`}
+                    title={isSelectedForPlaylist ? 'Deselect for CDN playlist' : 'Select for CDN playlist'}
                   >
-                    Watch
-                  </span>
-                </p>
-                <p className="text-[10px] font-bold text-zinc-400 mt-1">
-                  {isVault ? 'Gold Vault' : 'Studio catalog'}
-                </p>
+                    {isSelectedForPlaylist ? (
+                      <CheckSquare className="w-3 h-3" />
+                    ) : (
+                      <Square className="w-3 h-3" />
+                    )}
+                    <span>{isSelectedForPlaylist ? 'Selected' : 'Select'}</span>
+                  </button>
+                )}
+                <span
+                  className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border tracking-wider ${
+                    isPrivateTokenActive
+                      ? 'bg-amber-500/10 text-amber-300 border-amber-500/35'
+                      : isLightMode
+                      ? studioColors?.inactiveLight || 'bg-slate-200 text-slate-800 border-slate-300'
+                      : studioColors?.inactiveDark || 'bg-slate-800 text-slate-200 border-slate-700'
+                  }`}
+                >
+                  {item.studio.toUpperCase()}
+                </span>
               </div>
-            </button>
 
-            <button
-              type="button"
-              onClick={handleAdminDotClick}
-              title={isVault ? 'Lock Vault' : 'Unlock Vault'}
-              aria-label={isVault ? 'Lock Vault' : 'Unlock Vault'}
-              className="p-2 rounded-full hover:bg-white/[0.08] transition"
-            >
-              <span
-                className={`block w-2.5 h-2.5 rounded-full transition-all ${
-                  isVault
-                    ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]'
-                    : 'bg-zinc-500 hover:bg-zinc-200'
-                }`}
-              />
-            </button>
-          </div>
-
-          {/* Global Search Trigger */}
-          <button
-            type="button"
-            onClick={() => setCommandOpen(true)}
-            className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-zinc-900 border border-white/[0.14] hover:border-white/30 text-xs font-bold text-zinc-200 hover:text-white transition"
-          >
-            <span className="flex items-center gap-2">
-              <Search className="w-3.5 h-3.5" /> Global Search...
-            </span>
-            <kbd className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[10px] font-mono text-zinc-200">
-              ⌘K
-            </kbd>
-          </button>
-
-          {/* Nav Links */}
-          <nav className="space-y-1">
-            {navItems.map(({ id, label, icon: Icon, badge }) => {
-              const active = view === id;
-              return (
+              <div className="flex items-center gap-1">
                 <button
-                  key={id}
                   type="button"
                   onClick={() => {
-                    setView(id);
-                    if (id !== 'cast') setSelectedPerf(null);
+                    const performerPrefix =
+                      item.performers.length > 0 ? `${item.performers.join(', ')} - ` : '';
+                    copyTextWithFallback(
+                      `${performerPrefix}${cleanTitle}`,
+                      `copy-${item.uid}`,
+                      'Copied performer & scene title'
+                    );
                   }}
-                  className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between transition ${
-                    active
-                      ? 'text-white border'
-                      : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
+                  className={`transition p-1 rounded-lg ${
+                    isPrivateTokenActive || darkMode
+                      ? 'text-slate-400 hover:text-amber-400'
+                      : 'text-slate-600 hover:text-emerald-700'
                   }`}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: `${accentHex}24`,
-                          borderColor: `${accentHex}66`
-                        }
-                      : undefined
+                  title="Copy performer & title"
+                  aria-label={`Copy performer and title for ${cleanTitle}`}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+                {canAccessBookmarkLists && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => toggleWatchLater(item.link)}
+                      aria-disabled={isWatchLaterLocked}
+                      className={`transition p-1 relative flex items-center gap-0.5 ${
+                        isWatchLaterLocked
+                          ? 'text-sky-500/80 cursor-not-allowed opacity-85'
+                          : isWatchLater
+                          ? 'text-sky-600'
+                          : isPrivateTokenActive || darkMode
+                          ? 'text-slate-400 hover:text-sky-400'
+                          : 'text-slate-600 hover:text-sky-700'
+                      }`}
+                      title={
+                        isWatchLaterLocked
+                          ? 'Locked in Watch Later (public mode)'
+                          : isWatchLater
+                          ? 'Remove from Watch Later'
+                          : 'Save for Watch Later'
+                      }
+                    >
+                      <Clock className={`w-4 h-4 ${isWatchLater ? 'fill-sky-500/20' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleFavorite(item.link)}
+                      aria-disabled={isFavLocked}
+                      className={`transition p-1 relative flex items-center gap-0.5 ${
+                        isFavLocked
+                          ? 'text-rose-500/80 cursor-not-allowed opacity-85'
+                          : isFav
+                          ? 'text-rose-600'
+                          : isPrivateTokenActive || darkMode
+                          ? 'text-slate-400 hover:text-rose-500'
+                          : 'text-slate-600 hover:text-rose-700'
+                      }`}
+                      title={
+                        isFavLocked
+                          ? 'Locked in Watched (public mode)'
+                          : isFav
+                          ? 'Remove heart from Watched'
+                          : 'Heart scene in Watched'
+                      }
+                    >
+                      <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500 text-rose-500' : ''}`} />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1 pt-0.5">
+              <h4
+                style={displayTitleStyle}
+                className={`text-sm sm:text-[15px] font-extrabold transition leading-snug break-words ${titleHoverClass}`}
+              >
+                {cleanTitle}
+              </h4>
+              <p
+                className={`text-[11px] sm:text-xs font-medium ${
+                  isPrivateTokenActive
+                    ? 'text-amber-200/60'
+                    : darkMode
+                    ? 'text-slate-400'
+                    : 'text-slate-700'
+                }`}
+              >
+                <span
+                  className={
+                    isPrivateTokenActive
+                      ? 'text-amber-100/90'
+                      : darkMode
+                      ? 'text-slate-300'
+                      : 'text-slate-900 font-semibold'
                   }
                 >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="w-4 h-4" style={active ? { color: accentHex } : undefined} />
-                    {label}
-                  </span>
-                  {badge > 0 && (
-                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-white/[0.14] text-white tabular-nums">
-                      {badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Studio Shortcuts */}
-          <div className="space-y-2 pt-4 border-t border-white/[0.08]">
-            <div className="flex items-center justify-between px-3">
-              <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-zinc-400">
-                Studios
+                  {item.dateStr}
+                </span>{' '}
+                &bull;{' '}
+                <span>
+                  {item.performers.length > 0
+                    ? item.performers.map((perf, idx) => (
+                        <React.Fragment key={perf + idx}>
+                          {idx > 0 && ', '}
+                          <span
+                            onClick={() => selectPerformer(perf)}
+                            className={`hover:underline cursor-pointer transition font-semibold ${performerLinkClass}`}
+                          >
+                            {perf}
+                          </span>
+                        </React.Fragment>
+                      ))
+                    : 'Solo / Unknown'}
+                </span>
               </p>
-              {studio !== 'all' && (
+            </div>
+
+            <div
+              className={`flex items-center justify-between gap-2 pt-2 border-t ${
+                isPrivateTokenActive
+                  ? 'border-amber-500/20'
+                  : isLightMode
+                  ? 'border-slate-300/80'
+                  : 'border-slate-800/70'
+              }`}
+            >
+              <div
+                className="flex items-center gap-1 flex-wrap"
+                role="group"
+                aria-label={`Rate ${cleanTitle} from 1 to 10`}
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((scoreVal) => {
+                  const isSelected = scoreVal === currentRating;
+                  const isFilled = currentRating > 0 && scoreVal <= currentRating;
+                  return (
+                    <button
+                      key={scoreVal}
+                      type="button"
+                      onClick={() => rateScene(ratingKey, scoreVal)}
+                      className={`w-5 h-5 rounded-md text-[10px] font-extrabold transition flex items-center justify-center ${
+                        isSelected
+                          ? 'bg-amber-400 text-slate-950 shadow-2xs scale-105 ring-1 ring-amber-500'
+                          : isFilled
+                          ? isPrivateTokenActive || darkMode
+                            ? 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/35'
+                            : 'bg-amber-200 text-amber-950 hover:bg-amber-300/80'
+                          : isPrivateTokenActive
+                          ? 'bg-zinc-900 text-amber-200/50 hover:bg-zinc-800 hover:text-amber-300'
+                          : darkMode
+                          ? 'bg-slate-800/90 text-slate-400 hover:bg-slate-700 hover:text-amber-300'
+                          : 'bg-slate-200/85 text-slate-700 hover:bg-amber-100 hover:text-amber-900'
+                      }`}
+                      title={`Rate ${scoreVal} out of 10`}
+                      aria-pressed={isSelected}
+                    >
+                      {scoreVal}
+                    </button>
+                  );
+                })}
+              </div>
+              <span
+                className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                  currentRating > 0
+                    ? isLightMode
+                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                      : 'bg-amber-400/15 text-amber-400 border border-amber-400/30'
+                    : isPrivateTokenActive || darkMode
+                    ? 'text-slate-500'
+                    : 'text-slate-500'
+                }`}
+              >
+                {currentRating > 0 ? `${currentRating}/10` : '—/10'}
+              </span>
+            </div>
+
+            <div className="pt-2 border-t border-violet-500/20 space-y-2">
+              <div className="flex items-center justify-between">
+                <span
+                  className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                    isPrivateTokenActive
+                      ? 'text-amber-300/75'
+                      : darkMode
+                      ? 'text-violet-300/80'
+                      : 'text-violet-900'
+                  }`}
+                >
+                  Notes ({currentReviews.length})
+                </span>
+              </div>
+
+              {currentReviews.length > 0 && (
+                <div className="space-y-1.5">
+                  {currentReviews.map((phrase, idx) => (
+                    <div
+                      key={`${ratingKey}-rev-${idx}`}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium flex items-start justify-between gap-2 border ${
+                        isPrivateTokenActive
+                          ? 'bg-amber-950/30 border-amber-500/30 text-amber-100'
+                          : darkMode
+                          ? 'bg-violet-950/45 border-violet-500/30 text-violet-100'
+                          : 'bg-violet-100/80 border-violet-300 text-violet-950'
+                      }`}
+                    >
+                      <span className="break-words whitespace-pre-wrap leading-relaxed">{phrase}</span>
+                      {!isPublicRemovalLocked && (
+                        <button
+                          type="button"
+                          onClick={() => removeSceneReview(ratingKey, idx)}
+                          className={`shrink-0 transition pt-0.5 ${
+                            isPrivateTokenActive
+                              ? 'text-amber-300/70 hover:text-rose-400'
+                              : darkMode
+                              ? 'text-violet-300/70 hover:text-fuchsia-300'
+                              : 'text-violet-700 hover:text-fuchsia-800'
+                          }`}
+                          title="Remove note"
+                          aria-label={`Remove review note ${idx + 1}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-end gap-1.5">
+                <textarea
+                  rows={Math.min(
+                    5,
+                    Math.max(1, draftText.split('\n').length + Math.floor(draftText.length / 42))
+                  )}
+                  value={draftText}
+                  onChange={(e) =>
+                    setReviewDrafts((prev) => ({
+                      ...prev,
+                      [ratingKey]: e.target.value
+                    }))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      addSceneReview(ratingKey, draftText);
+                    }
+                  }}
+                  placeholder="Write a review or note (Enter to post, Shift+Enter for newline)..."
+                  aria-label={`Add review note for ${cleanTitle}`}
+                  className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium resize-y focus:outline-none focus:ring-2 ${
+                    isPrivateTokenActive
+                      ? 'bg-zinc-900/90 border-amber-500/25 text-amber-50 placeholder-amber-200/35 focus:ring-amber-500/25 focus:border-amber-400'
+                      : darkMode
+                      ? 'bg-violet-950/35 border-violet-500/30 text-violet-50 placeholder-violet-300/45 focus:ring-violet-500/30 focus:border-violet-400'
+                      : 'bg-[#e9edf4] border-violet-300 text-violet-950 placeholder-violet-600/75 focus:ring-violet-500/20 focus:border-violet-500 focus:bg-white'
+                  }`}
+                />
                 <button
                   type="button"
-                  onClick={() => {
-                    setStudio('all');
-                    setQuery('');
-                  }}
-                  className="text-[10px] font-bold text-zinc-300 hover:text-white"
+                  onClick={() => addSceneReview(ratingKey, draftText)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold border transition shrink-0 ${
+                    isPrivateTokenActive
+                      ? 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border-amber-500/40'
+                      : darkMode
+                      ? 'bg-violet-600/30 hover:bg-violet-600/45 text-violet-100 border-violet-400/40'
+                      : 'bg-violet-200/80 hover:bg-violet-300 text-violet-950 border-violet-400'
+                  }`}
                 >
-                  Reset
+                  Add
                 </button>
-              )}
-            </div>
-            <div className="space-y-0.5">
-              {STUDIOS.map((s) => {
-                const isSelectedStudio = view === 'discover' && studio === s.id;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => {
-                      setView('discover');
-                      setStudio(studio === s.id ? 'all' : s.id);
-                      setQuery('');
-                      setLimit(BATCH_SIZE);
-                    }}
-                    className={`w-full px-3 py-1.5 rounded-lg text-xs flex items-center justify-between transition ${
-                      isSelectedStudio
-                        ? 'text-white font-extrabold'
-                        : 'text-zinc-300 font-semibold hover:text-white hover:bg-white/[0.05]'
-                    }`}
-                    style={
-                      isSelectedStudio
-                        ? {
-                            backgroundColor: `${s.accentHex}24`,
-                            boxShadow: `inset 3px 0 0 ${s.accentHex}`
-                          }
-                        : undefined
-                    }
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <span className={`w-2 h-2 rounded-full ${s.dot}`} />
-                      {s.label}
-                    </span>
-                  </button>
-                );
-              })}
+              </div>
             </div>
           </div>
         </div>
 
-        {/* VXN Gallery Shoutout */}
-        <a
-          href={VXN_GALLERY_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="group rounded-2xl border p-3.5 transition hover:border-white/30"
-          style={{
-            borderColor: `${accentHex}55`,
-            background: `linear-gradient(135deg, ${accentHex}18, rgba(17,17,21,0.98))`
-          }}
-        >
-          <div className="flex items-center gap-2.5">
-            <div
-              className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-              style={{
-                backgroundColor: `${accentHex}2b`,
-                color: accentHex
-              }}
-            >
-              <Images className="w-4 h-4" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-extrabold tracking-wide flex items-center gap-1 text-white">
-                VXN GALLERY <ExternalLink className="w-3 h-3 opacity-80" />
-              </p>
-              <p className="text-[10px] font-medium text-zinc-300 truncate">
-                Full-res photo companion
-              </p>
-            </div>
-          </div>
-        </a>
-      </aside>
-
-      {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col relative z-10">
-        {/* Mobile Top Bar */}
-        <header className="lg:hidden sticky top-0 z-30 h-14 px-4 border-b border-white/[0.1] bg-[#0a0a0c]/95 backdrop-blur-xl flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => {
-              setView('discover');
-              setStudio('all');
-            }}
-            className="flex items-center gap-2 font-black text-base tracking-tight"
+        <div className="p-3 sm:p-4 pt-0 grid grid-cols-2 gap-2">
+          <a
+            href={item.link || '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-1.5 text-xs font-semibold ${
+              isPrivateTokenActive
+                ? 'bg-zinc-900 hover:bg-zinc-800 text-amber-100 border-amber-500/25'
+                : darkMode
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                : 'bg-slate-200/90 hover:bg-slate-300 text-slate-900 border-slate-300'
+            }`}
+            title="Watch Scene"
           >
-            {isVault ? (
-              <Crown className="w-4 h-4 text-amber-400" />
-            ) : (
-              <Film className="w-4 h-4" style={{ color: accentHex }} />
+            <Play className="w-3.5 h-3.5 shrink-0" />
+            <span>Watch Scene</span>
+          </a>
+
+          <a
+            href={galleryHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`w-full py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-1.5 text-xs font-semibold ${
+              isPrivateTokenActive
+                ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/45'
+                : darkMode
+                ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
+                : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300'
+            }`}
+            title="Open Gallery"
+          >
+            <Images className="w-3.5 h-3.5 shrink-0" />
+            <span>Open Gallery</span>
+          </a>
+        </div>
+      </div>
+    );
+  };
+
+  const navTabs = [
+    { id: 'home', label: 'Home', icon: <Home className="w-3.5 h-3.5" /> },
+    { id: 'live', label: 'Live TV', icon: <Radio className="w-3.5 h-3.5 text-red-500 animate-pulse" /> },
+    { id: 'lucky', label: 'Lucky', icon: <Dices className="w-3.5 h-3.5 text-amber-500" /> },
+    { id: 'vixen', label: 'Vixen' },
+    { id: 'tushy', label: 'Tushy' },
+    { id: 'tushyraw', label: 'TushyRaw' },
+    { id: 'blacked', label: 'Blacked' },
+    { id: 'blackedraw', label: 'BlackedRaw' },
+    {
+      id: 'performers',
+      label: 'Performers',
+      icon: (
+        <Users
+          className={`w-3.5 h-3.5 ${
+            isPrivateTokenActive
+              ? 'text-amber-400'
+              : isLightMode
+              ? 'text-rose-700'
+              : publicPalette.primaryText
+          }`}
+        />
+      )
+    }
+  ];
+
+  const bottomBarTabs = [
+    { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
+    { id: 'live', label: 'Live', icon: <Radio className="w-4 h-4" /> },
+    { id: 'lucky', label: 'Lucky', icon: <Dices className="w-4 h-4" /> },
+    { id: 'performers', label: 'Cast', icon: <Users className="w-4 h-4" /> },
+    ...(canAccessBookmarkLists
+      ? [{ id: 'watchlist', label: 'Watched', icon: <Heart className="w-4 h-4" /> }]
+      : [])
+  ];
+
+  const hasActiveHomeFilter =
+    debouncedSearch.length > 0 ||
+    advStudio !== 'all' ||
+    advPerformer !== 'all' ||
+    advYear !== 'all' ||
+    advMonth !== 'all' ||
+    smartFilterChip !== 'all';
+
+  const shouldShowHeaderSearch = currentTab !== 'home' || showStickyHomeSearch;
+
+  return (
+    <div
+      className={`min-h-screen flex flex-col justify-between ${pageShellSurface} ${brandSelectionClass} transition-colors duration-300`}
+    >
+      <header
+        className={`sticky top-0 z-50 backdrop-blur-md border-b transition-all duration-300 ${headerShellSurface}`}
+      >
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => switchTab('home')}
+              style={displayTitleStyle}
+              className={`text-base sm:text-xl font-extrabold tracking-tight ${brandPrimaryText} flex items-center gap-1.5 shrink-0`}
+            >
+              {isPrivateTokenActive ? (
+                <Crown className="w-5 h-5 text-amber-400" />
+              ) : (
+                <Clapperboard className="w-5 h-5" />
+              )}
+              <span>{isPrivateTokenActive ? 'VXN VAULT' : 'VXN'}</span>
+            </button>
+
+            {!bottomNavMode && (
+              <nav className="hidden lg:flex items-center gap-0.5 text-xs font-semibold overflow-x-auto no-scrollbar">
+                {navTabs.map((tab) => {
+                  const isActive = currentTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => switchTab(tab.id)}
+                      className={`px-2 py-1.5 rounded-lg transition flex items-center gap-1 whitespace-nowrap ${
+                        isActive
+                          ? `${brandPrimaryBg} shadow-2xs font-extrabold`
+                          : isPrivateTokenActive
+                          ? 'text-amber-100/75 hover:bg-amber-500/15 hover:text-amber-200'
+                          : darkMode
+                          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          : 'text-slate-800 hover:bg-slate-200/80 hover:text-slate-950'
+                      }`}
+                    >
+                      {tab.id !== 'home' && tab.icon}
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
             )}
-            <span className="text-white">
-              VXN{' '}
-              <span
-                className={
-                  isVault ? 'vault-gold-text' : isHomepage ? 'studio-mix-text' : ''
-                }
-                style={!isVault && !isHomepage ? { color: accentHex } : undefined}
-              >
-                Watch
-              </span>
-            </span>
-          </button>
-
-          <div className="flex items-center gap-2">
-            <a
-              href={VXN_GALLERY_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1"
-              style={{
-                color: accentHex,
-                borderColor: `${accentHex}66`,
-                backgroundColor: `${accentHex}1c`
-              }}
-            >
-              <Images className="w-3.5 h-3.5" /> Gallery
-            </a>
-            <button
-              type="button"
-              onClick={() => setCommandOpen(true)}
-              className="p-2 rounded-xl bg-zinc-900 border border-white/[0.14] text-zinc-100"
-              aria-label="Search"
-            >
-              <Search className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleAdminDotClick}
-              aria-label={isVault ? 'Lock Vault' : 'Unlock Vault'}
-              className="p-2.5 rounded-full hover:bg-white/[0.08]"
-            >
-              <span
-                className={`block w-2.5 h-2.5 rounded-full ${
-                  isVault
-                    ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]'
-                    : 'bg-zinc-500'
-                }`}
-              />
-            </button>
           </div>
-        </header>
 
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-7 pb-28 lg:pb-16">
-          {loading ? (
-            <div className="py-36 flex flex-col items-center gap-3 text-zinc-400">
-              <div
-                className="w-7 h-7 rounded-full border-2 border-zinc-800 animate-spin"
-                style={{ borderTopColor: accentHex }}
-              />
-              <span className="text-xs font-bold">Loading catalog...</span>
-            </div>
-          ) : view === 'discover' ? (
-            <div className="space-y-9">
-              {/* Header: Clean homepage (only Shuffle), Search on Studio pages */}
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                <div>
-                  <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-                    {isVault ? (
-                      <span className="vault-gold-text">Vault</span>
-                    ) : activeStudioMeta ? (
-                      <span style={{ color: activeStudioMeta.accentHex }}>
-                        {activeStudioMeta.label}
-                      </span>
-                    ) : (
-                      <span className="studio-mix-text">VXN Watch</span>
-                    )}
-                  </h1>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Search input ONLY in Studio pages */}
-                  {studio !== 'all' && (
-                    <div className="relative flex-1 sm:flex-none sm:w-64">
-                      <SlidersHorizontal className="w-3.5 h-3.5 absolute left-3 top-2.5 text-zinc-400" />
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className={`flex items-center gap-0.5 p-0.5 rounded-xl ${headerGroupSurface}`}>
+              {shouldShowHeaderSearch && (
+                <div ref={topBarSearchContainerRef} className="relative flex items-center">
+                  {!quickSearchExpanded && !(currentTab === 'home' && showStickyHomeSearch) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickSearchExpanded(true);
+                        setTimeout(() => {
+                          topBarSearchInputRef.current?.focus();
+                          if (currentTab !== 'home' && quickSearchQuery.trim().length > 0) {
+                            setQuickSearchOpen(true);
+                          }
+                        }, 20);
+                      }}
+                      className={`p-1.5 rounded-lg transition ${
+                        isPrivateTokenActive
+                          ? 'text-amber-300 hover:bg-amber-500/15'
+                          : darkMode
+                          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          : 'text-slate-800 hover:bg-slate-300/60'
+                      }`}
+                      title="Smart Quick Search (Press /)"
+                      aria-label="Open smart quick catalog search"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <div className="relative flex items-center">
+                      <Search className="w-3.5 h-3.5 absolute left-2 text-slate-500 pointer-events-none" />
                       <input
+                        ref={topBarSearchInputRef}
                         type="text"
-                        value={query}
-                        onChange={(e) => {
-                          setQuery(e.target.value);
-                          setLimit(BATCH_SIZE);
+                        value={currentTab === 'home' ? searchInput : quickSearchQuery}
+                        onFocus={() => {
+                          if (currentTab !== 'home' && quickSearchQuery.trim().length > 0) {
+                            setQuickSearchOpen(true);
+                          }
                         }}
-                        placeholder={`Search ${activeStudioMeta?.label || 'studio'}...`}
-                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-zinc-900 border border-white/[0.16] text-xs font-semibold text-white placeholder-zinc-400 focus:outline-none focus:border-white/40"
+                        onChange={(e) => {
+                          if (currentTab === 'home') {
+                            syncHomeSearchQuery(e.target.value);
+                          } else {
+                            handleQuickTopBarSearch(e.target.value);
+                          }
+                        }}
+                        placeholder={
+                          currentTab === 'home' ? 'Search scenes...' : 'Smart search...'
+                        }
+                        aria-label="Compact catalog search"
+                        className={`w-32 sm:w-52 pl-7 pr-6 py-1 rounded-lg text-xs font-medium focus:outline-none focus:ring-2 ${brandInputFocus} transition-all duration-200 ${
+                          isPrivateTokenActive
+                            ? 'bg-zinc-950 text-amber-50 placeholder-amber-200/40'
+                            : darkMode
+                            ? 'bg-[#131c2e] text-white placeholder-slate-400'
+                            : 'bg-white text-slate-950 placeholder-slate-500'
+                        }`}
                       />
+                      {(currentTab === 'home' ? searchInput.length > 0 : true) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (currentTab === 'home') {
+                              syncHomeSearchQuery('');
+                            } else {
+                              setQuickSearchQuery('');
+                              setQuickSearchOpen(false);
+                              setQuickSearchExpanded(false);
+                            }
+                          }}
+                          className={`absolute right-1.5 text-slate-500 ${brandPrimaryHoverText} transition`}
+                          title="Clear / Close Search"
+                          aria-label="Clear or close compact search"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   )}
 
-                  {/* Shuffle Button kept on homepage & studio pages */}
-                  <button
-                    type="button"
-                    onClick={handleShuffle}
-                    className="px-4 py-2 rounded-xl border-2 text-xs font-extrabold flex items-center gap-1.5 transition active:scale-95 hover:brightness-110"
-                    style={{
-                      backgroundColor: `${accentHex}24`,
-                      borderColor: `${accentHex}88`,
-                      color: '#ffffff'
-                    }}
-                  >
-                    <Shuffle className="w-3.5 h-3.5" style={{ color: accentHex }} /> Shuffle
-                  </button>
+                  {currentTab !== 'home' && quickSearchOpen && quickSearchQuery.trim().length > 0 && (
+                    <div
+                      className={`fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-14 sm:top-full sm:mt-2 sm:w-[28rem] max-h-[70vh] overflow-y-auto rounded-2xl border shadow-2xl z-50 ${
+                        isPrivateTokenActive
+                          ? 'bg-[#111016] border-amber-500/40 text-amber-50'
+                          : darkMode
+                          ? 'bg-[#131c2e] border-slate-700/90 text-slate-100'
+                          : 'bg-[#f4f6fa] border-slate-300 text-slate-950'
+                      }`}
+                    >
+                      {quickSearchResults.length === 0 ? (
+                        <div className="px-4 py-5 text-center text-xs text-slate-500 font-medium">
+                          No matching scenes found.
+                        </div>
+                      ) : (
+                        <div
+                          className={`divide-y ${
+                            isLightMode ? 'divide-slate-300/80' : 'divide-slate-800'
+                          }`}
+                        >
+                          {quickSearchResults.map((item) =>
+                            renderCompactSceneRow(item, { closeQuickSearch: true })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-
-              {/* Mobile Studio Pills */}
-              <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStudio('all');
-                    setQuery('');
-                  }}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 ${
-                    studio === 'all'
-                      ? 'bg-white text-zinc-950 border-white'
-                      : 'bg-zinc-900 border-white/[0.14] text-zinc-200'
-                  }`}
-                >
-                  All
-                </button>
-                {STUDIOS.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => {
-                      setStudio(studio === s.id ? 'all' : s.id);
-                      setQuery('');
-                    }}
-                    className={`px-3 py-1.5 rounded-full text-xs font-bold border shrink-0 ${
-                      studio === s.id ? s.pill : 'bg-zinc-900 border-white/[0.14] text-zinc-200'
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* On This Day */}
-              {studio === 'all' && onThisDay.length > 0 && (
-                <section className="space-y-4">
-                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-zinc-200">
-                    <Calendar className="w-3.5 h-3.5" style={{ color: accentHex }} />
-                    On This Day
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    {onThisDay.map((item) => (
-                      <SceneCard key={`otd-${item.uid}`} item={item} />
-                    ))}
-                  </div>
-                </section>
               )}
 
-              {/* Catalog Grid */}
-              <section className="space-y-4">
-                <div className="flex items-center justify-between text-xs font-extrabold uppercase tracking-wider text-zinc-200">
-                  <span className="flex items-center gap-2">
-                    <Sparkles className="w-3.5 h-3.5" style={{ color: accentHex }} />
-                    {sort === 'shuffle'
-                      ? `Shuffled Catalog (${filteredDiscover.length})`
-                      : studio !== 'all'
-                      ? `${activeStudioMeta?.label || studio} (${filteredDiscover.length})`
-                      : 'Latest Releases'}
-                  </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setBottomNavMode((prev) => !prev);
+                  showToast(
+                    !bottomNavMode ? 'Bottom Bar Navigation enabled' : 'Top Bar Navigation enabled'
+                  );
+                }}
+                className={`p-1.5 rounded-lg transition ${
+                  bottomNavMode
+                    ? `${brandPrimaryBg}`
+                    : isPrivateTokenActive
+                    ? 'text-amber-300 hover:bg-amber-500/15'
+                    : darkMode
+                    ? 'text-slate-300 hover:bg-slate-800'
+                    : 'text-slate-800 hover:bg-slate-300/60'
+                }`}
+                title={
+                  bottomNavMode
+                    ? 'Switch to Top Bar Navigation'
+                    : 'Switch to Bottom Bar Navigation'
+                }
+                aria-label="Toggle bottom bar navigation"
+              >
+                {bottomNavMode ? (
+                  <PanelBottom className="w-3.5 h-3.5" />
+                ) : (
+                  <PanelTop className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+
+            <div className={`flex items-center gap-0.5 p-0.5 rounded-xl ${headerGroupSurface}`}>
+              <a
+                href="https://vxngallery.vercel.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2 py-1 rounded-lg text-[11px] font-extrabold text-white bg-gradient-to-r from-rose-500 via-amber-500 to-indigo-500 hover:opacity-90 transition flex items-center gap-1"
+                title="Open VXN Gallery"
+              >
+                <Images className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Gallery</span>
+              </a>
+
+              {canAccessBookmarkLists && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('watchlater')}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 ${
+                      currentTab === 'watchlater'
+                        ? 'bg-sky-600 text-white'
+                        : isPrivateTokenActive
+                        ? 'text-amber-100 hover:bg-amber-500/15'
+                        : darkMode
+                        ? 'text-slate-200 hover:bg-slate-800'
+                        : 'text-sky-900 hover:bg-sky-200/70'
+                    }`}
+                    title="Watch Later"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>{watchLater.length}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => switchTab('watchlist')}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 ${
+                      currentTab === 'watchlist'
+                        ? `${brandPrimaryBg}`
+                        : isPrivateTokenActive
+                        ? 'text-amber-300 hover:bg-amber-500/20'
+                        : darkMode
+                        ? 'text-slate-200 hover:bg-slate-800'
+                        : 'text-rose-700 hover:bg-rose-100'
+                    }`}
+                    title="Watched Scenes"
+                  >
+                    <Heart className="w-3.5 h-3.5" />
+                    <span>{watchedLinksUnion.length}</span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className={`flex items-center gap-0.5 p-0.5 rounded-xl ${headerGroupSurface}`}>
+              {!isPrivateTokenActive && (
+                <button
+                  type="button"
+                  onClick={() => setDarkMode((prev) => !prev)}
+                  className={`p-1.5 rounded-lg transition ${
+                    darkMode
+                      ? 'text-amber-400 hover:bg-slate-800'
+                      : 'text-slate-800 hover:bg-slate-300/60'
+                  }`}
+                  title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                  aria-label="Toggle Dark or Light Mode"
+                >
+                  {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                className={`${bottomNavMode ? '' : 'lg:hidden'} p-1.5 rounded-lg transition ${
+                  isPrivateTokenActive
+                    ? 'text-amber-200 hover:bg-amber-500/15'
+                    : darkMode
+                    ? 'text-slate-200 hover:bg-slate-800'
+                    : 'text-slate-900 hover:bg-slate-300/60'
+                }`}
+                aria-label="Toggle Menu"
+              >
+                {mobileMenuOpen ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {mobileMenuOpen && (
+          <div
+            className={`${bottomNavMode ? '' : 'lg:hidden'} px-3 pb-3 pt-2 border-t grid grid-cols-2 sm:grid-cols-3 gap-1.5 ${
+              isLightMode ? 'border-slate-300/90 bg-[#eef1f6]' : 'border-slate-800 bg-[#07070b]'
+            }`}
+          >
+            {navTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => switchTab(tab.id)}
+                className={`py-2.5 px-3 rounded-xl text-left text-xs font-bold flex items-center gap-2 transition ${
+                  currentTab === tab.id
+                    ? `${brandPrimaryBg} font-extrabold`
+                    : isPrivateTokenActive
+                    ? 'text-amber-100 hover:bg-amber-500/15'
+                    : darkMode
+                    ? 'text-slate-200 hover:bg-slate-800/70'
+                    : 'text-slate-900 hover:bg-slate-200/80'
+                }`}
+              >
+                {tab.icon}
+                <span className="truncate">{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </header>
+
+      <main className={`flex-grow ${bottomNavMode ? 'pb-24' : 'pb-20'}`}>
+        <section className={`relative border-b pt-9 pb-9 px-4 sm:px-6 overflow-hidden ${heroShellSurface}`}>
+          <div className="max-w-4xl mx-auto text-center space-y-5">
+            <div className="space-y-2">
+              <div
+                className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold tracking-wide uppercase border ${brandBadgeClass}`}
+              >
+                {isPrivateTokenActive && <Crown className="w-3.5 h-3.5 text-amber-400" />}
+                <span>
+                  {isPrivateTokenActive ? `Private Vault • ${activeTheme.heroText}` : activeTheme.heroText}
+                </span>
+              </div>
+              <h2
+                style={displayTitleStyle}
+                className={`text-3xl sm:text-5xl font-extrabold tracking-tight ${
+                  isPrivateTokenActive
+                    ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-yellow-200'
+                    : darkMode
+                    ? 'text-white'
+                    : 'text-slate-950'
+                }`}
+              >
+                {isPrivateTokenActive ? 'Private Archive & Vault' : 'Find Your Next Scene'}
+              </h2>
+            </div>
+
+            {currentTab === 'home' && (
+              <div ref={homeHeroSearchAnchorRef} className="space-y-4">
+                <div className="relative max-w-2xl mx-auto">
+                  <div className="relative flex items-center">
+                    <Search className="w-4 h-4 sm:w-5 sm:h-5 absolute left-4 text-slate-500 pointer-events-none" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchInput}
+                      onChange={(e) => syncHomeSearchQuery(e.target.value)}
+                      placeholder="Search performer, studio, title, or studio:vixen rating:>=8... (Press /)"
+                      className={`w-full pl-11 pr-24 py-3.5 rounded-2xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${brandInputFocus} transition shadow-2xs border ${
+                        isPrivateTokenActive
+                          ? 'bg-zinc-900/90 border-amber-500/30 text-amber-50 placeholder-amber-200/40'
+                          : darkMode
+                          ? 'bg-[#131c2e] border-slate-700/80 text-white placeholder-slate-400'
+                          : 'bg-[#f4f6fa] border-slate-300 text-slate-950 placeholder-slate-500 focus:bg-white'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAdvancedOpen((prev) => !prev)}
+                      className={`absolute right-3 p-2 rounded-xl transition flex items-center gap-1 text-xs font-bold ${
+                        advancedOpen
+                          ? `${brandPrimaryBg}`
+                          : isPrivateTokenActive
+                          ? 'bg-zinc-900 text-amber-200 border border-amber-500/30 hover:bg-zinc-800'
+                          : isLightMode
+                          ? 'bg-[#e6eaf0] text-slate-900 border border-slate-300 hover:bg-slate-300/80'
+                          : darkMode
+                          ? 'bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                      }`}
+                      title="Toggle Granular Filters"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Filters</span>
+                    </button>
+                    {searchInput.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => syncHomeSearchQuery('')}
+                        className={`absolute right-20 sm:right-24 text-slate-500 ${brandPrimaryHoverText} transition`}
+                        title="Clear Search"
+                      >
+                        <XCircle className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {filteredDiscover.length === 0 ? (
-                  <div className="py-24 rounded-2xl border border-dashed border-white/20 text-center text-sm font-bold text-zinc-400">
-                    No titles match your search.
+                <div className="flex items-center justify-center gap-1.5 flex-wrap pt-1">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'has_review', label: 'Has Note' },
+                    { id: 'rated_8_plus', label: 'Rated 8+' },
+                    { id: 'in_watchlist', label: 'Watched' },
+                    { id: 'in_watchlater', label: 'Watch Later' },
+                    { id: 'followed_perf', label: `Favourites (${followedPerformers.length})` }
+                  ].map((chip) => {
+                    const active = smartFilterChip === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => {
+                          setSmartFilterChip(chip.id);
+                          setHomeVisibleCount(PAGE_BATCH_SIZE);
+                        }}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold border transition ${
+                          active
+                            ? `${brandPrimaryBg} border-transparent shadow-2xs`
+                            : isPrivateTokenActive
+                            ? 'bg-zinc-900 text-amber-100/80 border-amber-500/25 hover:border-amber-400/60'
+                            : isLightMode
+                            ? 'bg-[#f4f6fa] text-slate-800 border-slate-300 hover:bg-slate-200 hover:text-slate-950'
+                            : darkMode
+                            ? 'bg-[#131c2e] text-slate-300 border-slate-800 hover:border-slate-600'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {advancedOpen && (
+                  <div
+                    className={`max-w-3xl mx-auto border rounded-2xl p-4 sm:p-5 text-left space-y-4 shadow-lg ${panelSurface}`}
+                  >
+                    <div className={`flex items-center justify-between border-b pb-3 ${lightDividerBorder}`}>
+                      <span
+                        className={`text-xs font-bold uppercase tracking-wider flex items-center gap-2 ${
+                          isPrivateTokenActive
+                            ? 'text-amber-200'
+                            : darkMode
+                            ? 'text-slate-300'
+                            : 'text-slate-900'
+                        }`}
+                      >
+                        <SlidersHorizontal className={`w-3.5 h-3.5 ${brandPrimaryText}`} /> Granular
+                        Search &amp; Filters
+                      </span>
+                      <button
+                        type="button"
+                        onClick={resetAdvancedFilters}
+                        className={`text-xs ${brandPrimaryText} hover:underline font-semibold`}
+                      >
+                        Reset All
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                      <div>
+                        <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${isLightMode ? 'text-slate-700' : 'text-slate-400'}`}>
+                          Studio
+                        </label>
+                        <select
+                          value={advStudio}
+                          onChange={(e) => {
+                            setAdvStudio(e.target.value);
+                            setHomeVisibleCount(PAGE_BATCH_SIZE);
+                          }}
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none ${brandBorderFocus} ${
+                            isPrivateTokenActive || darkMode
+                              ? 'bg-slate-900 border-slate-700 text-slate-200'
+                              : lightInputSurface
+                          }`}
+                        >
+                          <option value="all">All Studios</option>
+                          <option value="vixen">Vixen</option>
+                          <option value="tushy">Tushy</option>
+                          <option value="tushyraw">TushyRaw</option>
+                          <option value="blacked">Blacked</option>
+                          <option value="blackedraw">BlackedRaw</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${isLightMode ? 'text-slate-700' : 'text-slate-400'}`}>
+                          Performer
+                        </label>
+                        <select
+                          value={advPerformer}
+                          onChange={(e) => {
+                            setAdvPerformer(e.target.value);
+                            setHomeVisibleCount(PAGE_BATCH_SIZE);
+                          }}
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none ${brandBorderFocus} ${
+                            isPrivateTokenActive || darkMode
+                              ? 'bg-slate-900 border-slate-700 text-slate-200'
+                              : lightInputSurface
+                          }`}
+                        >
+                          <option value="all">All Performers</option>
+                          {sortedPerformersList.map((p) => (
+                            <option key={p} value={p}>
+                              {p} ({performersMap[p].length})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${isLightMode ? 'text-slate-700' : 'text-slate-400'}`}>
+                          Release Year
+                        </label>
+                        <select
+                          value={advYear}
+                          onChange={(e) => {
+                            setAdvYear(e.target.value);
+                            setAdvMonth('all');
+                            setHomeVisibleCount(PAGE_BATCH_SIZE);
+                          }}
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none ${brandBorderFocus} ${
+                            isPrivateTokenActive || darkMode
+                              ? 'bg-slate-900 border-slate-700 text-slate-200'
+                              : lightInputSurface
+                          }`}
+                        >
+                          <option value="all">All Years</option>
+                          <option value="2026">2026</option>
+                          <option value="2025">2025</option>
+                          <option value="2024">2024</option>
+                          <option value="2023">2023</option>
+                          <option value="2022">2022</option>
+                          <option value="older">2021 &amp; Older</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 pt-3 border-t ${lightDividerBorder}`}>
+                      <div>
+                        <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${isLightMode ? 'text-slate-700' : 'text-slate-400'}`}>
+                          Sort By
+                        </label>
+                        <select
+                          value={advSort}
+                          onChange={(e) => setAdvSort(e.target.value)}
+                          className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none ${brandBorderFocus} ${
+                            isPrivateTokenActive || darkMode
+                              ? 'bg-slate-900 border-slate-700 text-slate-200'
+                              : lightInputSurface
+                          }`}
+                        >
+                          <option value="date_desc">Date: Newest First</option>
+                          <option value="date_asc">Date: Oldest First</option>
+                          <option value="title_asc">Title: A to Z</option>
+                        </select>
+                      </div>
+                      <div className="flex items-end justify-end">
+                        <div className={`text-xs font-medium py-1.5 flex items-center gap-1.5 ${isLightMode ? 'text-slate-700' : 'text-slate-400'}`}>
+                          <Info className={`w-3.5 h-3.5 ${brandPrimaryText} shrink-0`} />
+                          <span>{itemsData.length} scenes</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-10">
+          {isLoadingData && currentTab !== 'live' ? (
+            <div className="flex flex-col items-center justify-center py-20 text-slate-500 gap-3">
+              <div className="w-9 h-9 border-4 border-slate-300 border-t-rose-600 rounded-full animate-spin" />
+              <p className="text-xs font-bold">Loading catalog...</p>
+            </div>
+          ) : currentTab === 'home' ? (
+            !hasActiveHomeFilter ? (
+              <>
+                {onThisDayScenes.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3
+                        style={displayTitleStyle}
+                        className={`text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2 ${headingTextClass}`}
+                      >
+                        <span
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                            isPrivateTokenActive || darkMode
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : 'bg-amber-100 text-amber-900 border border-amber-300'
+                          }`}
+                        >
+                          <Calendar className="w-4 h-4" />
+                        </span>
+                        <span>On This Day</span>
+                      </h3>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+                      {onThisDayScenes.map((scene) => renderSceneCard(scene, false, true))}
+                    </div>
+                  </div>
+                )}
+
+                {watchlistItems.length > 0 && canAccessBookmarkLists && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3
+                        style={displayTitleStyle}
+                        className={`text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2 ${headingTextClass}`}
+                      >
+                        <Heart className="w-5 h-5 text-rose-500 fill-rose-500" />
+                        <span>Recent Watched</span>
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => switchTab('watchlist')}
+                        className={`text-xs font-bold hover:underline ${brandAccentText}`}
+                      >
+                        View All ({watchlistItems.length})
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+                      {watchlistItems.slice(0, 8).map((scene) => renderSceneCard(scene, false, true))}
+                    </div>
+                  </div>
+                )}
+
+                {isPublicTokenMode ? (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${panelSurface}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          style={displayTitleStyle}
+                          className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${brandAccentText}`}
+                        >
+                          <Sparkles className={`w-4 h-4 ${brandPrimaryText}`} />
+                          <span>Suggest a Scene</span>
+                        </h3>
+                        <span className={`text-[11px] font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                          Sent privately to the owner
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <select
+                          value={sceneRequestStudioDraft}
+                          onChange={(e) => setSceneRequestStudioDraft(e.target.value)}
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
+                            isLightMode ? lightInputSurface : 'bg-zinc-950/90 border-white/15 text-white'
+                          } ${brandInputFocus}`}
+                        >
+                          <option value="vixen">Vixen</option>
+                          <option value="tushy">Tushy</option>
+                          <option value="tushyraw">TushyRaw</option>
+                          <option value="blacked">Blacked</option>
+                          <option value="blackedraw">BlackedRaw</option>
+                          <option value="any">Any Studio</option>
+                        </select>
+
+                        <input
+                          type="text"
+                          value={sceneRequestDraft}
+                          onChange={(e) => setSceneRequestDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft);
+                            }
+                          }}
+                          placeholder="Describe the scene, performer, or title..."
+                          className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${
+                            isLightMode
+                              ? lightInputSurface
+                              : 'bg-zinc-950/80 border-white/15 text-white placeholder-slate-400'
+                          } ${brandInputFocus}`}
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => submitSceneRequest(sceneRequestDraft, sceneRequestStudioDraft)}
+                          disabled={!sceneRequestDraft.trim()}
+                          className={`px-5 py-2.5 rounded-xl text-xs font-extrabold transition shrink-0 ${
+                            sceneRequestDraft.trim()
+                              ? `${brandPrimaryBg} ${brandPrimaryHoverBg}`
+                              : isLightMode
+                              ? 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed'
+                              : 'bg-zinc-900 text-slate-500 border border-white/10 cursor-not-allowed'
+                          }`}
+                        >
+                          Send
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className={`border rounded-2xl p-4 sm:p-5 space-y-3 ${panelSurface}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          style={displayTitleStyle}
+                          className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${brandAccentText}`}
+                        >
+                          <ExternalLink className={`w-4 h-4 ${brandPrimaryText}`} />
+                          <span>Report Broken / Incorrect Gallery Link</span>
+                        </h3>
+                        <span className={`text-[11px] font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                          Flag a fix
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <select
+                          value={brokenLinkTypeDraft}
+                          onChange={(e) => setBrokenLinkTypeDraft(e.target.value)}
+                          className={`px-2.5 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
+                            isLightMode ? lightInputSurface : 'bg-zinc-950/90 border-white/15 text-white'
+                          } ${brandInputFocus}`}
+                        >
+                          <option value="broken_watch">Broken Link</option>
+                          <option value="wrong_gallery">Wrong Gallery</option>
+                        </select>
+
+                        <select
+                          value={brokenLinkStudioDraft}
+                          onChange={(e) => setBrokenLinkStudioDraft(e.target.value)}
+                          className={`px-2.5 py-2.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 ${
+                            isLightMode ? lightInputSurface : 'bg-zinc-950/90 border-white/15 text-white'
+                          } ${brandInputFocus}`}
+                        >
+                          <option value="vixen">Vixen</option>
+                          <option value="tushy">Tushy</option>
+                          <option value="tushyraw">TushyRaw</option>
+                          <option value="blacked">Blacked</option>
+                          <option value="blackedraw">BlackedRaw</option>
+                          <option value="any">Any</option>
+                        </select>
+
+                        <input
+                          type="text"
+                          value={brokenLinkDraft}
+                          onChange={(e) => setBrokenLinkDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              submitBrokenLinkReport(
+                                brokenLinkDraft,
+                                brokenLinkTypeDraft,
+                                brokenLinkStudioDraft
+                              );
+                            }
+                          }}
+                          placeholder="Scene title or URL with issue..."
+                          className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 ${
+                            isLightMode
+                              ? lightInputSurface
+                              : 'bg-zinc-950/80 border-white/15 text-white placeholder-slate-400'
+                          } ${brandInputFocus}`}
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            submitBrokenLinkReport(
+                              brokenLinkDraft,
+                              brokenLinkTypeDraft,
+                              brokenLinkStudioDraft
+                            )
+                          }
+                          disabled={!brokenLinkDraft.trim()}
+                          className={`px-4 py-2.5 rounded-xl text-xs font-extrabold transition shrink-0 ${
+                            brokenLinkDraft.trim()
+                              ? `${brandPrimaryBg} ${brandPrimaryHoverBg}`
+                              : isLightMode
+                              ? 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed'
+                              : 'bg-zinc-900 text-slate-500 border border-white/10 cursor-not-allowed'
+                          }`}
+                        >
+                          Report
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${panelSurface}`}>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <h3
+                          style={displayTitleStyle}
+                          className="text-base sm:text-lg font-extrabold flex items-center gap-2 text-amber-100"
+                        >
+                          <Sparkles className="w-4 h-4 text-amber-400" />
+                          <span>Scene Suggestions &amp; Link Reports</span>
+                          <span className="text-xs font-semibold text-amber-200/60">
+                            ({sceneRequests.length})
+                          </span>
+                        </h3>
+                        {vaultReportCount > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-500/20 text-rose-300 border border-rose-500/40 animate-pulse">
+                            <ExternalLink className="w-3 h-3" />
+                            {vaultReportCount} Link Report{vaultReportCount === 1 ? '' : 's'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <select
+                          value={sceneRequestKindFilter}
+                          onChange={(e) => setSceneRequestKindFilter(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold bg-zinc-900 border-amber-500/30 text-amber-100"
+                        >
+                          <option value="all">All ({sceneRequests.length})</option>
+                          <option value="reports">Link Reports ({vaultReportCount})</option>
+                          <option value="suggestions">
+                            Suggestions ({sceneRequests.length - vaultReportCount})
+                          </option>
+                        </select>
+                        <select
+                          value={sceneRequestListFilter}
+                          onChange={(e) => setSceneRequestListFilter(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold bg-zinc-900 border-amber-500/30 text-amber-100"
+                        >
+                          <option value="all">All Lists</option>
+                          <option value="vixen">Vixen</option>
+                          <option value="tushy">Tushy</option>
+                          <option value="tushyraw">TushyRaw</option>
+                          <option value="blacked">Blacked</option>
+                          <option value="blackedraw">BlackedRaw</option>
+                          <option value="any">Any Studio</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {sceneRequests.length === 0 ? (
+                      <p className="text-xs text-amber-200/55">
+                        No scene suggestions or link reports yet. Submissions from public mode will appear here as studio lists.
+                      </p>
+                    ) : Object.keys(groupedSceneRequests).length === 0 ? (
+                      <p className="text-xs text-amber-200/55">No items match the current filter.</p>
+                    ) : (
+                      <div className="space-y-4">
+                        {Object.entries(groupedSceneRequests).map(([studioKey, reqList]) => (
+                          <div
+                            key={studioKey}
+                            className="rounded-xl border border-amber-500/25 bg-zinc-950/60 p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between border-b border-amber-500/20 pb-2">
+                              <span className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                                {studioKey === 'any' ? 'General Inbox' : `${studioKey} List`}
+                              </span>
+                              <span className="text-[11px] font-bold text-amber-200/70">
+                                {reqList.length} item{reqList.length === 1 ? '' : 's'}
+                              </span>
+                            </div>
+                            <ol className="space-y-2 list-decimal list-inside">
+                              {reqList.map((req) => {
+                                const reqStatus = req.status || 'new';
+                                const isBrokenReport =
+                                  req.kind === 'broken_link' ||
+                                  /^\[(Broken Link|Incorrect Gallery Link)\]/i.test(req.text || '');
+                                return (
+                                  <li
+                                    key={req.id}
+                                    className={`p-2.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                                      isBrokenReport
+                                        ? 'bg-rose-950/35 border-rose-500/40 text-rose-50'
+                                        : 'bg-zinc-900/90 border-amber-500/20 text-amber-50'
+                                    }`}
+                                  >
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span
+                                          className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
+                                            isBrokenReport
+                                              ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                              : 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30'
+                                          }`}
+                                        >
+                                          {isBrokenReport ? 'Link Report' : 'Suggestion'}
+                                        </span>
+                                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                          {reqStatus}
+                                        </span>
+                                      </div>
+                                      <p className="text-xs sm:text-sm font-semibold break-words">
+                                        {req.text}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                                      {['added', 'queued', 'unavailable'].map((st) => (
+                                        <button
+                                          key={st}
+                                          type="button"
+                                          onClick={() => updateSceneRequestStatus(req.id, st)}
+                                          className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase border transition ${
+                                            reqStatus === st
+                                              ? 'bg-amber-400 text-zinc-950 border-amber-400'
+                                              : 'bg-zinc-950 border-amber-500/30 text-amber-100 hover:bg-zinc-800'
+                                          }`}
+                                        >
+                                          {st}
+                                        </button>
+                                      ))}
+                                      <button
+                                        type="button"
+                                        onClick={() => dismissSceneRequest(req.id)}
+                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition"
+                                        title="Remove request"
+                                      >
+                                        <X className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ol>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="space-y-6">
+                <div
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between border-b pb-4 gap-2 ${
+                    isPrivateTokenActive ? 'border-amber-500/25' : lightDividerBorder
+                  }`}
+                >
+                  <h3
+                    style={displayTitleStyle}
+                    className={`text-lg sm:text-xl font-extrabold ${headingTextClass}`}
+                  >
+                    Matching Scenes{' '}
+                    <span className={`text-xs sm:text-sm font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                      ({homeFilteredItems.length})
+                    </span>
+                  </h3>
+                </div>
+                {homeFilteredItems.length === 0 ? (
+                  <div
+                    className={`text-center py-20 border rounded-2xl px-4 ${panelSurface} ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}
+                  >
+                    <Film className="w-10 h-10 mx-auto mb-3 opacity-70" />
+                    <p className="text-sm font-semibold">No titles match your filter criteria.</p>
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                      {filteredDiscover.slice(0, limit).map((item) => (
-                        <SceneCard key={item.uid} item={item} />
-                      ))}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                      {homeFilteredItems
+                        .slice(0, homeVisibleCount)
+                        .map((scene) => renderSceneCard(scene, false, true))}
                     </div>
-                    {limit < filteredDiscover.length && (
+                    {homeVisibleCount < homeFilteredItems.length && (
                       <div className="flex justify-center pt-4">
                         <button
                           type="button"
-                          onClick={() => setLimit((c) => c + BATCH_SIZE)}
-                          className="px-6 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-white/25 text-xs font-extrabold text-white transition"
+                          onClick={() => setHomeVisibleCount((c) => c + PAGE_BATCH_SIZE)}
+                          className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${secondaryButtonClass}`}
                         >
-                          Load More ({filteredDiscover.length - limit} remaining)
+                          <ChevronDown className={`w-4 h-4 ${brandPrimaryText}`} />
+                          <span>
+                            Show More ({homeFilteredItems.length - homeVisibleCount} remaining)
+                          </span>
                         </button>
                       </div>
                     )}
                   </>
                 )}
-              </section>
-
-              {/* Random Picks */}
-              {studio === 'all' && luckyRow.length > 0 && (
-                <section className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
-                      <Shuffle className="w-3.5 h-3.5 text-emerald-400" />
-                      Random Picks
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleShuffle}
-                      className="text-xs font-bold text-zinc-300 hover:text-white transition"
-                    >
-                      Shuffle again
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    {luckyRow.map((item) => (
-                      <SceneCard key={`lucky-${item.uid}`} item={item} />
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* VXN Gallery Shoutout Banner */}
-              <section
-                className="rounded-2xl border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                style={{
-                  borderColor: `${accentHex}55`,
-                  background: `linear-gradient(120deg, ${accentHex}18, #111115 65%)`
-                }}
-              >
-                <div className="flex items-center gap-3.5">
-                  <div
-                    className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
-                    style={{
-                      backgroundColor: `${accentHex}2b`,
-                      color: accentHex
-                    }}
-                  >
-                    <Images className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-black tracking-wide uppercase text-white">
-                      VXN Gallery
-                    </p>
-                    <p className="text-xs font-medium text-zinc-300">
-                      Browse high-resolution sets and gallery dumps on the companion site.
-                    </p>
-                  </div>
-                </div>
-                <a
-                  href={VXN_GALLERY_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2.5 rounded-xl bg-white text-zinc-950 text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-zinc-200 transition shrink-0"
-                >
-                  Open VXN Gallery <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              </section>
-
-              {/* Public Suggestion Strip */}
-              {!isVault && (
-                <section className="rounded-2xl border border-white/[0.1] bg-[#121216] p-5 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                  <div className="sm:w-44 shrink-0">
-                    <p className="text-sm font-extrabold text-white">Suggest a Scene</p>
-                    <p className="text-xs font-medium text-zinc-400">Sent privately to Vault.</p>
-                  </div>
-                  <div className="flex-1 flex flex-col sm:flex-row gap-2">
-                    <select
-                      value={reqStudio}
-                      onChange={(e) => setReqStudio(e.target.value)}
-                      className="px-3 py-2 rounded-xl bg-zinc-950 border border-white/15 text-xs font-bold text-zinc-100"
-                    >
-                      {STUDIOS.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={reqText}
-                      onChange={(e) => setReqText(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && submitSuggestion()}
-                      placeholder="Title, performer, or broken link..."
-                      className="flex-1 px-3.5 py-2 rounded-xl bg-zinc-950 border border-white/15 text-xs font-semibold text-white placeholder-zinc-400 focus:outline-none focus:border-white/35"
-                    />
-                    <button
-                      type="button"
-                      onClick={submitSuggestion}
-                      disabled={!reqText.trim()}
-                      className="px-4 py-2 rounded-xl bg-white text-zinc-950 disabled:bg-zinc-800 disabled:text-zinc-500 text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
-                    >
-                      <Send className="w-3.5 h-3.5" /> Send
-                    </button>
-                  </div>
-                </section>
-              )}
-            </div>
-          ) : view === 'cast' ? (
-            selectedPerf ? (
-              <div className="space-y-6">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedPerf(null);
-                    setPerfStudio('all');
-                    setPerfCostar('all');
-                  }}
-                  className="text-xs font-bold text-zinc-300 hover:text-white flex items-center gap-1.5"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Back to Cast Directory
-                </button>
-
-                <div className="rounded-2xl border border-white/[0.12] bg-[#121216] p-6 space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-3 flex-wrap">
-                        <h1 className="scene-title text-3xl font-bold text-white">
-                          {selectedPerf}
-                        </h1>
-                        <button
-                          type="button"
-                          onClick={() => toggleFollow(selectedPerf)}
-                          className={`px-3 py-1.5 rounded-full border text-xs font-extrabold flex items-center gap-1.5 transition ${
-                            store.followedPerformers.includes(selectedPerf)
-                              ? 'bg-rose-500/20 border-rose-500/50 text-rose-200'
-                              : 'border-white/20 text-zinc-200 hover:text-white'
-                          }`}
-                        >
-                          <Heart
-                            className={`w-3.5 h-3.5 ${
-                              store.followedPerformers.includes(selectedPerf) ? 'fill-rose-400' : ''
-                            }`}
-                          />
-                          {store.followedPerformers.includes(selectedPerf)
-                            ? 'Favourite'
-                            : 'Add Favourite'}
-                        </button>
-                      </div>
-                      <p className="text-xs font-semibold text-zinc-400 mt-1">
-                        {activePerfScenes.length} of {(castMap[selectedPerf] || []).length} scenes
-                        indexed
-                      </p>
-                    </div>
-
-                    {(perfStudio !== 'all' || perfCostar !== 'all') && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPerfStudio('all');
-                          setPerfCostar('all');
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-bold text-zinc-200 transition w-fit"
-                      >
-                        Reset Filters
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Filters: Studios & Co-stars */}
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-4 border-t border-white/[0.08]">
-                    {/* Studio Filter Pills */}
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPerfStudio('all');
-                          setPerfCostar('all');
-                        }}
-                        className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
-                          perfStudio === 'all'
-                            ? 'bg-white text-zinc-950 border-white'
-                            : 'bg-zinc-900 border-white/[0.14] text-zinc-300 hover:text-white'
-                        }`}
-                      >
-                        All Studios ({(castMap[selectedPerf] || []).length})
-                      </button>
-                      {perfStudios.map(({ id, count }) => {
-                        const st = STUDIOS.find((s) => s.id === id);
-                        const active = perfStudio === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => {
-                              setPerfStudio(active ? 'all' : id);
-                              setPerfCostar('all');
-                            }}
-                            className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
-                              active
-                                ? st?.pill || 'bg-white/20 border-white/40 text-white'
-                                : 'bg-zinc-900 border-white/[0.14] text-zinc-300 hover:text-white'
-                            }`}
-                          >
-                            {st?.label || id} ({count})
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Co-star Filter Dropdown */}
-                    {perfCostars.length > 0 && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-400">
-                          Co-star
-                        </span>
-                        <select
-                          value={perfCostar}
-                          onChange={(e) => setPerfCostar(e.target.value)}
-                          className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-white/15 text-xs font-bold text-white focus:outline-none focus:border-white/35 max-w-[200px]"
-                        >
-                          <option value="all">All Co-stars ({perfCostars.length})</option>
-                          {perfCostars.map(({ name, count }) => (
-                            <option key={name} value={name}>
-                              {name} ({count})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {activePerfScenes.length === 0 ? (
-                  <div className="py-20 rounded-2xl border border-dashed border-white/15 text-center text-sm font-bold text-zinc-400">
-                    No scenes match the selected studio and co-star filters.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    {activePerfScenes.map((s) => (
-                      <SceneCard key={s.uid} item={s} />
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
-                    <h1 className="text-2xl font-black text-white">Cast Directory</h1>
-                    <p className="text-xs font-semibold text-zinc-400 mt-1">
-                      {castList.length} performers · Tap heart to save to Favourites.
-                    </p>
-                  </div>
-                  <input
-                    type="text"
-                    value={perfQuery}
-                    onChange={(e) => setPerfQuery(e.target.value)}
-                    placeholder="Search performers..."
-                    className="sm:w-72 px-3.5 py-2 rounded-xl bg-zinc-900 border border-white/[0.14] text-xs font-semibold text-white placeholder-zinc-400 focus:outline-none focus:border-white/35"
-                  />
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                  {castList.slice(0, 120).map((p) => (
-                    <div
-                      key={p.name}
-                      onClick={() => setSelectedPerf(p.name)}
-                      className="p-4 rounded-2xl border border-white/[0.1] bg-[#121216] hover:bg-[#18181f] hover:border-white/[0.24] text-left transition flex flex-col justify-between gap-3 cursor-pointer"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="scene-title text-lg font-bold text-white leading-snug">
-                          {p.name}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleFollow(p.name);
-                          }}
-                          className="p-1 rounded-lg hover:bg-white/10 transition"
-                          title={p.followed ? 'Remove favourite' : 'Add favourite'}
-                        >
-                          <Heart
-                            className={`w-4 h-4 ${
-                              p.followed ? 'text-rose-400 fill-rose-400' : 'text-zinc-400'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                      <span className="text-[11px] font-bold text-zinc-400">{p.count} scenes</span>
-                    </div>
-                  ))}
-                </div>
               </div>
             )
-          ) : (
+          ) : currentTab === 'live' ? (
             <div className="space-y-6">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-900 border border-white/[0.12] w-fit flex-wrap">
-                  {[
-                    { id: 'watched', label: `Watched (${watchedUnion.length})` },
-                    { id: 'queue', label: `Queue (${store.watchLater.length})` },
-                    {
-                      id: 'performers',
-                      label: `Favourite Performers (${store.followedPerformers.length})`
-                    },
-                    ...(isVault
-                      ? [{ id: 'inbox', label: `Inbox (${(store.sceneRequests || []).length})` }]
-                      : [])
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        setLibTab(t.id);
-                        setSelectedIds([]);
-                      }}
-                      className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition ${
-                        libTab === t.id
-                          ? 'bg-white text-zinc-950'
-                          : 'text-zinc-300 hover:text-white'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-
-                {libTab !== 'inbox' && (
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <input
-                      type="text"
-                      value={libQuery}
-                      onChange={(e) => setLibQuery(e.target.value)}
-                      placeholder={
-                        libTab === 'performers' ? 'Filter favourites...' : 'Filter library...'
-                      }
-                      className="px-3 py-1.5 rounded-xl bg-zinc-900 border border-white/[0.14] text-xs font-semibold text-white placeholder-zinc-400"
-                    />
-                    {libTab !== 'performers' && (
-                      <>
-                        {/* Liked Filter Toggle */}
-                        <button
-                          type="button"
-                          onClick={() => setLibFilterLiked((f) => !f)}
-                          className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition ${
-                            libFilterLiked
-                              ? 'bg-rose-600 border-rose-400 text-white'
-                              : 'bg-zinc-900 border-white/[0.14] text-zinc-200 hover:border-rose-400/60'
-                          }`}
-                        >
-                          <Heart className={`w-3.5 h-3.5 ${libFilterLiked ? 'fill-white' : ''}`} />
-                          Liked Only
-                        </button>
-
-                        {/* Sort: Recently Added, Highest Rating, Studio */}
-                        <select
-                          value={libSort}
-                          onChange={(e) => setLibSort(e.target.value)}
-                          className="px-3 py-1.5 rounded-xl bg-zinc-900 border border-white/[0.14] text-xs font-bold text-white focus:outline-none"
-                        >
-                          <option value="recent">Recently Added</option>
-                          <option value="rating_desc">Highest Rating</option>
-                          <option value="studio">Studios</option>
-                        </select>
-
-                        <div className="flex items-center p-0.5 rounded-xl bg-zinc-900 border border-white/[0.14]">
-                          <button
-                            type="button"
-                            onClick={() => setLibView('grid')}
-                            className={`p-1.5 rounded-lg ${
-                              libView === 'grid' ? 'bg-white/20 text-white' : 'text-zinc-400'
-                            }`}
-                          >
-                            <LayoutGrid className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setLibView('compact')}
-                            className={`p-1.5 rounded-lg ${
-                              libView === 'compact' ? 'bg-white/20 text-white' : 'text-zinc-400'
-                            }`}
-                          >
-                            <List className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        {/* Renamed from .M3U to Export */}
-                        <button
-                          type="button"
-                          onClick={handleExport}
-                          className="px-3 py-1.5 rounded-xl text-zinc-950 text-xs font-extrabold flex items-center gap-1.5 hover:brightness-110 transition"
-                          style={{ backgroundColor: accentHex }}
-                        >
-                          <Download className="w-3.5 h-3.5" /> Export
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {libTab === 'performers' ? (
-                <div className="space-y-5">
-                  <div className="rounded-2xl border border-white/[0.12] bg-[#121216] p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h2 className="text-sm font-black text-white">Export Favourite Performers</h2>
-                        <p className="text-xs font-medium text-zinc-400">
-                          Select all or pick specific performers to include in your message.
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedFavPerformers([...store.followedPerformers])
-                          }
-                          className="px-3 py-1.5 rounded-xl bg-white/[0.1] hover:bg-white/[0.18] text-xs font-bold text-white transition"
-                        >
-                          Select All
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedFavPerformers([])}
-                          className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-bold text-zinc-300 transition"
-                        >
-                          Clear
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            copyToClipboard(exportMessage, 'Favourite performers message copied')
-                          }
-                          className="px-3.5 py-1.5 rounded-xl text-zinc-950 text-xs font-extrabold flex items-center gap-1.5 transition"
-                          style={{ backgroundColor: accentHex }}
-                        >
-                          <Copy className="w-3.5 h-3.5" /> Copy Message
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl bg-zinc-950 border border-white/[0.1] text-xs font-semibold text-zinc-100 font-mono break-words select-all">
-                      {exportMessage}
-                    </div>
-                  </div>
-
-                  {favPerformersFiltered.length === 0 ? (
-                    <div className="py-20 text-center text-sm font-bold text-zinc-400 border border-dashed border-white/15 rounded-2xl">
-                      No favourite performers yet. Heart performers in the Cast directory.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                      {favPerformersFiltered.map((name) => {
-                        const checked = selectedFavPerformers.includes(name);
-                        const sceneCount = (castMap[name] || []).length;
-                        return (
-                          <div
-                            key={name}
-                            onClick={() =>
-                              setSelectedFavPerformers((prev) =>
-                                prev.includes(name)
-                                  ? prev.filter((p) => p !== name)
-                                  : [...prev, name]
-                              )
-                            }
-                            className={`p-4 rounded-2xl border cursor-pointer transition flex items-center justify-between gap-3 ${
-                              checked
-                                ? 'bg-[#18181f]'
-                                : 'bg-[#121216] border-white/[0.1] opacity-75 hover:opacity-100'
-                            }`}
-                            style={
-                              checked
-                                ? {
-                                    borderColor: `${accentHex}99`,
-                                    boxShadow: `0 0 0 1px ${accentHex}44`
-                                  }
-                                : undefined
-                            }
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              {checked ? (
-                                <CheckSquare
-                                  className="w-4 h-4 shrink-0"
-                                  style={{ color: accentHex }}
-                                />
-                              ) : (
-                                <Square className="w-4 h-4 text-zinc-400 shrink-0" />
-                              )}
-                              <div className="min-w-0">
-                                <p className="scene-title text-lg font-bold text-white truncate">
-                                  {name}
-                                </p>
-                                <p className="text-[11px] font-semibold text-zinc-400">
-                                  {sceneCount} scenes
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFollow(name);
-                              }}
-                              className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15"
-                              title="Remove from favourites"
-                            >
-                              <Heart className="w-4 h-4 fill-rose-400" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ) : libTab === 'inbox' ? (
-                <div className="space-y-2">
-                  {(store.sceneRequests || []).length === 0 ? (
-                    <div className="py-20 text-center text-sm font-bold text-zinc-400 border border-dashed border-white/15 rounded-2xl">
-                      Inbox is empty.
-                    </div>
-                  ) : (
-                    store.sceneRequests.map((r) => (
-                      <div
-                        key={r.id}
-                        className="p-4 rounded-xl bg-[#121216] border border-white/[0.1] flex items-center justify-between gap-4"
-                      >
-                        <div>
-                          <span className="text-[10px] font-extrabold uppercase text-amber-300">
-                            {r.studio}
-                          </span>
-                          <p className="text-sm font-semibold text-white">{r.text}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            mutateStore((s) => ({
-                              ...s,
-                              sceneRequests: s.sceneRequests.filter((x) => x.id !== r.id)
-                            }))
-                          }
-                          className="p-2 text-zinc-400 hover:text-rose-400"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
-              ) : libraryItems.length === 0 ? (
-                <div className="py-24 text-center text-sm font-bold text-zinc-400 border border-dashed border-white/15 rounded-2xl">
-                  Nothing matches in this collection yet.
-                </div>
-              ) : libView === 'compact' ? (
-                <div className="rounded-2xl border border-white/[0.1] bg-[#121216] divide-y divide-white/[0.08] overflow-hidden">
-                  {libraryItems.map((item) => {
-                    const isFav = store.favorites.includes(item.link);
-                    return (
-                      <div
-                        key={item.uid}
-                        onClick={() => setActiveScene(item)}
-                        className={`px-4 py-3 flex items-center justify-between gap-4 cursor-pointer transition ${
-                          isFav
-                            ? 'bg-rose-500/10 hover:bg-rose-500/15 border-l-4 border-rose-500'
-                            : 'hover:bg-white/[0.04]'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="scene-title text-lg font-bold text-white truncate flex items-center gap-2">
-                            {isFav && (
-                              <Heart className="w-3.5 h-3.5 fill-rose-400 text-rose-400 shrink-0" />
-                            )}
-                            {item.sceneTitle}
-                          </p>
-                          <p className="text-xs font-medium text-zinc-400 truncate">
-                            {item.studio.toUpperCase()} · {item.performers.join(', ') || item.dateStr}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          {store.sceneRatings[item.link || item.id] > 0 && (
-                            <span className="text-xs font-extrabold text-amber-300">
-                              ★ {store.sceneRatings[item.link || item.id]}
-                            </span>
-                          )}
-                          <a
-                            href={item.link || '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white"
-                          >
-                            <Play className="w-3.5 h-3.5 fill-white" />
-                          </a>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                  {libraryItems.map((item) => (
-                    <SceneCard key={item.uid} item={item} selectable />
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </main>
-      </div>
-
-      {/* Mobile Floating Dock */}
-      <nav className="lg:hidden fixed bottom-4 left-4 right-4 z-40 h-14 rounded-2xl border border-white/15 bg-[#121216]/95 backdrop-blur-xl shadow-2xl flex items-center justify-around px-2">
-        {navItems.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => {
-              setView(id);
-              if (id !== 'cast') setSelectedPerf(null);
-            }}
-            className="flex flex-col items-center justify-center gap-0.5 px-4 py-1.5 rounded-xl transition"
-            style={{ color: view === id ? accentHex : '#a1a1aa' }}
-          >
-            <Icon className="w-4 h-4" />
-            <span className="text-[10px] font-extrabold">{label}</span>
-          </button>
-        ))}
-      </nav>
-
-      {/* Global Search Command Palette with Quick Actions */}
-      {commandOpen && (
-        <div
-          onClick={() => setCommandOpen(false)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start justify-center pt-[10vh] px-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-2xl bg-[#131318] border border-white/20 shadow-2xl overflow-hidden"
-          >
-            <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.1]">
-              <Search className="w-4 h-4 text-zinc-300" />
-              <input
-                autoFocus
-                type="text"
-                value={commandQuery}
-                onChange={(e) => setCommandQuery(e.target.value)}
-                placeholder="Search scenes, cast, or studio:vixen rating:>=8..."
-                className="flex-1 bg-transparent text-sm font-semibold text-white placeholder-zinc-400 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setCommandOpen(false)}
-                className="text-zinc-400 hover:text-white"
+              <div
+                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between border-b pb-4 gap-3 ${
+                  isPrivateTokenActive ? 'border-amber-500/25' : lightDividerBorder
+                }`}
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="max-h-96 overflow-y-auto divide-y divide-white/[0.08]">
-              {!commandQuery.trim() ? (
-                <div className="p-6 text-center text-xs font-bold text-zinc-400">
-                  Instant search across {items.length.toLocaleString()} titles.
-                </div>
-              ) : commandResults.length === 0 ? (
-                <div className="p-6 text-center text-xs font-bold text-zinc-400">
-                  No matches found.
-                </div>
-              ) : (
-                commandResults.map((item) => {
-                  const isQueued = store.watchLater.includes(item.link);
-                  return (
-                    <div
-                      key={item.uid}
-                      className="px-4 py-3 hover:bg-white/[0.05] flex flex-col gap-2 transition"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveScene(item);
-                          setCommandOpen(false);
-                        }}
-                        className="w-full text-left flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="scene-title text-lg font-bold text-white truncate">
-                            {item.sceneTitle}
-                          </p>
-                          <p className="text-xs font-medium text-zinc-400 truncate">
-                            {item.studio.toUpperCase()} · {item.performers.join(', ') || item.dateStr}
-                          </p>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
-                      </button>
-
-                      {/* Small Action Buttons below the title */}
-                      <div className="flex items-center gap-2 pt-0.5">
-                        <a
-                          href={item.link || '#'}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="px-2.5 py-1 rounded-lg bg-white text-zinc-950 text-[11px] font-extrabold flex items-center gap-1 hover:bg-zinc-200 transition"
-                        >
-                          <Play className="w-3 h-3 fill-zinc-950" /> Play
-                        </a>
-                        <a
-                          href={item.galleryLink}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white text-[11px] font-bold flex items-center gap-1 transition"
-                        >
-                          <Images className="w-3 h-3" /> Open Gallery
-                        </a>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleQueue(item.link);
-                          }}
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition ${
-                            isQueued
-                              ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                              : 'bg-white/10 hover:bg-white/20 border-white/20 text-white'
-                          }`}
-                        >
-                          <Clock className="w-3 h-3" /> {isQueued ? 'Saved' : 'Watch Later'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Scene Detail Drawer */}
-      {activeScene && (
-        <div
-          onClick={() => setActiveScene(null)}
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex justify-end"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md h-full bg-[#0e0e12] border-l border-white/[0.12] flex flex-col overflow-hidden"
-          >
-            <div className="relative">
-              <PreviewFrame
-                url={activeScene.galleryLink}
-                title={activeScene.sceneTitle}
-                studio={activeScene.studio}
-                accentHex={STUDIOS.find((s) => s.id === activeScene.studio)?.accentHex || accentHex}
-                className="aspect-video"
-              />
-              <button
-                type="button"
-                onClick={() => setActiveScene(null)}
-                className="absolute top-3 right-3 p-2 rounded-full bg-black/80 text-white hover:bg-black transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-white/15 text-white">
-                    {activeScene.studio}
-                  </span>
-                  <span className="text-xs font-semibold text-zinc-400 tabular-nums">
-                    {activeScene.dateStr}
-                  </span>
-                </div>
-                <h2 className="scene-title text-2xl font-bold text-white leading-snug">
-                  {activeScene.sceneTitle}
-                </h2>
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {activeScene.performers.map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => {
-                        setSelectedPerf(p);
-                        setView('cast');
-                        setActiveScene(null);
-                      }}
-                      className="text-xs font-bold px-2.5 py-1 rounded-lg bg-zinc-900 border border-white/15 text-zinc-200 hover:text-white transition"
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <a
-                  href={activeScene.link || '#'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="py-2.5 px-4 rounded-xl bg-white text-zinc-950 text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-zinc-200 transition"
+                <h3
+                  style={displayTitleStyle}
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
                 >
-                  <Play className="w-3.5 h-3.5 fill-zinc-950" /> Watch Scene
-                </a>
-                <a
-                  href={activeScene.galleryLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="py-2.5 px-4 rounded-xl border-2 text-xs font-extrabold flex items-center justify-center gap-1.5 transition hover:brightness-110"
-                  style={{
-                    color: '#ffffff',
-                    borderColor: `${accentHex}88`,
-                    backgroundColor: `${accentHex}24`
-                  }}
-                >
-                  <Images className="w-3.5 h-3.5" style={{ color: accentHex }} /> Open Gallery
-                </a>
-              </div>
-
-              <div className="space-y-2.5 pt-4 border-t border-white/[0.08]">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-zinc-300 uppercase tracking-wider">
-                    Rating
-                  </span>
-                  <span className="text-xs font-extrabold text-amber-300">
-                    {store.sceneRatings[activeScene.link || activeScene.id]
-                      ? `${store.sceneRatings[activeScene.link || activeScene.id]} / 10`
-                      : 'Unrated'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-10 gap-1">
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
-                    const key = activeScene.link || activeScene.id;
-                    const active = store.sceneRatings[key] === n;
-                    return (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() => rateScene(key, n)}
-                        className={`h-8 rounded-lg text-xs font-extrabold transition ${
-                          active
-                            ? 'bg-amber-400 text-zinc-950'
-                            : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                        }`}
-                      >
-                        {n}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-3 pt-4 border-t border-white/[0.08]">
-                <span className="text-xs font-extrabold text-zinc-300 uppercase tracking-wider">
-                  Notes ({(store.sceneReviews[activeScene.link || activeScene.id] || []).length})
-                </span>
-                <div className="space-y-2">
-                  {(store.sceneReviews[activeScene.link || activeScene.id] || []).map((n, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 rounded-xl bg-zinc-900 border border-white/[0.1] text-xs font-medium text-zinc-100 flex items-start justify-between gap-2"
-                    >
-                      <span className="leading-relaxed">{n}</span>
-                      <button
-                        type="button"
-                        onClick={() => deleteNote(activeScene.link || activeScene.id, idx)}
-                        className="text-zinc-400 hover:text-rose-400"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={noteDraft}
-                    onChange={(e) => setNoteDraft(e.target.value)}
-                    onKeyDown={(e) =>
-                      e.key === 'Enter' && saveNote(activeScene.link || activeScene.id, noteDraft)
-                    }
-                    placeholder="Add a note..."
-                    className="flex-1 px-3 py-2 rounded-xl bg-zinc-950 border border-white/15 text-xs font-semibold text-white placeholder-zinc-400 focus:outline-none focus:border-white/35"
-                  />
+                  <Radio className="w-5 h-5 text-red-600 animate-pulse" /> Live Broadcast Hub
+                </h3>
+                <div className="flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => saveNote(activeScene.link || activeScene.id, noteDraft)}
-                    className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-extrabold text-white"
+                    onClick={() => {
+                      setIsMultiStreamMode((prev) => !prev);
+                      setSoloSlotIndex(null);
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 border ${
+                      isMultiStreamMode
+                        ? 'bg-red-600 text-white border-red-600'
+                        : isPrivateTokenActive || darkMode
+                        ? 'bg-[#131c2e] text-red-400 border-slate-800 hover:bg-slate-800'
+                        : 'bg-[#f4f6fa] text-red-800 border-red-300 hover:bg-red-100'
+                    }`}
                   >
-                    Save
+                    <Grid className="w-3.5 h-3.5" />
+                    <span>{isMultiStreamMode ? 'Exit Grid' : 'Multi-Grid (M)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsTheaterMode(true)}
+                    className={`px-3.5 py-2 border rounded-xl text-xs font-bold transition flex items-center gap-2 ${secondaryButtonClass}`}
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>Theater Mode</span>
                   </button>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  copyToClipboard(
-                    `${activeScene.performers.join(', ')} - ${activeScene.sceneTitle}`,
-                    'Title copied'
-                  )
-                }
-                className="w-full py-2.5 rounded-xl border border-white/15 text-xs font-bold text-zinc-200 hover:text-white flex items-center justify-center gap-1.5 transition"
-              >
-                <Copy className="w-3.5 h-3.5" /> Copy Performer & Title
-              </button>
+              {isMultiStreamMode ? (
+                <div className="space-y-6">
+                  <div
+                    className={`border rounded-2xl p-4 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 ${panelSurface}`}
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Grid className="w-4 h-4 text-red-600" />
+                      <span className="text-xs font-extrabold mr-1">Grid:</span>
+                      {['2', '3', '4', '6'].map((layout) => (
+                        <button
+                          key={layout}
+                          type="button"
+                          onClick={() => {
+                            setActiveMultiLayout(layout);
+                            setSoloSlotIndex(null);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border ${
+                            activeMultiLayout === layout
+                              ? 'bg-red-600 text-white border-red-600'
+                              : secondaryButtonClass
+                          }`}
+                        >
+                          {layout} Streams
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={autoFillMultiGridSlots}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" /> Auto-Fill
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearAllMultiGridSlots}
+                        className="px-3 py-1.5 bg-rose-600/15 hover:bg-rose-600/25 text-rose-600 border border-rose-500/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                      >
+                        <X className="w-3.5 h-3.5" /> Clear Grid
+                      </button>
+                      <button
+                        type="button"
+                        onClick={saveCurrentMultiPreset}
+                        className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition border border-slate-700"
+                      >
+                        <Star className="w-3.5 h-3.5 text-amber-400" /> Save Preset
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    className={`grid gap-4 ${
+                      soloSlotIndex !== null
+                        ? 'grid-cols-1'
+                        : parseInt(activeMultiLayout, 10) === 3 ||
+                          parseInt(activeMultiLayout, 10) === 6
+                        ? 'grid-cols-1 md:grid-cols-3'
+                        : 'grid-cols-1 md:grid-cols-2'
+                    }`}
+                  >
+                    {Array.from({ length: parseInt(activeMultiLayout, 10) }).map((_, slotIdx) => {
+                      if (soloSlotIndex !== null && soloSlotIndex !== slotIdx) return null;
+                      const assignedId = multiStreamSlots[slotIdx];
+                      const slotChannel = liveChannels.find((c) => c.id === assignedId);
+                      const reloadCount = slotReloadTokens[slotIdx] || 0;
+                      const isSoloed = soloSlotIndex === slotIdx;
+
+                      return (
+                        <div
+                          key={slotIdx}
+                          className={`border rounded-2xl p-3 sm:p-4 flex flex-col space-y-3 ${panelSurface}`}
+                        >
+                          <div className={`flex items-center justify-between border-b pb-2.5 gap-2 flex-wrap ${lightDividerBorder}`}>
+                            <span className="text-xs font-extrabold flex items-center gap-1.5 truncate">
+                              <Tv className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                              <span>Slot #{slotIdx + 1}</span>
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {slotChannel && (
+                                <>
+                                  {slotIdx > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => swapMultiGridSlots(slotIdx, slotIdx - 1)}
+                                      className={`p-1.5 border rounded-lg text-[10px] font-bold ${isLightMode ? 'border-slate-300' : 'border-slate-700'}`}
+                                    >
+                                      ⇄
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => reloadMultiStreamSlot(slotIdx)}
+                                    className={`p-1.5 border rounded-lg ${isLightMode ? 'border-slate-300' : 'border-slate-700'}`}
+                                  >
+                                    <RotateCw className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSoloSlotIndex(isSoloed ? null : slotIdx)}
+                                    className={`p-1.5 border rounded-lg ${isLightMode ? 'border-slate-300' : 'border-slate-700'}`}
+                                  >
+                                    {isSoloed ? (
+                                      <VolumeX className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Volume2 className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => promoteSlotToSinglePlayer(slotChannel.id)}
+                                    className={`p-1.5 border rounded-lg ${isLightMode ? 'border-slate-300' : 'border-slate-700'}`}
+                                  >
+                                    <Maximize2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                              <select
+                                value={assignedId !== undefined ? String(assignedId) : ''}
+                                onChange={(e) => assignStreamToSlot(slotIdx, e.target.value)}
+                                className={`border text-xs font-semibold px-2.5 py-1 rounded-xl ${
+                                  isLightMode ? lightInputSurface : 'bg-slate-900 text-slate-200 border-slate-700'
+                                }`}
+                              >
+                                <option value="">+ Choose Stream</option>
+                                {liveChannels.map((ch) => (
+                                  <option key={ch.id} value={String(ch.id)}>
+                                    {getChannelDisplayName(ch)}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                          <div className="relative w-full aspect-video bg-slate-900 rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center">
+                            {slotChannel ? (
+                              <iframe
+                                key={`${slotChannel.id}-${reloadCount}`}
+                                src={slotChannel.url}
+                                title={`${getChannelDisplayName(slotChannel)} Slot ${slotIdx + 1}`}
+                                className="w-full h-full border-0"
+                                allowFullScreen
+                              />
+                            ) : (
+                              <p className="text-xs font-medium text-slate-400">
+                                Select a stream from the dropdown
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+                  <div
+                    className={`lg:col-span-1 border rounded-2xl p-4 flex flex-col space-y-3 max-h-[600px] overflow-hidden ${panelSurface}`}
+                  >
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-500" />
+                      <input
+                        type="text"
+                        value={liveSearchQuery}
+                        onChange={(e) => setLiveSearchQuery(e.target.value)}
+                        placeholder="Search channel..."
+                        className={`w-full pl-8 pr-3 py-1.5 border rounded-xl text-xs font-semibold ${
+                          isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-200'
+                        }`}
+                      />
+                    </div>
+                    <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+                      {filteredLiveChannels.map((ch) => {
+                        const isActive = activeLiveChannel && activeLiveChannel.id === ch.id;
+                        const isPinned = pinnedChannelIds.includes(ch.id);
+                        const isEditing = editingChannelId === ch.id;
+                        const label = getChannelDisplayName(ch);
+
+                        return (
+                          <div
+                            key={ch.id}
+                            className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-between gap-1.5 ${
+                              isActive
+                                ? 'bg-red-600 text-white border-red-600'
+                                : isLightMode
+                                ? 'bg-[#e9edf4] hover:bg-slate-300/70 text-slate-900 border-slate-300'
+                                : 'bg-slate-900/80 hover:bg-slate-800 text-slate-200 border-slate-800'
+                            }`}
+                          >
+                            {isEditing ? (
+                              <div className="flex items-center gap-1 w-full">
+                                <input
+                                  type="text"
+                                  value={editingChannelDraft}
+                                  onChange={(e) => setEditingChannelDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') saveChannelRename(ch.id);
+                                    if (e.key === 'Escape') setEditingChannelId(null);
+                                  }}
+                                  autoFocus
+                                  className="w-full px-2 py-1 bg-white text-slate-900 rounded text-xs"
+                                />
+                                <button type="button" onClick={() => saveChannelRename(ch.id)}>
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setCurrentLiveChannelIndex(ch.id)}
+                                  className="flex items-center gap-2 truncate flex-1 text-left"
+                                >
+                                  <Tv className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">{label}</span>
+                                </button>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingChannelId(ch.id);
+                                      setEditingChannelDraft(label);
+                                    }}
+                                    className="p-1"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => togglePinChannel(ch.id)}
+                                    className={`p-1 ${isPinned ? 'text-amber-500' : ''}`}
+                                  >
+                                    <Pin className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div
+                    className={`lg:col-span-3 border rounded-2xl p-4 sm:p-5 flex flex-col space-y-4 ${panelSurface}`}
+                  >
+                    {activeLiveChannel ? (
+                      <>
+                        <div
+                          className={`flex items-center justify-between border-b pb-3 gap-2 ${lightDividerBorder}`}
+                        >
+                          <h4
+                            style={displayTitleStyle}
+                            className={`text-sm sm:text-base font-extrabold truncate ${headingTextClass}`}
+                          >
+                            Now Playing:{' '}
+                            <span className="text-red-600">
+                              {getChannelDisplayName(activeLiveChannel)}
+                            </span>
+                          </h4>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => reloadMultiStreamSlot('main')}
+                              className="text-xs font-bold flex items-center gap-1"
+                            >
+                              <RotateCw className="w-3.5 h-3.5" /> Reload
+                            </button>
+                            <a
+                              href={activeLiveChannel.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-xs font-bold flex items-center gap-1"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" /> Source
+                            </a>
+                          </div>
+                        </div>
+                        <div className="relative w-full aspect-video bg-slate-950 rounded-xl overflow-hidden border border-slate-800">
+                          <iframe
+                            key={`${activeLiveChannel.id}-${slotReloadTokens['main'] || 0}`}
+                            src={activeLiveChannel.url}
+                            title={getChannelDisplayName(activeLiveChannel)}
+                            className="w-full h-full border-0"
+                            allowFullScreen
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center py-24 text-slate-500">
+                        <Tv className="w-12 h-12 mb-3 opacity-60" />
+                        <p className="text-sm font-medium">Choose a broadcast stream to begin.</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
+          ) : currentTab === 'lucky' ? (
+            <div className="space-y-6">
+              <div
+                className={`flex items-center justify-between border-b pb-4 gap-3 ${lightDividerBorder}`}
+              >
+                <h3
+                  style={displayTitleStyle}
+                  className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}
+                >
+                  <Dices className="w-5 h-5 text-amber-500" /> Feeling Lucky Mix
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setLuckySeed((s) => s + 1)}
+                  className="px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-xs rounded-xl flex items-center gap-2 shadow-2xs"
+                >
+                  <Shuffle className="w-3.5 h-3.5" /> Shuffle Again (R)
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                {luckyScenes.map((scene) => renderSceneCard(scene, false, false))}
+              </div>
+            </div>
+          ) : currentTab === 'performers' ? (
+            selectedPerformerFilter && performerInsights ? (
+              <div className="space-y-6">
+                <div className={`border rounded-2xl p-4 sm:p-6 flex flex-col gap-4 ${panelSurface}`}>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPerformerFilter(null);
+                          setSelectedPerformerStudioFilter('all');
+                          setSelectedCoStarFilter(null);
+                        }}
+                        className={`${brandPrimaryText} hover:underline text-xs sm:text-sm font-bold flex items-center gap-1.5`}
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" /> Back to Cast
+                      </button>
+                      <h3 style={displayTitleStyle} className={`text-xl sm:text-2xl font-extrabold ${headingTextClass}`}>
+                        {selectedPerformerFilter}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => toggleFollowPerformer(selectedPerformerFilter)}
+                        className={`p-1.5 rounded-full border transition ${
+                          followedPerformers.includes(selectedPerformerFilter)
+                            ? 'bg-rose-600/20 border-rose-500 text-rose-500'
+                            : isLightMode
+                            ? 'border-slate-300 text-slate-600 hover:text-rose-600'
+                            : 'border-slate-700 text-slate-400 hover:text-rose-500'
+                        }`}
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${
+                            followedPerformers.includes(selectedPerformerFilter)
+                              ? 'fill-rose-500'
+                              : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    {performerInsights.activeYears && (
+                      <span
+                        className={`text-xs font-bold border px-3 py-1 rounded-full ${
+                          isLightMode
+                            ? 'border-slate-300 bg-[#e9edf4] text-slate-800'
+                            : 'border-slate-700 text-slate-200'
+                        }`}
+                      >
+                        {performerInsights.activeYears}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className={`flex items-center gap-1.5 flex-wrap pt-2 border-t ${lightDividerBorder}`}>
+                    <span className={`text-[11px] font-bold uppercase tracking-wider mr-1 ${isLightMode ? 'text-slate-700' : 'text-slate-400'}`}>
+                      Studio:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPerformerStudioFilter('all')}
+                      className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
+                        selectedPerformerStudioFilter === 'all'
+                          ? `${brandPrimaryBg} border-transparent`
+                          : isLightMode
+                          ? 'bg-[#e9edf4] border-slate-300 text-slate-800 hover:bg-slate-300/70'
+                          : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      All ({performerInsights.totalCount})
+                    </button>
+                    {STUDIO_IDS.map((st) => {
+                      const count = performerInsights.studioCounts?.[st] || 0;
+                      if (count === 0) return null;
+                      const active = selectedPerformerStudioFilter === st;
+                      const stColor = STUDIO_FILTER_COLORS[st];
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setSelectedPerformerStudioFilter(active ? 'all' : st)}
+                          className={`px-3 py-1 rounded-full text-xs font-bold uppercase border transition ${
+                            active
+                              ? stColor.active
+                              : isLightMode
+                              ? stColor.inactiveLight
+                              : stColor.inactiveDark
+                          }`}
+                        >
+                          {st} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {performerInsights.coStars.length > 0 && (
+                    <div className={`flex items-center gap-1.5 flex-wrap pt-2 border-t ${lightDividerBorder}`}>
+                      <span className={`text-[11px] font-bold uppercase tracking-wider mr-1 ${isLightMode ? 'text-slate-700' : 'text-slate-400'}`}>
+                        Co-Stars:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCoStarFilter(null)}
+                        className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
+                          selectedCoStarFilter === null
+                            ? `${brandPrimaryBg} border-transparent`
+                            : isLightMode
+                            ? 'bg-[#e9edf4] border-slate-300 text-slate-800 hover:bg-slate-300/70'
+                            : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        All Co-Stars
+                      </button>
+                      {performerInsights.coStars.map(({ name, count }) => {
+                        const active = selectedCoStarFilter === name;
+                        return (
+                          <button
+                            key={name}
+                            type="button"
+                            onClick={() => setSelectedCoStarFilter(active ? null : name)}
+                            className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
+                              active
+                                ? `${brandPrimaryBg} border-transparent`
+                                : isLightMode
+                                ? 'bg-[#e9edf4] border-slate-300 text-slate-800 hover:bg-slate-200'
+                                : 'bg-slate-900/80 border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white'
+                            }`}
+                          >
+                            {name} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {PERFORMER_TIER_RANKS.map((tier) => {
+                      const active = performerMeta[selectedPerformerFilter]?.rank === tier.id;
+                      return (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          onClick={() => setPerformerRank(selectedPerformerFilter, tier.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                            active
+                              ? `${tier.badge} ring-2 ring-amber-400/50`
+                              : isLightMode
+                              ? 'border-slate-300 bg-[#e9edf4] text-slate-800 hover:bg-slate-200'
+                              : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {tier.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={performerMeta[selectedPerformerFilter]?.description || ''}
+                    onChange={(e) => setPerformerDescription(selectedPerformerFilter, e.target.value)}
+                    placeholder="Add custom description or note for this performer..."
+                    className={`w-full px-3.5 py-2 rounded-xl border text-xs font-medium focus:outline-none ${
+                      isLightMode ? lightInputSurface : 'bg-slate-950 border-slate-700 text-slate-100'
+                    } ${brandBorderFocus}`}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className={`text-xs font-bold ${isLightMode ? 'text-slate-700' : 'text-slate-400'}`}>
+                    Showing {performerInsights.scenes.length} scene
+                    {performerInsights.scenes.length === 1 ? '' : 's'}
+                    {selectedCoStarFilter ? ` with ${selectedCoStarFilter}` : ''}
+                    {selectedPerformerStudioFilter !== 'all'
+                      ? ` in ${selectedPerformerStudioFilter.toUpperCase()}`
+                      : ''}
+                  </p>
+                  {(selectedCoStarFilter || selectedPerformerStudioFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCoStarFilter(null);
+                        setSelectedPerformerStudioFilter('all');
+                      }}
+                      className={`text-xs font-bold hover:underline ${brandAccentText}`}
+                    >
+                      Clear Filters
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {performerInsights.scenes.map((scene) => renderSceneCard(scene, false, true))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <div className={`border rounded-2xl p-4 sm:p-5 flex flex-col gap-4 ${panelSurface}`}>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 style={displayTitleStyle} className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}>
+                        <Users className={`w-5 h-5 ${brandPrimaryText}`} /> Cast Directory
+                      </h3>
+                      <span className={`text-xs font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                        ({directoryPerformers.length})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setRecapViewOpen((prev) => !prev)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                          recapViewOpen
+                            ? `${brandPrimaryBg} border-transparent`
+                            : secondaryButtonClass
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5 inline mr-1" />
+                        Recap
+                      </button>
+                      <button
+                        type="button"
+                        onClick={exportAllTiersAsMessageTxt}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${secondaryButtonClass}`}
+                      >
+                        <MessageSquareText className="w-3.5 h-3.5 inline mr-1" />
+                        Export Tiers
+                      </button>
+                    </div>
+                  </div>
+
+                  {recapViewOpen && (
+                    <div
+                      className={`border rounded-xl p-4 space-y-3 ${
+                        isLightMode
+                          ? 'bg-[#e9edf4] border-slate-300 text-slate-900'
+                          : 'bg-slate-950/80 border-slate-800 text-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-xs font-extrabold uppercase tracking-wider">
+                          Tier &amp; Favourites Recap
+                        </span>
+                        {performerRecapSummary.captionText && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              copyTextWithFallback(
+                                performerRecapSummary.captionText,
+                                'recap',
+                                'Copied recap caption'
+                              )
+                            }
+                            className={`px-3 py-1 rounded-lg text-xs font-bold ${brandPrimaryBg}`}
+                          >
+                            {copiedFlag === 'recap' ? 'Copied!' : 'Copy Caption'}
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-xs font-medium break-words">
+                        {performerRecapSummary.captionText ||
+                          'Heart or assign a tier to performers to build a recap.'}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
+                      <input
+                        type="text"
+                        value={perfSearchQuery}
+                        onChange={(e) => setPerfSearchQuery(e.target.value)}
+                        placeholder="Search performer..."
+                        className={`w-full pl-9 pr-3 py-2 border rounded-xl text-xs font-medium focus:outline-none ${
+                          isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                        } ${brandBorderFocus}`}
+                      />
+                    </div>
+                    <select
+                      value={perfSort}
+                      onChange={(e) => setPerfSort(e.target.value)}
+                      className={`px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none ${
+                        isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                      } ${brandBorderFocus}`}
+                    >
+                      <option value="followed">Favourites First</option>
+                      <option value="count_desc">Most Scenes</option>
+                      <option value="count_asc">Fewest Scenes</option>
+                      <option value="name_asc">Name A–Z</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
+                  {directoryPerformers.map((perf) => {
+                    const tierObj = PERFORMER_TIER_RANKS.find((t) => t.id === perf.rank);
+                    const desc = performerMeta[perf.name]?.description || '';
+                    return (
+                      <div
+                        key={perf.name}
+                        onClick={() => selectPerformer(perf.name)}
+                        className={`border rounded-2xl p-4 cursor-pointer transition flex flex-col justify-between gap-2.5 ${cardSurfaceDefault}`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h4 style={displayTitleStyle} className={`text-sm font-extrabold truncate ${headingTextClass}`}>
+                              {perf.name}
+                            </h4>
+                            <p className={`text-[11px] font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                              {perf.count} scene{perf.count === 1 ? '' : 's'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFollowPerformer(perf.name);
+                            }}
+                            className={`p-1.5 rounded-full border transition shrink-0 ${
+                              perf.followed
+                                ? 'bg-rose-600/20 border-rose-500 text-rose-500'
+                                : isLightMode
+                                ? 'border-slate-300 text-slate-500 hover:text-rose-600'
+                                : 'border-slate-700 text-slate-400 hover:text-rose-500'
+                            }`}
+                          >
+                            <Heart className={`w-3.5 h-3.5 ${perf.followed ? 'fill-rose-500' : ''}`} />
+                          </button>
+                        </div>
+
+                        {tierObj && (
+                          <div>
+                            <span
+                              className={`inline-block text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${tierObj.badge}`}
+                            >
+                              {tierObj.label}
+                            </span>
+                          </div>
+                        )}
+
+                        {desc && (
+                          <p className={`text-[11px] line-clamp-2 ${isLightMode ? 'text-slate-700' : 'text-slate-300'}`}>
+                            {desc}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )
+          ) : currentTab === 'watchlist' ? (
+            !canAccessBookmarkLists ? (
+              <div className={`text-center py-20 border rounded-2xl px-4 ${panelSurface}`}>
+                <Heart className="w-10 h-10 mx-auto mb-3 text-rose-500 opacity-70" />
+                <p className="text-sm font-bold">Watched list is locked in public mode.</p>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <div className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${panelSurface}`}>
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h3 style={displayTitleStyle} className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}>
+                        <Heart className="w-5 h-5 text-rose-500 fill-rose-500" />
+                        <span>Watched Scenes</span>
+                        <span className={`text-xs font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                          ({watchlistItems.length})
+                        </span>
+                      </h3>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className={`flex items-center rounded-xl border p-0.5 ${isLightMode ? 'bg-[#e9edf4] border-slate-300' : 'bg-slate-900 border-slate-700'}`}>
+                        <button
+                          type="button"
+                          onClick={() => setWatchedViewMode('cards')}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                            watchedViewMode === 'cards' ? `${brandPrimaryBg}` : ''
+                          }`}
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5" /> Cards
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setWatchedViewMode('compact')}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                            watchedViewMode === 'compact' ? `${brandPrimaryBg}` : ''
+                          }`}
+                        >
+                          <List className="w-3.5 h-3.5" /> Compact
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setWatchedHeartedOnly((prev) => !prev)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1 ${
+                          watchedHeartedOnly
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : secondaryButtonClass
+                        }`}
+                      >
+                        <Heart className={`w-3.5 h-3.5 ${watchedHeartedOnly ? 'fill-white' : ''}`} />
+                        <span>Hearted Only</span>
+                      </button>
+
+                      <select
+                        value={listStudioFilter}
+                        onChange={(e) => setListStudioFilter(e.target.value)}
+                        className={`px-3 py-1.5 border rounded-xl text-xs font-semibold ${
+                          isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                        }`}
+                      >
+                        <option value="all">All Studios</option>
+                        {STUDIO_IDS.map((st) => (
+                          <option key={st} value={st}>
+                            {st.toUpperCase()}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={watchlistSort}
+                        onChange={(e) => setWatchlistSort(e.target.value)}
+                        className={`px-3 py-1.5 border rounded-xl text-xs font-semibold ${
+                          isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                        }`}
+                      >
+                        <option value="recent_added">Recently Added</option>
+                        <option value="oldest_added">Oldest Added</option>
+                        <option value="date_desc">Date: Newest</option>
+                        <option value="date_asc">Date: Oldest</option>
+                        <option value="title_asc">Title A–Z</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => exportWatchlist('txt')}
+                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1 ${secondaryButtonClass}`}
+                      >
+                        <Download className="w-3.5 h-3.5" /> TXT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => exportWatchlist('json')}
+                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1 ${secondaryButtonClass}`}
+                      >
+                        <Download className="w-3.5 h-3.5" /> JSON
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => importFileInputRef.current?.click()}
+                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1 ${secondaryButtonClass}`}
+                      >
+                        <Upload className="w-3.5 h-3.5" /> Import
+                      </button>
+                      <input
+                        ref={importFileInputRef}
+                        type="file"
+                        accept=".txt,.json"
+                        onChange={handleImportWatchlist}
+                        className="hidden"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <div className="relative flex-1">
+                      <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-500" />
+                      <input
+                        type="text"
+                        value={watchedSearchQuery}
+                        onChange={(e) => setWatchedSearchQuery(e.target.value)}
+                        placeholder="Filter watched scenes..."
+                        className={`w-full pl-8 pr-3 py-1.5 border rounded-xl text-xs font-medium ${
+                          isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllOrClearPlaylist}
+                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1.5 ${secondaryButtonClass}`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        <span>
+                          {selectedPlaylistIds.length > 0
+                            ? `Selected (${selectedPlaylistIds.length})`
+                            : 'Select All'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleBuildCdnStreamPlaylist}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 ${brandPrimaryBg}`}
+                      >
+                        <ListVideo className="w-3.5 h-3.5" />
+                        <span>Copy Stream List</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadCdnPlaylist}
+                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold flex items-center gap-1.5 ${secondaryButtonClass}`}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>.M3U</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {watchlistItems.length === 0 ? (
+                  <div className={`text-center py-20 border rounded-2xl px-4 ${panelSurface}`}>
+                    <Heart className="w-10 h-10 mx-auto mb-3 opacity-50" />
+                    <p className="text-sm font-semibold">No watched scenes match your filters.</p>
+                  </div>
+                ) : watchedViewMode === 'compact' ? (
+                  <div className={`border rounded-2xl overflow-hidden divide-y ${panelSurface} ${isLightMode ? 'divide-slate-300/80' : 'divide-slate-800'}`}>
+                    {watchlistItems.map((item) =>
+                      renderCompactSceneRow(item, {
+                        selectable: true,
+                        selectedIds: selectedPlaylistIds,
+                        onToggleSelect: toggleSelectPlaylistItem
+                      })
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                    {watchlistItems.map((item) =>
+                      renderSceneCard(item, false, true, {
+                        enabled: true,
+                        selectedIds: selectedPlaylistIds,
+                        onToggle: toggleSelectPlaylistItem
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          ) : currentTab === 'watchlater' ? (
+            !canAccessBookmarkLists ? (
+              <div className={`text-center py-20 border rounded-2xl px-4 ${panelSurface}`}>
+                <Clock className="w-10 h-10 mx-auto mb-3 text-sky-500 opacity-70" />
+                <p className="text-sm font-bold">Watch Later is locked in public mode.</p>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <div className={`border rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${panelSurface}`}>
+                  <h3 style={displayTitleStyle} className={`text-lg sm:text-xl font-extrabold flex items-center gap-2 ${headingTextClass}`}>
+                    <Clock className="w-5 h-5 text-sky-500" />
+                    <span>Watch Later ({watchLaterItems.length})</span>
+                  </h3>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <select
+                      value={listStudioFilter}
+                      onChange={(e) => setListStudioFilter(e.target.value)}
+                      className={`px-3 py-1.5 border rounded-xl text-xs font-semibold ${
+                        isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                      }`}
+                    >
+                      <option value="all">All Studios</option>
+                      {STUDIO_IDS.map((st) => (
+                        <option key={st} value={st}>
+                          {st.toUpperCase()}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={watchLaterSort}
+                      onChange={(e) => setWatchLaterSort(e.target.value)}
+                      className={`px-3 py-1.5 border rounded-xl text-xs font-semibold ${
+                        isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                      }`}
+                    >
+                      <option value="recent_added">Recently Added</option>
+                      <option value="oldest_added">Oldest Added</option>
+                      <option value="date_desc">Date: Newest</option>
+                      <option value="title_asc">Title A–Z</option>
+                    </select>
+                    {watchLater.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={moveAllWatchLaterToWatchlist}
+                        className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Move All to Watched
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {watchLaterItems.length === 0 ? (
+                  <div className={`text-center py-20 border rounded-2xl px-4 ${panelSurface}`}>
+                    <Clock className="w-10 h-10 mx-auto mb-3 opacity-50" />
+                    <p className="text-sm font-semibold">Your Watch Later queue is empty.</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                    {watchLaterItems.map((scene) => renderSceneCard(scene, false, true))}
+                  </div>
+                )}
+              </div>
+            )
+          ) : STUDIO_IDS.includes(currentTab) ? (
+            <div className="space-y-6">
+              <div className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${panelSurface}`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h3 style={displayTitleStyle} className={`text-xl sm:text-2xl font-extrabold uppercase ${headingTextClass}`}>
+                      {currentTab}
+                    </h3>
+                    <span className={`text-xs font-semibold ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                      ({studioFilteredItems.length} scenes)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => rollStudioDice(currentTab)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 ${brandPrimaryBg}`}
+                    >
+                      <Dices className="w-3.5 h-3.5" /> Roll 4 Random
+                    </button>
+                    {activeStudioDiceScenes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => clearStudioDice(currentTab)}
+                        className={`px-3 py-2 border rounded-xl text-xs font-bold ${secondaryButtonClass}`}
+                      >
+                        Clear Picks
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {activeStudioDiceScenes.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+                    {activeStudioDiceScenes.map((scene) => renderSceneCard(scene, true, true))}
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
+                    <input
+                      type="text"
+                      value={studioSearchQuery}
+                      onChange={(e) => {
+                        setStudioSearchQuery(e.target.value);
+                        setStudioVisibleCount(PAGE_BATCH_SIZE);
+                      }}
+                      placeholder={`Search ${currentTab} scenes or performers...`}
+                      className={`w-full pl-9 pr-3 py-2 border rounded-xl text-xs font-medium ${
+                        isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                      }`}
+                    />
+                  </div>
+                  <select
+                    value={studioYearFilter}
+                    onChange={(e) => {
+                      setStudioYearFilter(e.target.value);
+                      setStudioVisibleCount(PAGE_BATCH_SIZE);
+                    }}
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
+                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                    }`}
+                  >
+                    <option value="all">All Years</option>
+                    {studioTimelineStats.years.map(({ year, count }) => (
+                      <option key={year} value={year}>
+                        {year} ({count})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={studioSort}
+                    onChange={(e) => setStudioSort(e.target.value)}
+                    className={`px-3 py-2 border rounded-xl text-xs font-semibold ${
+                      isLightMode ? lightInputSurface : 'bg-slate-900 border-slate-700 text-slate-100'
+                    }`}
+                  >
+                    <option value="date_desc">Newest First</option>
+                    <option value="date_asc">Oldest First</option>
+                    <option value="title_asc">Title A–Z</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                {studioFilteredItems
+                  .slice(0, studioVisibleCount)
+                  .map((scene) => renderSceneCard(scene, false, true))}
+              </div>
+
+              {studioVisibleCount < studioFilteredItems.length && (
+                <div className="flex justify-center pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setStudioVisibleCount((c) => c + PAGE_BATCH_SIZE)}
+                    className={`px-6 py-2.5 border rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${secondaryButtonClass}`}
+                  >
+                    <ChevronDown className={`w-4 h-4 ${brandPrimaryText}`} />
+                    <span>
+                      Show More ({studioFilteredItems.length - studioVisibleCount} remaining)
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
         </div>
+      </main>
+
+      {bottomNavMode && (
+        <nav
+          aria-label="Primary bottom navigation"
+          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 px-2 py-1.5 rounded-2xl backdrop-blur-xl border shadow-2xl flex items-center gap-1 max-w-[95vw] overflow-x-auto no-scrollbar bg-[#07070b]/92 border-white/15"
+        >
+          {bottomBarTabs.map((tab) => {
+            const isActive = currentTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => switchTab(tab.id)}
+                className={`px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap ${
+                  isActive
+                    ? `${brandPrimaryBg} font-extrabold`
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       )}
 
-      {/* Vault Unlock Modal */}
-      {vaultModalOpen && (
-        <div
-          onClick={() => setVaultModalOpen(false)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-2xl bg-[#131318] border border-amber-400/30 p-6 space-y-4 text-center"
-          >
-            <div className="w-3 h-3 rounded-full bg-amber-400 mx-auto" />
-            <div>
-              <h3 className="text-sm font-black text-white">Admin Vault</h3>
-              <p className="text-xs font-medium text-zinc-400 mt-1">Enter passcode to unlock.</p>
-            </div>
-            <input
-              autoFocus
-              type="password"
-              value={passcode}
-              onChange={(e) => checkPasscode(e.target.value)}
-              placeholder="••••••"
-              className="w-full text-center tracking-[0.4em] px-4 py-2.5 rounded-xl bg-zinc-950 border border-white/20 text-sm font-bold text-white focus:outline-none focus:border-amber-400"
+      <footer
+        className={`border-t py-6 px-4 sm:px-6 relative ${
+          isLightMode
+            ? 'bg-[#eef1f6] border-slate-300/90 text-slate-700'
+            : 'bg-[#07070b] border-slate-800 text-slate-400'
+        }`}
+      >
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-bold">VXN Cinema</span>
+            <span>&bull;</span>
+            <span>{itemsData.length} scenes</span>
+          </div>
+
+          <div className="flex items-center gap-3 relative">
+            <button
+              type="button"
+              onClick={() => setShortcutsModalOpen(true)}
+              className="flex items-center gap-1 hover:underline font-semibold"
+            >
+              <Keyboard className="w-3.5 h-3.5" />
+              <span>Shortcuts (?)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFooterDotOpen((prev) => !prev)}
+              aria-label="Vault access"
+              className={`w-2.5 h-2.5 rounded-full transition ${
+                isPrivateTokenActive
+                  ? 'bg-amber-400 shadow-sm shadow-amber-400/60'
+                  : 'bg-slate-400/60 hover:bg-amber-400'
+              }`}
+            />
+
+            {footerDotOpen && (
+              <div
+                className={`absolute bottom-7 right-0 w-60 p-3 rounded-xl border shadow-2xl space-y-2 z-50 ${
+                  isLightMode
+                    ? 'bg-[#f4f6fa] border-slate-300 text-slate-900'
+                    : 'bg-zinc-950 border-amber-500/40 text-amber-50'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider">
+                    {isPrivateTokenActive ? 'Vault Active' : 'Vault Access'}
+                  </span>
+                  <button type="button" onClick={() => setFooterDotOpen(false)}>
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {isPrivateTokenActive ? (
+                  <button
+                    type="button"
+                    onClick={() => switchSyncProfile(PUBLIC_PROFILE_ID)}
+                    className="w-full py-1.5 rounded-lg text-xs font-bold bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                  >
+                    Switch to Public Mode
+                  </button>
+                ) : (
+                  <input
+                    type="password"
+                    value={footerPasscodeInput}
+                    onChange={(e) => handleFooterPasscodeChange(e.target.value)}
+                    placeholder="Passcode..."
+                    autoFocus
+                    className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold focus:outline-none ${
+                      isLightMode
+                        ? 'bg-white border-slate-300 text-slate-950'
+                        : 'bg-zinc-900 border-amber-500/30 text-amber-50'
+                    }`}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </footer>
+
+      {isTheaterMode && activeLiveChannel && (
+        <div className="fixed inset-0 z-50 bg-black flex flex-col">
+          <div className="h-12 px-4 bg-zinc-950 border-b border-zinc-800 flex items-center justify-between text-white">
+            <span className="text-xs font-extrabold truncate">
+              {getChannelDisplayName(activeLiveChannel)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsTheaterMode(false)}
+              className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold flex items-center gap-1"
+            >
+              <X className="w-3.5 h-3.5" /> Exit Theater
+            </button>
+          </div>
+          <div className="flex-1 bg-black">
+            <iframe
+              src={activeLiveChannel.url}
+              title="Theater Broadcast"
+              className="w-full h-full border-0"
+              allowFullScreen
             />
           </div>
         </div>
       )}
 
-      {/* Toast */}
-      {toast && (
-        <div className="fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-zinc-900 border border-white/25 shadow-2xl text-xs font-extrabold text-white flex items-center gap-2">
-          <Check className="w-3.5 h-3.5 text-emerald-400" />
-          {toast}
+      {shortcutsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShortcutsModalOpen(false)}
+        >
+          <div
+            className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${panelSurface}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 style={displayTitleStyle} className={`text-lg font-extrabold ${headingTextClass}`}>
+                Keyboard Shortcuts
+              </h3>
+              <button type="button" onClick={() => setShortcutsModalOpen(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs">
+              {[
+                ['/', 'Focus search'],
+                ['1 – 5', 'Switch primary tabs'],
+                ['R', 'Shuffle Lucky mix'],
+                ['M', 'Toggle Live Multi-Grid'],
+                ['Esc', 'Close modals / Theater']
+              ].map(([key, desc]) => (
+                <div key={key} className="flex items-center justify-between py-1">
+                  <span className={isLightMode ? 'text-slate-700' : 'text-slate-300'}>{desc}</span>
+                  <kbd className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono font-bold">
+                    {key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showScrollTopBtn && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Scroll to top"
+          className={`fixed bottom-20 right-4 z-40 p-2.5 rounded-full border shadow-xl transition ${brandPrimaryBg}`}
+        >
+          <ChevronDown className="w-4 h-4 rotate-180" />
+        </button>
+      )}
+
+      {toastMessage && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-950/95 text-amber-100 border border-amber-400/40 text-xs font-extrabold shadow-2xl pointer-events-none">
+          {toastMessage}
         </div>
       )}
     </div>
   );
 }
+
+export default CinemaApp;
