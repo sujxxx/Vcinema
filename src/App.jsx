@@ -149,6 +149,17 @@ const cleanTitle = (s) =>
 const isPixhost = (url) =>
   /https?:\/\/(?:www\.)?pixhost\.to\/(gallery|show)\//i.test(String(url || ''));
 
+/**
+ * Upgrades a Pixhost thumbnail URL (tXX.pixhost.to/thumbs/...)
+ * to its full-resolution image URL (imgXX.pixhost.to/images/...).
+ */
+const upgradePixhostUrl = (url) => {
+  if (!url || typeof url !== 'string') return url;
+  return url
+    .replace(/\/\/t(\d+)\.pixhost\.to\/thumbs\//i, '//img$1.pixhost.to/images/')
+    .replace(/\/thumbs\//i, '/images/');
+};
+
 async function fetchThumb(galleryUrl) {
   const clean = String(galleryUrl || '').trim();
   if (!isPixhost(clean)) return null;
@@ -163,14 +174,19 @@ async function fetchThumb(galleryUrl) {
       const ct = res.headers.get('content-type') || '';
       if (ct.includes('application/json')) {
         const data = await res.json();
-        const url = data?.thumbnail || data?.thumb || data?.image || data?.url || null;
-        if (url && url.startsWith('http')) {
-          thumbCache.set(clean, url);
-          return url;
+        const rawUrl = data?.thumbnail || data?.thumb || data?.image || data?.url || null;
+        if (rawUrl && rawUrl.startsWith('http')) {
+          const result = {
+            highRes: upgradePixhostUrl(rawUrl),
+            fallback: rawUrl
+          };
+          thumbCache.set(clean, result);
+          return result;
         }
       } else if (ct.startsWith('image/')) {
-        thumbCache.set(clean, endpoint);
-        return endpoint;
+        const result = { highRes: endpoint, fallback: endpoint };
+        thumbCache.set(clean, result);
+        return result;
       }
       return null;
     } catch {
@@ -316,17 +332,19 @@ function emptyStore() {
 // ============================================================================
 function PreviewFrame({ url, title, studio, accentHex, className = 'aspect-[16/10]' }) {
   const ref = useRef(null);
-  const [src, setSrc] = useState(() => (isPixhost(url) ? thumbCache.get(url) || null : null));
+  const [imgPair, setImgPair] = useState(() => (isPixhost(url) ? thumbCache.get(url) || null : null));
+  const [useFallback, setUseFallback] = useState(false);
   const [visible, setVisible] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setFailed(false);
-    setSrc(isPixhost(url) ? thumbCache.get(url) || null : null);
+    setUseFallback(false);
+    setImgPair(isPixhost(url) ? thumbCache.get(url) || null : null);
   }, [url]);
 
   useEffect(() => {
-    if (!isPixhost(url) || src || failed) return;
+    if (!isPixhost(url) || imgPair || failed) return;
     const node = ref.current;
     if (!node) return;
     const obs = new IntersectionObserver(
@@ -340,36 +358,45 @@ function PreviewFrame({ url, title, studio, accentHex, className = 'aspect-[16/1
     );
     obs.observe(node);
     return () => obs.disconnect();
-  }, [url, src, failed]);
+  }, [url, imgPair, failed]);
 
   useEffect(() => {
-    if (!visible || !isPixhost(url) || src || failed) return;
+    if (!visible || !isPixhost(url) || imgPair || failed) return;
     let cancelled = false;
     fetchThumb(url).then((resolved) => {
       if (cancelled) return;
-      if (resolved) setSrc(resolved);
+      if (resolved) setImgPair(resolved);
       else setFailed(true);
     });
     return () => {
       cancelled = true;
     };
-  }, [visible, url, src, failed]);
+  }, [visible, url, imgPair, failed]);
 
+  const activeSrc = imgPair ? (useFallback ? imgPair.fallback : imgPair.highRes) : null;
   const meta = STUDIOS.find((s) => s.id === studio);
+
+  const handleImgError = () => {
+    if (imgPair && !useFallback && imgPair.fallback && imgPair.fallback !== imgPair.highRes) {
+      setUseFallback(true);
+    } else {
+      setFailed(true);
+    }
+  };
 
   return (
     <div
       ref={ref}
       className={`relative overflow-hidden bg-[#0e0e12] flex items-center justify-center ${className}`}
     >
-      {src && !failed ? (
+      {activeSrc && !failed ? (
         <img
-          src={src}
+          src={activeSrc}
           alt={title}
           loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-          className="w-full h-full object-contain transition-transform duration-500 group-hover:scale-[1.03]"
+          onError={handleImgError}
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
         />
       ) : (
         <div
@@ -435,6 +462,7 @@ export default function App() {
   const [selectedPerf, setSelectedPerf] = useState(null);
   const [perfQuery, setPerfQuery] = useState('');
   const [perfStudio, setPerfStudio] = useState('all');
+  const [perfCostar, setPerfCostar] = useState('all');
 
   // Library State
   const [libTab, setLibTab] = useState('watched'); // watched | queue | performers | inbox
@@ -795,12 +823,41 @@ export default function App() {
       .sort((a, b) => (a.followed !== b.followed ? (a.followed ? -1 : 1) : b.count - a.count));
   }, [castMap, perfQuery, store.followedPerformers]);
 
+  const perfStudios = useMemo(() => {
+    if (!selectedPerf) return [];
+    const counts = {};
+    (castMap[selectedPerf] || []).forEach((s) => {
+      counts[s.studio] = (counts[s.studio] || 0) + 1;
+    });
+    return Object.entries(counts)
+      .map(([id, count]) => ({ id, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [selectedPerf, castMap]);
+
+  const perfCostars = useMemo(() => {
+    if (!selectedPerf) return [];
+    const counts = {};
+    (castMap[selectedPerf] || []).forEach((s) => {
+      if (perfStudio !== 'all' && s.studio !== perfStudio) return;
+      s.performers.forEach((p) => {
+        if (p !== selectedPerf) {
+          counts[p] = (counts[p] || 0) + 1;
+        }
+      });
+    });
+    return Object.entries(counts)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [selectedPerf, castMap, perfStudio]);
+
   const activePerfScenes = useMemo(() => {
     if (!selectedPerf) return [];
-    return (castMap[selectedPerf] || []).filter(
-      (s) => perfStudio === 'all' || s.studio === perfStudio
-    );
-  }, [selectedPerf, castMap, perfStudio]);
+    return (castMap[selectedPerf] || []).filter((s) => {
+      if (perfStudio !== 'all' && s.studio !== perfStudio) return false;
+      if (perfCostar !== 'all' && !s.performers.includes(perfCostar)) return false;
+      return true;
+    });
+  }, [selectedPerf, castMap, perfStudio, perfCostar]);
 
   const favPerformersFiltered = useMemo(() => {
     const q = libQuery.toLowerCase().trim();
@@ -816,7 +873,9 @@ export default function App() {
     const list = selectedIds.length
       ? libraryItems.filter((i) => selectedIds.includes(i.id))
       : libraryItems;
-    const lines = list.map((i) => `${i.studio.toUpperCase()} - ${i.sceneTitle} | ${i.link}`).filter(Boolean);
+    const lines = list
+      .map((i) => `${i.studio.toUpperCase()} - ${i.sceneTitle} | ${i.link}`)
+      .filter(Boolean);
     if (!lines.length) return notify('No items to export');
     copyToClipboard(lines.join('\n'), `Exported ${lines.length} items to clipboard`);
   };
@@ -1591,48 +1650,134 @@ export default function App() {
                   onClick={() => {
                     setSelectedPerf(null);
                     setPerfStudio('all');
+                    setPerfCostar('all');
                   }}
                   className="text-xs font-bold text-zinc-300 hover:text-white flex items-center gap-1.5"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Back to Cast Directory
                 </button>
 
-                <div className="rounded-2xl border border-white/[0.12] bg-[#121216] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-3">
-                      <h1 className="scene-title text-3xl font-bold text-white">
-                        {selectedPerf}
-                      </h1>
+                <div className="rounded-2xl border border-white/[0.12] bg-[#121216] p-6 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <h1 className="scene-title text-3xl font-bold text-white">
+                          {selectedPerf}
+                        </h1>
+                        <button
+                          type="button"
+                          onClick={() => toggleFollow(selectedPerf)}
+                          className={`px-3 py-1.5 rounded-full border text-xs font-extrabold flex items-center gap-1.5 transition ${
+                            store.followedPerformers.includes(selectedPerf)
+                              ? 'bg-rose-500/20 border-rose-500/50 text-rose-200'
+                              : 'border-white/20 text-zinc-200 hover:text-white'
+                          }`}
+                        >
+                          <Heart
+                            className={`w-3.5 h-3.5 ${
+                              store.followedPerformers.includes(selectedPerf) ? 'fill-rose-400' : ''
+                            }`}
+                          />
+                          {store.followedPerformers.includes(selectedPerf)
+                            ? 'Favourite'
+                            : 'Add Favourite'}
+                        </button>
+                      </div>
+                      <p className="text-xs font-semibold text-zinc-400 mt-1">
+                        {activePerfScenes.length} of {(castMap[selectedPerf] || []).length} scenes
+                        indexed
+                      </p>
+                    </div>
+
+                    {(perfStudio !== 'all' || perfCostar !== 'all') && (
                       <button
                         type="button"
-                        onClick={() => toggleFollow(selectedPerf)}
-                        className={`px-3 py-1.5 rounded-full border text-xs font-extrabold flex items-center gap-1.5 transition ${
-                          store.followedPerformers.includes(selectedPerf)
-                            ? 'bg-rose-500/20 border-rose-500/50 text-rose-200'
-                            : 'border-white/20 text-zinc-200 hover:text-white'
+                        onClick={() => {
+                          setPerfStudio('all');
+                          setPerfCostar('all');
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-bold text-zinc-200 transition w-fit"
+                      >
+                        Reset Filters
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Filters: Studios & Co-stars */}
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-4 border-t border-white/[0.08]">
+                    {/* Studio Filter Pills */}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPerfStudio('all');
+                          setPerfCostar('all');
+                        }}
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                          perfStudio === 'all'
+                            ? 'bg-white text-zinc-950 border-white'
+                            : 'bg-zinc-900 border-white/[0.14] text-zinc-300 hover:text-white'
                         }`}
                       >
-                        <Heart
-                          className={`w-3.5 h-3.5 ${
-                            store.followedPerformers.includes(selectedPerf) ? 'fill-rose-400' : ''
-                          }`}
-                        />
-                        {store.followedPerformers.includes(selectedPerf)
-                          ? 'Favourite'
-                          : 'Add Favourite'}
+                        All Studios ({(castMap[selectedPerf] || []).length})
                       </button>
+                      {perfStudios.map(({ id, count }) => {
+                        const st = STUDIOS.find((s) => s.id === id);
+                        const active = perfStudio === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => {
+                              setPerfStudio(active ? 'all' : id);
+                              setPerfCostar('all');
+                            }}
+                            className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                              active
+                                ? st?.pill || 'bg-white/20 border-white/40 text-white'
+                                : 'bg-zinc-900 border-white/[0.14] text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            {st?.label || id} ({count})
+                          </button>
+                        );
+                      })}
                     </div>
-                    <p className="text-xs font-semibold text-zinc-400 mt-1">
-                      {(castMap[selectedPerf] || []).length} scenes indexed
-                    </p>
+
+                    {/* Co-star Filter Dropdown */}
+                    {perfCostars.length > 0 && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-400">
+                          Co-star
+                        </span>
+                        <select
+                          value={perfCostar}
+                          onChange={(e) => setPerfCostar(e.target.value)}
+                          className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-white/15 text-xs font-bold text-white focus:outline-none focus:border-white/35 max-w-[200px]"
+                        >
+                          <option value="all">All Co-stars ({perfCostars.length})</option>
+                          {perfCostars.map(({ name, count }) => (
+                            <option key={name} value={name}>
+                              {name} ({count})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                  {activePerfScenes.map((s) => (
-                    <SceneCard key={s.uid} item={s} />
-                  ))}
-                </div>
+                {activePerfScenes.length === 0 ? (
+                  <div className="py-20 rounded-2xl border border-dashed border-white/15 text-center text-sm font-bold text-zinc-400">
+                    No scenes match the selected studio and co-star filters.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                    {activePerfScenes.map((s) => (
+                      <SceneCard key={s.uid} item={s} />
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-6">
